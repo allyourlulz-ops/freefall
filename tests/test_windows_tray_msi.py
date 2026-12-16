@@ -50,6 +50,16 @@ def test_ci_proves_the_clean_x64_msi_install():
     assert "ok=true" in check
 
 
+def test_the_msi_bundles_inter_for_the_tray_look():
+    build = BUILD.read_text(encoding="utf-8")
+    assert "fonts\\Inter-*.otf" in build
+    assert "OFL.txt" in build
+    for name in ("Inter-Regular.otf", "Inter-Medium.otf", "Inter-SemiBold.otf"):
+        assert (ROOT / "clients/windows/packaging/fonts" / name).is_file(), name
+    readme = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
+    assert "Liquid Glass" in readme and "Inter" in readme
+
+
 def test_the_readme_names_the_tray_lifecycle():
     text = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
     assert "freefall-tray" in text
