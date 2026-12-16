@@ -85,7 +85,8 @@ def test_ci_proves_the_clean_x64_msi_install():
     # The dialogs are WebView2 pages: the proof drives them over the loopback
     # DevTools protocol instead of Win32 edit and button controls.
     assert "FREEFALL_UI_BROWSER_ARGS" in check
-    assert "--remote-debugging-port=9222" in check
+    assert "$CdpPort = 9222" in check
+    assert '"--remote-debugging-port=$CdpPort"' in check
     assert "Runtime.evaluate" in check
     assert "Invoke-PageClick" in check
     assert "Set-AskText" in check
