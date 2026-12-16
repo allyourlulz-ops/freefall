@@ -215,6 +215,16 @@ pub fn palette() -> Palette {
 
 static FACE: OnceLock<String> = OnceLock::new();
 
+/// The Inter faces by weight: the bundled OpenType files name their families
+/// "Inter", "Inter Medium" and "Inter SemiBold".
+struct Faces {
+    regular: String,
+    medium: String,
+    semi: String,
+}
+
+static FACES: OnceLock<Faces> = OnceLock::new();
+
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -253,7 +263,7 @@ fn face_available(name: &str) -> bool {
 }
 
 /// Load the bundled Inter weights (private to this process), then pick Inter
-/// (bundled or installed) or Segoe UI.
+/// (bundled or installed) or Segoe UI for each text weight.
 pub fn load_fonts(exe_dir: &Path) {
     for name in ["Inter-Regular.otf", "Inter-Medium.otf", "Inter-SemiBold.otf"] {
         let p = exe_dir.join("fonts").join(name);
@@ -264,13 +274,31 @@ pub fn load_fonts(exe_dir: &Path) {
             }
         }
     }
-    let _ = FACE.set(
-        ["Inter", "Segoe UI"]
-            .into_iter()
-            .find(|n| face_available(n))
-            .unwrap_or("Segoe UI")
-            .to_string(),
-    );
+    let regular = ["Inter", "Segoe UI"]
+        .into_iter()
+        .find(|n| face_available(n))
+        .unwrap_or("Segoe UI")
+        .to_string();
+    // An installed Inter with real weights keeps the family "Inter" for all
+    // of them, so a missing "Inter Medium" falls back to "Inter".
+    let pick = |name: &str| {
+        if face_available(name) { name.to_string() } else { regular.clone() }
+    };
+    let _ = FACES.set(Faces {
+        medium: pick("Inter Medium"),
+        semi: pick("Inter SemiBold"),
+        regular: regular.clone(),
+    });
+    let _ = FACE.set(regular);
+}
+
+fn face_for(weight: u16) -> &'static str {
+    match FACES.get() {
+        Some(f) if weight >= 600 => &f.semi,
+        Some(f) if weight >= 500 => &f.medium,
+        Some(f) => &f.regular,
+        None => face(),
+    }
 }
 
 /// The face the dialog controls use (Inter when available).
@@ -290,7 +318,7 @@ pub fn font(weight: u16, px: i32) -> HFONT {
         if let Some(&h) = f.get(&(weight, px)) {
             return h;
         }
-        let w = wide(face());
+        let w = wide(face_for(weight));
         let hf = unsafe {
             CreateFontW(
                 -px,
@@ -1451,7 +1479,9 @@ fn button_glass(
         for lx in 0..px.w {
             let gx = ax + lx as f32 + 0.5;
             let gy = ay + ly as f32 + 0.5;
-            let bg = scene(gx, gy, ww, wh, p);
+            // What lies under the button: the scene and any nearby shadow
+            // (copied from the cached pane), so the animation leaves no box.
+            let bg = px.get(lx, ly);
             let (d, nx, ny) = sd_round(gx, gy, x0, y0, pw, ph, radius);
             if d > 0.5 {
                 px.put(lx, ly, bg);
@@ -1568,6 +1598,25 @@ pub(crate) fn draw_button(dialog: HWND, kind: Kind, dis: &DRAWITEMSTRUCT) {
     let _ = unsafe { ScreenToClient(dialog, &mut at) };
     let Some(dib) = Dib::new(w as i32, h as i32) else { return };
     let mut px = unsafe { Pixels::new(dib.bits, dib.w, dib.h) };
+    // Start from the cached pane under the button (the scene and any shadow
+    // of a neighbouring card or pill), so the glass corners and the hover
+    // animation never cut a rectangle out of the background.
+    let cached = UI.with(|u| u.borrow().surfaces.get(&(dialog.0 as isize)).map(|sf| sf.dib.mem));
+    if let Some(mem) = cached {
+        unsafe {
+            let _ = BitBlt(dib.mem, 0, 0, dib.w, dib.h, Some(mem), at.x, at.y, SRCCOPY);
+        }
+    } else {
+        let (ww, wh) = (wr.right as f32, wr.bottom as f32);
+        for ly in 0..dib.h {
+            for lx in 0..dib.w {
+                let gx = at.x as f32 + lx as f32 + 0.5;
+                let gy = at.y as f32 + ly as f32 + 0.5;
+                let c = scene(gx, gy, ww, wh, &p);
+                px.put(lx, ly, c);
+            }
+        }
+    }
     button_glass(
         &mut px,
         (at.x as f32, at.y as f32),
