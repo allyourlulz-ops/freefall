@@ -1154,6 +1154,60 @@ def cmd_models(args) -> int:
     return 0
 
 
+def cmd_setup(args) -> int:
+    """Models, deciders, keys and sharing: what the app's setup pages show.
+    Key names and agent categories only, never a key value. Nothing is sent."""
+    from . import setup
+
+    as_json = bool(getattr(args, "json", False))
+    try:
+        r = setup.report(
+            provider=getattr(args, "provider", None),
+            model=getattr(args, "model", None),
+            decider=getattr(args, "decider", None),
+            stt=getattr(args, "stt", None),
+            voice=bool(getattr(args, "voice", False)),
+            saved=getattr(args, "saved", None) or (),
+            tunnel_url=getattr(args, "tunnel_url", None) or "",
+            tunnel_token=os.environ.get("FREEFALL_TUNNEL_TOKEN", ""),
+        )
+    except Exception as exc:  # the app reads a JSON error instead of a traceback
+        if as_json:
+            print(json.dumps({"ok": False, "error": f"setup could not run: {exc}"}, ensure_ascii=True))
+        else:
+            print(f"error: setup could not run: {exc}", file=sys.stderr)
+        return 1
+    if as_json:
+        r["ok"] = True
+        print(json.dumps(r, ensure_ascii=True))
+        return 0
+    sel = r["selected"]
+    print(f"Model: {sel['provider']} ({sel['spec']})")
+    if sel["key"]:
+        print(f"  {sel['key']}: " + ("not available yet" if sel["needs_key"] else "saved or set"))
+    decider = f"Decider: {sel['decider_name']} ({sel['decider']})"
+    if sel["decider_needs_key"]:
+        decider += f"; no {sel['decider_key']} yet, so the offline 'local' checker is used"
+    print(decider)
+    keys = r["keys"]
+    for group, label in (("saved", "saved in the app"), ("environment", "in the environment"), ("missing", "missing")):
+        if keys[group]:
+            print(f"Keys {label}: {', '.join(keys[group])}")
+    print("Agent CLIs signed in on this PC (their own status command only):")
+    for cli_id, state in r["agents"].items():
+        print(f"  {cli_id}: {state}")
+    mcp = r["mcp"]
+    print("MCP tunnel: " + ("trusted cloudflared found" if mcp["cloudflared"] else "no trusted cloudflared found"))
+    for a in mcp["agents"]:
+        print(f"  {a['name']}: {a['how']}")
+    if mcp["issue"]:
+        print(f"  {mcp['issue']}")
+    print("What is sent:\n  " + r["disclosure"]["text"])
+    if r["disclosure"]["new_line"]:
+        print("  " + r["disclosure"]["new_line"])
+    return 0
+
+
 # ------------------------------------------------------------------------ main
 STT_LANGUAGE_HELP = (
     "spoken language as an ISO 639-1 code (es, fr, de, pt-BR, ar, hi, zh, ja, ko, ru ...) "
@@ -1296,6 +1350,28 @@ def build_parser() -> argparse.ArgumentParser:
     nr.add_argument("app")
     nsub.add_parser("clear", help="forget all notes for all apps")
     notes.set_defaults(func=cmd_notes)
+    st = sub.add_parser("setup", help="models, deciders, keys and sharing: what the setup pages show")
+    st.add_argument(
+        "--provider",
+        help="OpenRouter, OpenAI, Anthropic, Gemini, DeepSeek, Local, ChatGPT plan or Demo, or vendor:model",
+    )
+    st.add_argument("--model", help="the model id (default: the provider's)")
+    st.add_argument("--decider", help="local | openai:gpt-6-luna | structured:<provider spec> | jev:...")
+    st.add_argument("--stt", help="speech-to-text spec")
+    st.add_argument("--voice", action="store_true", help="also speak replies")
+    st.add_argument(
+        "--saved",
+        action="append",
+        metavar="KEY",
+        help="a key account saved in the app's credential store (name only, repeatable)",
+    )
+    st.add_argument(
+        "--tunnel-url",
+        metavar="URL",
+        help="the MCP tunnel address (the token is read from FREEFALL_TUNNEL_TOKEN, never an argument)",
+    )
+    st.add_argument("--json", action="store_true", help="one JSON object (Freefall on Windows reads it)")
+    st.set_defaults(func=cmd_setup)
     return p
 
 
