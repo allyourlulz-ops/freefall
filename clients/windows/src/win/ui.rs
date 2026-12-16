@@ -1256,3 +1256,45 @@ fn caption_of(hwnd: HWND) -> String {
     let n = unsafe { GetWindowTextW(hwnd, &mut buf) };
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn easing_is_monotonic_and_settles() {
+        assert_eq!(ease_out(0.0), 0.0);
+        assert_eq!(ease_out(1.0), 1.0);
+        let mut last = 0.0;
+        for i in 0..=20 {
+            let v = ease_out(i as f32 / 20.0);
+            assert!(v >= last, "ease went backwards at {i}");
+            last = v;
+        }
+    }
+
+    #[test]
+    fn the_layout_keeps_every_control_inside_and_apart() {
+        let hit = |a: RECT, b: RECT| {
+            a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+        };
+        for (kind, w, h) in [(Kind::Onboarding, 800, 760), (Kind::Ask, 800, 620), (Kind::Status, 800, 620)] {
+            let l = layout(kind, w, h);
+            let inside = |r: RECT| {
+                r.left >= 0 && r.top >= 0 && r.right <= w && r.bottom <= h && r.right > r.left && r.bottom > r.top
+            };
+            assert!(inside(l.edit), "{kind:?} edit");
+            if let Some(i) = l.input {
+                assert!(inside(i), "{kind:?} input");
+                assert!(!hit(l.edit, i), "{kind:?} input covers the edit");
+            }
+            for (id, text, r, _) in &l.buttons {
+                assert!(inside(*r), "{kind:?} button {text} ({id})");
+                assert!(!hit(l.edit, *r), "{kind:?} button {text} covers the edit");
+                if let Some(i) = l.input {
+                    assert!(!hit(i, *r), "{kind:?} button {text} covers the input");
+                }
+            }
+        }
+    }
+}

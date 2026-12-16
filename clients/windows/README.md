@@ -46,6 +46,23 @@ Esc twice and the tray's **Stop** stop the current task; **Retry** resends the
 last request; **Quit** removes the tray icon and stops our brain child. The
 CLI and `--fake` keep their existing behaviour.
 
+## Look
+
+The tray windows are native Win32 windows with a dark or light Liquid Glass
+surface that follows the Windows app theme (`FREEFALL_UI_THEME=dark|light`
+overrides it for one run). The typeface is Inter (SIL OFL), bundled in
+`bin\fonts\`; when it is missing, the installed Inter or Segoe UI is used.
+Onboarding shows the Freefall sky: the droplet, the provider pills and one
+glass card for what Freefall shares. Ask and Status show the wordmark, a
+status pill, the frosted input and answer cards. The buttons are
+owner-drawn, focusable and keyboard driven (Tab, Enter, Esc); the header
+drags the window.
+
+Painting is cached: each window's glass is rendered once into a 32-bit DIB,
+so a repaint blits only the invalid part. Hover transitions and the working
+pulse run at 60 fps (a 16 ms timer) and the timer stops when nothing
+animates.
+
 Dry-run is the default. Full screen is the default capture scope; `--private
 APP` (the executable name, e.g. `notepad`) binds the session to the topmost
 running instance of that app (pid plus process creation time). The client
@@ -168,7 +185,8 @@ tested on any OS.
 ## Packaging
 
 `packaging/build-msi.ps1` builds `Freefall-<version>-x64.msi` (WiX 5, pinned):
-the release CLI and tray app in `bin\` (added to PATH), a Start menu shortcut
+the release CLI and tray app in `bin\` (added to PATH), the Inter typeface in
+`bin\fonts\` with its OFL licence, a Start menu shortcut
 to `freefall-tray.exe`, a standalone CPython in
 `brain\python\` checked against the SHA-256 you pass, the brain installed into
 it from this checkout with its exactly pinned dependencies (wheels only), and

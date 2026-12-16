@@ -548,6 +548,7 @@ impl TrayApp {
             ui::font(400, (13.0 * s) as i32),
         )?;
         let mut default = None;
+        let mut buttons: Vec<HWND> = Vec::new();
         for (id, text, rect, look) in &l.buttons {
             let button = create_control(
                 hwnd,
@@ -562,6 +563,7 @@ impl TrayApp {
             unsafe {
                 let _ = SetWindowSubclass(button, Some(button_subclass), 1, 0);
             }
+            buttons.push(button);
             if *id == IDOK {
                 default = Some(button);
             }
@@ -572,6 +574,11 @@ impl TrayApp {
             let _ = SetForegroundWindow(hwnd);
             if let Some(b) = default {
                 let _ = SetFocus(Some(b));
+            }
+            // The first tab stop is focused while the window shows; repaint the
+            // buttons so none keeps a focus ring it no longer has.
+            for b in buttons {
+                let _ = InvalidateRect(Some(b), None, false);
             }
         }
         Ok(())
@@ -632,6 +639,7 @@ impl TrayApp {
             self.hinstance,
             ui::font(400, (13.0 * s) as i32),
         )?;
+        let mut made: Vec<HWND> = Vec::new();
         for (id, text, rect, look) in &l.buttons {
             let button = create_control(
                 hwnd,
@@ -646,6 +654,7 @@ impl TrayApp {
             unsafe {
                 let _ = SetWindowSubclass(button, Some(button_subclass), 1, 0);
             }
+            made.push(button);
         }
         self.ask = Some(hwnd);
         self.ask_input = Some(input);
@@ -655,6 +664,9 @@ impl TrayApp {
             let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
             let _ = SetForegroundWindow(hwnd);
             let _ = SetFocus(Some(input));
+            for b in made {
+                let _ = InvalidateRect(Some(b), None, false);
+            }
         }
         Ok(())
     }
@@ -696,6 +708,7 @@ impl TrayApp {
             ui::font(400, (13.0 * s) as i32),
         )?;
         let mut close = None;
+        let mut made: Vec<HWND> = Vec::new();
         for (id, caption, rect, look) in &l.buttons {
             let button = create_control(
                 hwnd,
@@ -710,6 +723,7 @@ impl TrayApp {
             unsafe {
                 let _ = SetWindowSubclass(button, Some(button_subclass), 1, 0);
             }
+            made.push(button);
             if *id == IDCANCEL {
                 close = Some(button);
             }
@@ -721,6 +735,9 @@ impl TrayApp {
             let _ = SetForegroundWindow(hwnd);
             if let Some(b) = close {
                 let _ = SetFocus(Some(b));
+            }
+            for b in made {
+                let _ = InvalidateRect(Some(b), None, false);
             }
         }
         Ok(())
