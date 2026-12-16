@@ -831,7 +831,7 @@ fn scaled(x: f32, y: f32, w: f32, h: f32, s: f32) -> RECT {
 }
 
 /// The geometry of a dialog in logical units (96 dpi), scaled to the window.
-pub fn layout(kind: Kind, w: i32, _h: i32) -> Layout {
+pub(crate) fn layout(kind: Kind, w: i32, _h: i32) -> Layout {
     let s = (w as f32 / 800.0).max(0.5);
     match kind {
         Kind::Onboarding => Layout {
@@ -1002,7 +1002,7 @@ fn hero_pills(g: &Gfx, hdc: HDC, s: f32, p: &Palette) {
 // ---- Window painting ------------------------------------------------------------------------
 
 /// Paint a dialog: the cached static glass, then only what animates.
-pub fn paint(hwnd: HWND, kind: Kind, status: Option<&Status>) {
+pub(crate) fn paint(hwnd: HWND, kind: Kind, status: Option<&Status>) {
     use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
     unsafe {
         let mut ps = PAINTSTRUCT::default();
@@ -1121,7 +1121,7 @@ const ODS_FOCUS: u32 = 0x10;
 /// WM_DRAWITEM for one of the dialog's buttons. The glass behind the button is
 /// redrawn first (the window's own gradient), so a hover animation never
 /// shows a rectangle around the rounded pill.
-pub fn draw_button(dialog: HWND, kind: Kind, dis: &DRAWITEMSTRUCT) {
+pub(crate) fn draw_button(dialog: HWND, kind: Kind, dis: &DRAWITEMSTRUCT) {
     let hwnd = dis.hwndItem;
     let hdc = dis.hDC;
     let p = palette();
