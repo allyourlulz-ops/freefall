@@ -225,16 +225,12 @@ pub(crate) fn open(
     CONTEXT.with(|c| *c.borrow_mut() = context);
     match built {
         Ok(view) => {
-            debug(&format!("opened {} in {}", page, hwnd.0 as isize));
             VIEWS.with(|views| {
                 views.borrow_mut().insert(hwnd.0 as isize, view);
             });
             Ok(())
         }
-        Err(e) => {
-            debug(&format!("open failed: {e}"));
-            Err(format!("the web view could not be made: {e}"))
-        }
+        Err(e) => Err(format!("the web view could not be made: {e}")),
     }
 }
 
@@ -243,23 +239,9 @@ fn send(hwnd: HWND, message: &str) {
     let script = format!("window.freefall && window.freefall.receive({message});");
     VIEWS.with(|views| {
         if let Some(view) = views.borrow().get(&(hwnd.0 as isize)) {
-            let r = view.evaluate_script(&script);
-            debug(&format!("send to {}: {:?}", hwnd.0 as isize, r.err()));
-        } else {
-            debug(&format!("send to {}: no view", hwnd.0 as isize));
+            let _ = view.evaluate_script(&script);
         }
     });
-}
-
-/// Debug aid for the UI handshake: when `FREEFALL_UI_DEBUG_LOG` names a file,
-/// each step is appended to it.
-fn debug(line: &str) {
-    if let Ok(path) = std::env::var("FREEFALL_UI_DEBUG_LOG") {
-        use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(f, "{line}");
-        }
-    }
 }
 
 /// Post the current status to the page (the status pill and the summary panel).

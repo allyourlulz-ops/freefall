@@ -435,7 +435,6 @@ impl TrayApp {
 
     fn poll(&mut self) {
         let ready: Vec<(Kind, HWND)> = PENDING.with(|p| p.borrow_mut().drain(..).collect());
-        debug(&format!("poll ready {}", ready.len()));
         for (kind, hwnd) in ready {
             send_state(self, kind, hwnd);
         }
@@ -667,9 +666,7 @@ fn create_window_for(
 /// `demo`/`continue` finish the first run, `quit` quits, `close` closes the
 /// Ask or Status window, and `drag` moves the window by its header.
 fn on_web_message(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND, message: &str) {
-    debug(&format!("message kind {kind:?} {message}"));
     let Ok(value) = serde_json::from_str::<serde_json::Value>(message) else {
-        debug("message: not JSON");
         return;
     };
     let Some(kind_of) = value.get("type").and_then(|v| v.as_str()) else {
@@ -699,22 +696,9 @@ fn on_web_message(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND, message: &
 /// holds the borrow while the page loads).
 fn request_state(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND) {
     if let Ok(a) = app.try_borrow() {
-        debug("request_state: free, sending");
         send_state(&a, kind, hwnd);
     } else {
-        debug("request_state: borrowed, queued");
         PENDING.with(|p| p.borrow_mut().push((kind, hwnd)));
-    }
-}
-
-/// Debug aid for the UI handshake: when `FREEFALL_UI_DEBUG_LOG` names a file,
-/// each step is appended to it.
-fn debug(line: &str) {
-    if let Ok(path) = std::env::var("FREEFALL_UI_DEBUG_LOG") {
-        use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(f, "{line}");
-        }
     }
 }
 

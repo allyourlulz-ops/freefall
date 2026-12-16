@@ -167,9 +167,11 @@ function Get-JsValue([string] $Kind, [string] $Script) {
   } | ConvertTo-Json -Compress -Depth 5
   $raw = [string][FreefallSocket]::Send($wsUrl, $message, 5000)
   $reply = $raw | ConvertFrom-Json
-  if ($reply.error) { throw "page script failed: $($reply.error.message)" }
-  if ($reply.result.exceptionDetails) {
-    throw "page script threw: $($reply.result.exceptionDetails.text)"
+  $errInfo = $reply.PSObject.Properties["error"]
+  if ($errInfo -and $errInfo.Value) { throw "page script failed: $($errInfo.Value.message)" }
+  $excInfo = $reply.result.PSObject.Properties["exceptionDetails"]
+  if ($excInfo -and $excInfo.Value) {
+    throw "page script threw: $($excInfo.Value.text)"
   }
   return $reply.result.result.value
 }
