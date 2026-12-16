@@ -9,6 +9,13 @@
   one instance per user and that Quit stops the brain the app started. Then
   starts a separate brain, checks the app uses it without owning it, keeps the
   existing CLI working, and uninstalls. Leaves the MSI logs in -LogDir.
+
+  The tray dialogs are WebView2 pages hosting the React UI from bin\ui. The
+  proof drives them over the DevTools protocol: for this run WebView2 gets a
+  loopback-only debugging port (WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS keeps
+  the app's own privacy switches and adds --remote-debugging-port=9222), and
+  the script reads each page's text and clicks and types in its controls the
+  way a user would.
 #>
 param(
   [Parameter(Mandatory = $true)] [string] $Msi,
@@ -22,6 +29,15 @@ if (-not (Test-Path -LiteralPath $Msi)) { throw "MSI not found: $Msi" }
 $Msi = (Resolve-Path -LiteralPath $Msi).Path
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
+$CdpPort = 9222
+$CdpBase = "http://127.0.0.1:$CdpPort"
+# The app's own switches (web.rs) plus the loopback debugging port: WebView2
+# lets this environment variable replace the options' browser arguments.
+$BrowserArgs = "--remote-debugging-port=$CdpPort " +
+  "--disable-background-networking --disable-component-update --disable-sync " +
+  "--disable-domain-reliability --disable-extensions --no-first-run --disable-breakpad " +
+  "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"
+
 Add-Type @"
 using System;
 using System.Text;
@@ -29,46 +45,69 @@ using System.Runtime.InteropServices;
 public static class FreefallTrayNative {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)]
   public static extern IntPtr FindWindow(string cls, string title);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)]
-  public static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string cls, string title);
   [DllImport("user32.dll")]
   public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wparam, IntPtr lparam);
-  [DllImport("user32.dll", EntryPoint="SendMessageW")]
-  public static extern IntPtr SendMessagePlain(IntPtr hwnd, uint msg, IntPtr wparam, IntPtr lparam);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageW")]
-  public static extern IntPtr SendMessageText(IntPtr hwnd, uint msg, IntPtr wparam, StringBuilder lparam);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageW")]
-  public static extern IntPtr SendMessageStr(IntPtr hwnd, uint msg, IntPtr wparam, string lparam);
-  [DllImport("user32.dll", EntryPoint="GetWindowLongW")]
-  public static extern int GetWindowLong(IntPtr hwnd, int index);
-  // WM_GETTEXT works across processes (GetWindowText does not for controls).
-  public static string Text(IntPtr hwnd) {
-    int n = (int)SendMessagePlain(hwnd, 0x000E, IntPtr.Zero, IntPtr.Zero);
-    if (n <= 0) return "";
-    var sb = new StringBuilder(n + 1);
-    SendMessageText(hwnd, 0x000D, (IntPtr)(n + 1), sb);
+}
+"@
+
+Add-Type -ReferencedAssemblies "System.dll", "System.Core.dll" @"
+using System;
+using System.Net.WebSockets;
+using System.Text;
+using System.Threading;
+public static class FreefallCdp {
+  private static string Escape(string s) {
+    var sb = new StringBuilder();
+    foreach (char c in s) {
+      switch (c) {
+        case '"': sb.Append("\\\""); break;
+        case '\\': sb.Append("\\\\"); break;
+        case '\n': sb.Append("\\n"); break;
+        case '\r': sb.Append("\\r"); break;
+        case '\t': sb.Append("\\t"); break;
+        default:
+          if (c < 0x20) sb.AppendFormat("\\u{0:x4}", (int)c);
+          else sb.Append(c);
+          break;
+      }
+    }
     return sb.ToString();
   }
-  // The read-only output (longest) or the editable input Edit of a window.
-  public static IntPtr EditControl(IntPtr parent, bool readOnly) {
-    IntPtr best = IntPtr.Zero;
-    IntPtr h = IntPtr.Zero;
-    int bestLen = -1;
-    while ((h = FindWindowExW(parent, h, "Edit", null)) != IntPtr.Zero) {
-      bool ro = (GetWindowLong(h, -16) & 0x0800) != 0;
-      if (ro != readOnly) continue;
-      if (!readOnly) return h;
-      int n = Text(h).Length;
-      if (n > bestLen) { bestLen = n; best = h; }
+  public static string Eval(string wsUrl, string expression, int timeoutMs) {
+    using (var ws = new ClientWebSocket()) {
+      var cts = new CancellationTokenSource(timeoutMs);
+      try {
+        ws.ConnectAsync(new Uri(wsUrl), cts.Token).GetAwaiter().GetResult();
+        string body = "{\"id\":1,\"method\":\"Runtime.evaluate\",\"params\":{\"expression\":\"" +
+          Escape(expression) + "\",\"returnByValue\":true,\"awaitPromise\":true}}";
+        var bytes = Encoding.UTF8.GetBytes(body);
+        ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, cts.Token)
+          .GetAwaiter().GetResult();
+        var buffer = new byte[16384];
+        while (true) {
+          var text = new StringBuilder();
+          WebSocketReceiveResult r;
+          do {
+            r = ws.ReceiveAsync(new ArraySegment<byte>(buffer), cts.Token).GetAwaiter().GetResult();
+            if (r.MessageType == WebSocketMessageType.Close) break;
+            text.Append(Encoding.UTF8.GetString(buffer, 0, r.Count));
+          } while (!r.EndOfMessage);
+          if (r.MessageType == WebSocketMessageType.Close) {
+            throw new InvalidOperationException("the page closed the debugging socket");
+          }
+          string message = text.ToString();
+          if (message.IndexOf("\"id\":1") >= 0) {
+            try {
+              ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "done",
+                CancellationToken.None).Wait(300);
+            } catch { }
+            return message;
+          }
+        }
+      } catch (OperationCanceledException) {
+        throw new TimeoutException("the page did not answer the DevTools call");
+      }
     }
-    return best;
-  }
-  public static IntPtr Button(IntPtr parent, string text) {
-    IntPtr h = IntPtr.Zero;
-    while ((h = FindWindowExW(parent, h, "Button", null)) != IntPtr.Zero) {
-      if (Text(h) == text) return h;
-    }
-    return IntPtr.Zero;
   }
 }
 "@
@@ -76,6 +115,9 @@ public static class FreefallTrayNative {
 $Install = Join-Path $env:ProgramFiles "Freefall"
 $TrayExe = Join-Path $Install "bin\freefall-tray.exe"
 $CliExe = Join-Path $Install "bin\freefall-windows.exe"
+$UiPage = Join-Path $Install "bin\ui\index.html"
+$UiAssets = Join-Path $Install "bin\ui\assets"
+$Font = Join-Path $Install "bin\fonts\Inter-Regular.otf"
 $Python = Join-Path $Install "brain\python\python.exe"
 $BrainCmd = Join-Path $Install "freefall-brain.cmd"
 $Shortcut = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Freefall.lnk"
@@ -88,7 +130,8 @@ $BrainPid = $null
 $External = $null
 $OldKeys = @{}
 $EnvNames = @("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
-              "FREEFALL_FAKE_CHUNK_MS", "FREEFALL_DATA_DIR")
+              "FREEFALL_FAKE_CHUNK_MS", "FREEFALL_DATA_DIR", "FREEFALL_UI_THEME",
+              "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
 
 function Restore-Env {
   foreach ($k in $EnvNames) {
@@ -128,38 +171,67 @@ function Wait-No-Window([string] $Name, [int] $Seconds = 20) {
   Wait-Until { if (-not (Find-Window $Name)) { $true } else { $false } } "window '$Name' to close" $Seconds | Out-Null
 }
 
-function Invoke-Button($Window, [string] $Name) {
-  $button = [FreefallTrayNative]::Button($Window, $Name)
-  if ($button -eq $Zero) { throw "button '$Name' not found" }
-  # BM_CLICK: the same BN_CLICKED the user's click sends.
-  if (-not [FreefallTrayNative]::PostMessage($button, 0x00F5, $Zero, $Zero)) {
-    throw "could not click '$Name'"
+function Get-JsString([string] $Text) {
+  return '"' + $Text.Replace('\', '\\').Replace('"', '\"') + '"'
+}
+
+function Get-CdpTarget([string] $Kind, [int] $Seconds = 30) {
+  return Wait-Until {
+    $found = $null
+    try {
+      $targets = @(Invoke-RestMethod -Uri "$CdpBase/json" -TimeoutSec 2)
+      foreach ($t in $targets) {
+        if (([string]$t.type -eq "page") -and ([string]$t.url -like "*kind=$Kind*")) {
+          $found = [string]$t.webSocketDebuggerUrl
+        }
+      }
+    } catch { }
+    $found
+  } "the $Kind page in WebView2" $Seconds
+}
+
+function Get-JsValue([string] $Kind, [string] $Script) {
+  $wsUrl = Get-CdpTarget $Kind 5
+  $raw = [string][FreefallCdp]::Eval($wsUrl, $Script, 5000)
+  $reply = $raw | ConvertFrom-Json
+  if ($reply.error) { throw "page script failed: $($reply.error.message)" }
+  if ($reply.result.exceptionDetails) {
+    throw "page script threw: $($reply.result.exceptionDetails.text)"
   }
+  return $reply.result.result.value
 }
 
-function Get-DialogText($Window) {
-  $edit = [FreefallTrayNative]::EditControl($Window, $true)
-  if ($edit -eq $Zero) { return "" }
-  return [FreefallTrayNative]::Text($edit)
+function Get-PageText([string] $Kind) {
+  return [string](Get-JsValue $Kind "document.body ? document.body.innerText : ''")
 }
 
-function Set-AskText($Window, [string] $Text) {
-  $edit = [FreefallTrayNative]::EditControl($Window, $false)
-  if ($edit -eq $Zero) { throw "editable Ask field not found" }
-  [FreefallTrayNative]::SendMessageStr($edit, 0x000C, $Zero, $Text) | Out-Null
-}
-
-function Get-TextWhen($Window, [string] $Needle, [int] $Seconds = 30) {
+function Get-TextWhen([string] $Kind, [string] $Needle, [int] $Seconds = 30) {
   $deadline = (Get-Date).AddSeconds($Seconds)
   $last = ""
   while ((Get-Date) -lt $deadline) {
     try {
-      $last = Get-DialogText $Window
+      $last = Get-PageText $Kind
       if ($last -like "*$Needle*") { return $last }
     } catch { }
-    Start-Sleep -Milliseconds 200
+    Start-Sleep -Milliseconds 250
   }
-  throw "text '$Needle' did not appear; last text was:`n$last"
+  throw "text '$Needle' did not appear in the $Kind page; last text was:`n$last"
+}
+
+function Invoke-PageClick([string] $Kind, [string] $Text) {
+  $js = "(() => { const b = Array.from(document.querySelectorAll('button')).find(x => (x.textContent || '').trim() === " +
+    (Get-JsString $Text) + "); if (!b) return 'missing'; b.click(); return 'clicked'; })()"
+  $got = [string](Get-JsValue $Kind $js)
+  if ($got -ne "clicked") { throw "button '$Text' was not found in the $Kind page (got '$got')" }
+}
+
+function Set-AskText([string] $Text) {
+  $js = "(() => { const i = document.querySelector('input'); if (!i) return 'missing'; " +
+    "const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; " +
+    "set.call(i, " + (Get-JsString $Text) + "); " +
+    "i.dispatchEvent(new Event('input', { bubbles: true })); return 'set:' + i.value; })()"
+  $got = [string](Get-JsValue "ask" $js)
+  if ($got -ne "set:$Text") { throw "the Ask field did not take the text (got '$got')" }
 }
 
 function Post-TrayCommand([int] $Id) {
@@ -191,6 +263,10 @@ function Wait-Port([int] $Port, [int] $Seconds = 30) {
   Wait-Until { Test-Port $Port } "port $Port" $Seconds | Out-Null
 }
 
+function Wait-NoPort([int] $Port, [int] $Seconds = 20) {
+  Wait-Until { if (-not (Test-Port $Port)) { $true } else { $false } } "port $Port to close" $Seconds | Out-Null
+}
+
 function Wait-ProcessExit([int] $Id, [int] $Seconds = 20) {
   $deadline = (Get-Date).AddSeconds($Seconds)
   while ((Get-Date) -lt $deadline) {
@@ -208,6 +284,25 @@ function Get-BrainChildren([int] $ParentPid) {
     })
 }
 
+function Get-Children([int] $ParentPid, [string] $Name) {
+  $all = @(Get-CimInstance Win32_Process -Filter "Name='$Name'")
+  $frontier = @($ParentPid)
+  $found = @()
+  while ($frontier.Count -gt 0) {
+    $next = @()
+    foreach ($p in $frontier) {
+      foreach ($c in $all) {
+        if ([int]$c.ParentProcessId -eq [int]$p) {
+          $found += $c
+          $next += [int]$c.ProcessId
+        }
+      }
+    }
+    $frontier = $next
+  }
+  return $found
+}
+
 function Assert-LoopbackOnly([int] $ProcessId, [string] $What) {
   $conns = @(Get-NetTCPConnection -OwningProcess $ProcessId -ErrorAction SilentlyContinue)
   foreach ($c in $conns) {
@@ -215,6 +310,12 @@ function Assert-LoopbackOnly([int] $ProcessId, [string] $What) {
     if ($remote -and $remote -notin @("0.0.0.0", "::", "127.0.0.1", "::1")) {
       throw "$What opened a non-loopback connection to $remote"
     }
+  }
+}
+
+function Assert-WebViewLoopback([int] $TrayPid) {
+  foreach ($p in @(Get-Children $TrayPid "msedgewebview2.exe")) {
+    Assert-LoopbackOnly ([int]$p.ProcessId) "the page (WebView2)"
   }
 }
 
@@ -231,7 +332,7 @@ try {
   $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i `"$Msi`" /qn /norestart /l*v `"$installLog`""
   if ($p.ExitCode -ne 0) { throw "msiexec /i failed with $($p.ExitCode); see $installLog" }
   $Installed = $true
-  foreach ($path in @($TrayExe, $CliExe, $Python, $BrainCmd, $Shortcut)) {
+  foreach ($path in @($TrayExe, $CliExe, $UiPage, $UiAssets, $Font, $Python, $BrainCmd, $Shortcut)) {
     if (-not (Test-Path -LiteralPath $path)) { throw "install is missing $path" }
   }
   $shell = New-Object -ComObject WScript.Shell
@@ -246,18 +347,20 @@ try {
   # A dummy key proves Demo does not use it; a delay makes Stop/Retry testable.
   $env:OPENAI_API_KEY = "sk-freefall-msi-test-not-a-real-key"
   $env:FREEFALL_FAKE_CHUNK_MS = "70"
+  # The pages' loopback debugging port for this proof run.
+  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $BrowserArgs
 
   Write-Host "2/8 Start menu launches the tray app and first run explains sharing"
   Start-Process -FilePath $Shortcut | Out-Null
   $onboard = Wait-Window "Welcome to Freefall" 40
-  $explain = Get-TextWhen $onboard "Try Demo"
+  $explain = Get-TextWhen "onboarding" "Try Demo" 40
   foreach ($needle in @("What Freefall shares", "Nothing is captured or sent", "no key, no network",
                         "dry-runs one request", "clicks or types nothing", "Quit stops the brain")) {
     if ($explain -notlike "*$needle*") { throw "first-run explanation is missing: $needle" }
   }
 
   Write-Host "3/8 Demo needs no key or network and posts no input"
-  Invoke-Button $onboard "Try Demo"
+  Invoke-PageClick "onboarding" "Try Demo"
   Wait-No-Window "Welcome to Freefall"
   $app = Wait-Until { @(Get-Process -Name "freefall-tray" -ErrorAction SilentlyContinue) | Select-Object -First 1 } "the tray process"
   $AppPid = $app.Id
@@ -271,6 +374,7 @@ try {
   $BrainPid = [int]$brain.ProcessId
   Assert-LoopbackOnly $AppPid "the tray app"
   Assert-LoopbackOnly $BrainPid "the Demo brain"
+  Assert-WebViewLoopback $AppPid
 
   Write-Host "4/8 one instance per user; typed Ask and Status"
   $second = Start-Process -FilePath $TrayExe -PassThru -Wait
@@ -279,29 +383,29 @@ try {
     throw "a second freefall-tray process is running"
   }
   $ask = Wait-Window "Ask Freefall"
-  $demoText = Get-TextWhen $ask "This is a dry run" 40
+  $demoText = Get-TextWhen "ask" "This is a dry run" 40
   if ($demoText -notlike "*Mode: Demo (no key, no network; dry run)*") { throw "Demo mode is not shown: $demoText" }
   if ($demoText -notlike "*Brain: started by Freefall*") { throw "Demo brain is not owned: $demoText" }
   if ($demoText -notlike "*Status: Done*") { throw "Demo did not finish: $demoText" }
 
   Post-TrayCommand 1002
   $statusWin = Wait-Window "Freefall status"
-  $statusText = Get-TextWhen $statusWin "Mode: Demo (no key, no network; dry run)"
+  $statusText = Get-TextWhen "status" "Mode: Demo (no key, no network; dry run)" 40
   if ($statusText -notlike "*Brain: started by Freefall*") { throw "Status lost the brain owner: $statusText" }
-  Invoke-Button $statusWin "Close"
+  Invoke-PageClick "status" "Close"
   Wait-No-Window "Freefall status"
 
   Write-Host "5/8 typed Ask, Stop, Retry"
-  Set-AskText $ask "show me a dry run"
-  Invoke-Button $ask "Ask"
+  Set-AskText "show me a dry run"
+  Invoke-PageClick "ask" "Ask"
   Start-Sleep -Milliseconds 700
   Post-TrayCommand 1004
-  $stopped = Get-TextWhen $ask "Status: Stopped" 20
+  $stopped = Get-TextWhen "ask" "Status: Stopped" 20
   if ($stopped -notlike "*Last request: show me a dry run*") { throw "Stop lost the request: $stopped" }
   if (-not (Get-Process -Id $BrainPid -ErrorAction SilentlyContinue)) { throw "Stop killed the brain child" }
 
   Post-TrayCommand 1003
-  $retried = Get-TextWhen $ask "Status: Done" 40
+  $retried = Get-TextWhen "ask" "Status: Done" 40
   if ($retried -notlike "*Last request: show me a dry run*") { throw "Retry did not resend: $retried" }
 
   Write-Host "6/8 Quit stops only the child brain"
@@ -315,6 +419,7 @@ try {
   if (@(Get-Process -Name "freefall-tray" -ErrorAction SilentlyContinue).Count -ne 0) {
     throw "Quit left the tray app running"
   }
+  Wait-NoPort $CdpPort 20
 
   Write-Host "7/8 a separately started brain is used but never owned; the CLI still works"
   if (Test-Port 8765) { throw "port 8765 is already in use before the external brain starts" }
@@ -334,7 +439,7 @@ try {
   $second2 = Start-Process -FilePath $TrayExe -PassThru -Wait
   if ($second2.ExitCode -ne 0) { throw "the second launch failed with $($second2.ExitCode)" }
   $ask2 = Wait-Window "Ask Freefall"
-  $externalText = Get-TextWhen $ask2 "already running (not managed by Freefall)" 40
+  $externalText = Get-TextWhen "ask" "already running (not managed by Freefall)" 40
   if ($externalText -notlike "*Status: Ready*") { throw "the app did not become ready: $externalText" }
   if (@(Get-BrainChildren $AppPid).Count -ne 0) { throw "the app started a second brain beside the external one" }
 
@@ -350,6 +455,7 @@ try {
   Stop-Process -Id $External.Id -Force
   Wait-ProcessExit $External.Id 10
   $External = $null
+  Wait-NoPort $CdpPort 20
 
   Write-Host "8/8 clean uninstall"
   $uninstallLog = Join-Path $LogDir "uninstall.log"

@@ -15,6 +15,12 @@ use std::ptr::null_mut;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
+thread_local! {
+    /// Pages that posted `ready` while the tray state was borrowed (the
+    /// timer answers them as soon as the borrow is released).
+    static PENDING: RefCell<Vec<(Kind, HWND)>> = const { RefCell::new(Vec::new()) };
+}
+
 use freefall_client_core::backend::Backends;
 use freefall_client_core::fakes;
 use freefall_client_core::safety::UserEvent;
@@ -428,6 +434,10 @@ impl TrayApp {
     }
 
     fn poll(&mut self) {
+        let ready: Vec<(Kind, HWND)> = PENDING.with(|p| p.borrow_mut().drain(..).collect());
+        for (kind, hwnd) in ready {
+            send_state(self, kind, hwnd);
+        }
         let mut latest = None;
         while let Ok(s) = self.worker.statuses().try_recv() {
             latest = Some(s);
@@ -663,15 +673,7 @@ fn on_web_message(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND, message: &
         return;
     };
     match kind_of {
-        "ready" => {
-            if let Ok(a) = app.try_borrow() {
-                match kind {
-                    Kind::Onboarding => super::web::first_run(hwnd, FIRST_RUN_TEXT),
-                    Kind::Ask | Kind::Status => super::web::status(hwnd, &a.status),
-                    Kind::Tray => {}
-                }
-            }
-        }
+        "ready" => request_state(app, kind, hwnd),
         "drag" => drag_window(hwnd),
         "ask" if kind == Kind::Ask => {
             let text = value.get("text").and_then(|v| v.as_str()).unwrap_or("");
@@ -686,6 +688,25 @@ fn on_web_message(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND, message: &
             let _ = unsafe { DestroyWindow(hwnd) };
         }
         _ => {}
+    }
+}
+
+/// The page just loaded and asked for its first state: answer now, or leave
+/// it to the timer when the tray state is borrowed (the window creation
+/// holds the borrow while the page loads).
+fn request_state(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND) {
+    if let Ok(a) = app.try_borrow() {
+        send_state(&a, kind, hwnd);
+    } else {
+        PENDING.with(|p| p.borrow_mut().push((kind, hwnd)));
+    }
+}
+
+fn send_state(app: &TrayApp, kind: Kind, hwnd: HWND) {
+    match kind {
+        Kind::Onboarding => super::web::first_run(hwnd, FIRST_RUN_TEXT),
+        Kind::Ask | Kind::Status => super::web::status(hwnd, &app.status),
+        Kind::Tray => {}
     }
 }
 

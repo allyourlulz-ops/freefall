@@ -18,9 +18,7 @@ pub fn chosen(value: Option<&str>) -> Option<bool> {
 /// The theme once: the override, else what the system theme says.
 pub fn dark(system: impl FnOnce() -> bool) -> bool {
     static DARK: OnceLock<bool> = OnceLock::new();
-    *DARK.get_or_init(|| {
-        chosen(std::env::var("FREEFALL_UI_THEME").ok().as_deref()).unwrap_or_else(system)
-    })
+    *DARK.get_or_init(|| chosen(std::env::var("FREEFALL_UI_THEME").ok().as_deref()).unwrap_or_else(system))
 }
 
 #[cfg(test)]

@@ -20,9 +20,7 @@ use std::ffi::c_void;
 use std::num::NonZeroIsize;
 use std::path::Path;
 
-use raw_window_handle::{
-    HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
-};
+use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle};
 use windows::Win32::Foundation::HWND;
 use windows::core::PCWSTR;
 use wry::dpi::{PhysicalPosition, PhysicalSize};
@@ -34,7 +32,7 @@ use crate::agent::{Phase, Status};
 
 thread_local! {
     static VIEWS: RefCell<HashMap<isize, WebView>> = RefCell::new(HashMap::new());
-    static CONTEXT: RefCell<Option<WebContext>> = RefCell::new(None);
+    static CONTEXT: RefCell<Option<WebContext>> = const { RefCell::new(None) };
 }
 
 /// A parent window that wry can build the web view's child window on.
@@ -306,7 +304,10 @@ mod tests {
         };
         assert_eq!(get("/").status(), 200);
         assert_eq!(get("/index.html").headers()["Content-Type"], "text/html; charset=utf-8");
-        assert_eq!(get("/assets/app.js").headers()["Content-Type"], "text/javascript; charset=utf-8");
+        assert_eq!(
+            get("/assets/app.js").headers()["Content-Type"],
+            "text/javascript; charset=utf-8"
+        );
         assert_eq!(get("/fonts/Inter-Regular.otf").headers()["Content-Type"], "font/otf");
         assert_eq!(get("/secret.txt").status(), 404);
         assert_eq!(get("/%2e%2e/secret.txt").status(), 404);
