@@ -31,6 +31,7 @@ def test_the_msi_builds_and_stages_both_binaries():
 def test_the_msi_builds_the_tray_ui_with_node_and_stages_it():
     build = BUILD.read_text(encoding="utf-8")
     assert "npm.cmd ci --no-audit --no-fund" in build
+    assert "npm.cmd run typecheck" in build
     assert "npm.cmd run build" in build
     assert '$Ui = Join-Path $Root "clients\\windows\\ui"' in build
     assert 'Join-Path $Stage "bin\\ui"' in build

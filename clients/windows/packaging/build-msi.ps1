@@ -67,6 +67,8 @@ Push-Location -LiteralPath $Ui
 try {
   npm.cmd ci --no-audit --no-fund
   if ($LASTEXITCODE -ne 0) { throw "npm ci of the tray UI failed" }
+  npm.cmd run typecheck
+  if ($LASTEXITCODE -ne 0) { throw "the tray UI type check failed" }
   npm.cmd run build
   if ($LASTEXITCODE -ne 0) { throw "the tray UI build failed" }
 } finally {
