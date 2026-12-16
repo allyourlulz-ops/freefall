@@ -146,6 +146,8 @@ def test_report_has_no_secret_values_and_asks_again():
     assert not sel["needs_key"] and not sel["decider_needs_key"]
     assert r["keys"]["saved"] == ["OPENROUTER_API_KEY"]
     assert r["agents"]["codex"] == "signed-in"
+    assert [p["name"] for p in r["permissions"]] == ["Screen capture", "Input injection", "Microphone"]
+    assert r["permissions"][0]["status"] == "ok"
     assert r["disclosure"]["recipients"] == ["OpenRouter (Google model)"]
     assert r["disclosure"]["unaccepted"] == ["OpenRouter (Google model)"]
     assert "OpenRouter (Google model)" in r["disclosure"]["text"]

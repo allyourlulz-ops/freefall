@@ -22,6 +22,7 @@ Kept in step with app/Sources/FreefallCore/{BrainLaunch,Disclosure,Onboarding}.s
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Mapping, Sequence
@@ -427,6 +428,39 @@ def key_status(
     return out
 
 
+def permissions() -> list[dict[str, str]]:
+    """The Permissions page: screen capture, input injection and the
+    microphone on this PC. Windows has no permission prompt for capture;
+    input into elevated windows needs Freefall run as administrator."""
+    elevated = False
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            elevated = bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except Exception:
+            elevated = False
+    return [
+        {
+            "name": "Screen capture",
+            "status": "ok",
+            "note": "Windows captures the screen without a permission prompt.",
+        },
+        {
+            "name": "Input injection",
+            "status": "ok" if elevated else "limited",
+            "note": "Live input works."
+            if elevated
+            else "A window opened as administrator needs Freefall run as administrator.",
+        },
+        {
+            "name": "Microphone",
+            "status": "not yet",
+            "note": "Asked for when push to talk is added; typed Ask works without it.",
+        },
+    ]
+
+
 def mcp_report(
     tunnel_url: str = "",
     tunnel_token: str = "",
@@ -541,6 +575,7 @@ def report(
         },
         "keys": keys,
         "agents": found,
+        "permissions": permissions(),
         "mcp": mcp_report(tunnel_url, tunnel_token, env=env, home=home, find=find),
         "disclosure": {
             "recipients": recips,
