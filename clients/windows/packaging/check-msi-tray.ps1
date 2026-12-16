@@ -326,7 +326,7 @@ try {
   Write-Host "2/8 Start menu launches the tray app and first run explains sharing"
   Start-Process -FilePath $Shortcut | Out-Null
   $onboard = Wait-Window "Welcome to Freefall" 40
-  $explain = Get-TextWhen "onboarding" "Try Demo" 40
+  $explain = Get-TextWhen "onboarding" "Nothing is captured or sent" 40
   foreach ($needle in @("What Freefall shares", "Nothing is captured or sent", "no key, no network",
                         "dry-runs one request", "clicks or types nothing", "Quit stops the brain")) {
     if ($explain -notlike "*$needle*") { throw "first-run explanation is missing: $needle" }
