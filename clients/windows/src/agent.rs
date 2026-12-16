@@ -563,7 +563,7 @@ impl Session {
         let transport = match WsTransport::connect(&url, Duration::from_secs(5)) {
             Ok(t) => t,
             Err(e) => {
-                self.set_error("Brain connection failed", format!("{e}"));
+                self.set_error("Brain connection failed", e);
                 return false;
             }
         };
