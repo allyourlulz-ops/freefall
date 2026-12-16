@@ -103,7 +103,7 @@ function Restore-Env {
 $Zero = [IntPtr]::Zero
 
 function Find-Window([string] $Name) {
-  $h = [FreefallTrayNative]::FindWindow($null, $Name)
+  $h = [FreefallTrayNative]::FindWindow("FreefallWindow", $Name)
   if ($h -eq $Zero) { return $null }
   return $h
 }
