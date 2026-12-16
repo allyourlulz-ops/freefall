@@ -435,13 +435,15 @@ impl TrayApp {
         let Some(tray) = self.tray else {
             return Err("the tray window was not created".into());
         };
-        let mut nid = NOTIFYICONDATAW::default();
-        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
-        nid.hWnd = tray;
-        nid.uID = TRAY_ICON_ID;
-        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-        nid.uCallbackMessage = WM_TRAY;
-        nid.hIcon = self.icon;
+        let mut nid = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: tray,
+            uID: TRAY_ICON_ID,
+            uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+            uCallbackMessage: WM_TRAY,
+            hIcon: self.icon,
+            ..Default::default()
+        };
         copy_tip(&mut nid.szTip, &self.status.tray_tip());
         if !unsafe { Shell_NotifyIconW(NIM_ADD, &nid) }.as_bool() {
             return Err("the notification-area icon could not be added".into());
@@ -455,11 +457,13 @@ impl TrayApp {
         if !self.icon_added {
             return;
         }
-        let mut nid = NOTIFYICONDATAW::default();
-        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
-        nid.hWnd = tray;
-        nid.uID = TRAY_ICON_ID;
-        nid.uFlags = NIF_TIP;
+        let mut nid = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: tray,
+            uID: TRAY_ICON_ID,
+            uFlags: NIF_TIP,
+            ..Default::default()
+        };
         copy_tip(&mut nid.szTip, &self.status.tray_tip());
         if !unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) }.as_bool() {
             // Explorer may have restarted: put the icon back.
@@ -473,10 +477,12 @@ impl TrayApp {
     fn remove_tray_icon(&mut self) {
         let Some(tray) = self.tray.take() else { return };
         if self.icon_added {
-            let mut nid = NOTIFYICONDATAW::default();
-            nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
-            nid.hWnd = tray;
-            nid.uID = TRAY_ICON_ID;
+            let nid = NOTIFYICONDATAW {
+                cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                hWnd: tray,
+                uID: TRAY_ICON_ID,
+                ..Default::default()
+            };
             let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
             self.icon_added = false;
         }
@@ -1053,10 +1059,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 }
                 // remove_tray_icon takes the HWND, so keep the physical
                 // window handle for NIM_DELETE here too.
-                let mut nid = NOTIFYICONDATAW::default();
-                nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
-                nid.hWnd = hwnd;
-                nid.uID = TRAY_ICON_ID;
+                let nid = NOTIFYICONDATAW {
+                    cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                    hWnd: hwnd,
+                    uID: TRAY_ICON_ID,
+                    ..Default::default()
+                };
                 let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
                 unsafe { PostQuitMessage(0) };
                 return LRESULT(0);

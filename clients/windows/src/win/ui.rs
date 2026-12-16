@@ -577,6 +577,7 @@ impl Gfx {
 
     /// A frosted card. Its solid fill matches the Edit child inside it; a top
     /// sheen and a hairline give the glass edge.
+    #[allow(clippy::too_many_arguments)]
     fn card(&self, x: f32, y: f32, w: f32, h: f32, r: f32, fill: u32, p: &Palette) {
         let Some(path) = self.round_path(x, y, w, h, r) else { return };
         self.fill(path, fill);
