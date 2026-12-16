@@ -69,7 +69,8 @@ windows are per-monitor DPI aware and rounded.
 WebView2 is the Evergreen runtime: present on Windows 11, and installed on
 Windows 10 by Microsoft Edge updates. The page makes no network requests;
 the tray app passes `--disable-background-networking` and the other WebView2
-switches that keep background traffic off.
+switches that keep background traffic off (`FREEFALL_UI_BROWSER_ARGS` appends
+extra switches for one run, as the MSI proof's debugging port does).
 
 Dry-run is the default. Full screen is the default capture scope; `--private
 APP` (the executable name, e.g. `notepad`) binds the session to the topmost
@@ -150,9 +151,9 @@ explanation, runs the offline Demo, proves one tray instance, typed Ask,
 Status, Stop, Retry and Quit, checks Demo makes only loopback connections,
 starts a separate brain to prove it is used but never owned, runs the
 installed CLI, and uninstalls. The dialogs are driven over the WebView2
-DevTools protocol on a loopback port (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`
-adds `--remote-debugging-port=9222` to the app's own switches for that run):
-the script reads the page text and clicks and types in its controls.
+DevTools protocol on a loopback port (`FREEFALL_UI_BROWSER_ARGS` adds
+`--remote-debugging-port=9222` to the app's own WebView2 switches for that
+run): the script reads the page text and clicks and types in its controls.
 
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File clients/windows/packaging/check-msi-tray.ps1 `

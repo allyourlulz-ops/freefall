@@ -11,11 +11,11 @@
   existing CLI working, and uninstalls. Leaves the MSI logs in -LogDir.
 
   The tray dialogs are WebView2 pages hosting the React UI from bin\ui. The
-  proof drives them over the DevTools protocol: for this run WebView2 gets a
-  loopback-only debugging port (WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS keeps
-  the app's own privacy switches and adds --remote-debugging-port=9222), and
-  the script reads each page's text and clicks and types in its controls the
-  way a user would.
+  proof drives them over the DevTools protocol: for this run the app adds a
+  loopback-only debugging port to its own WebView2 switches
+  (FREEFALL_UI_BROWSER_ARGS=--remote-debugging-port=9222), and the script
+  reads each page's text and clicks and types in its controls the way a user
+  would.
 #>
 param(
   [Parameter(Mandatory = $true)] [string] $Msi,
@@ -31,16 +31,9 @@ New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
 $CdpPort = 9222
 $CdpBase = "http://127.0.0.1:$CdpPort"
-# The app's own switches (web.rs) plus the loopback debugging port: WebView2
-# lets this environment variable replace the options' browser arguments.
-$BrowserArgs = "--remote-debugging-port=$CdpPort " +
-  "--disable-background-networking --disable-component-update --disable-sync " +
-  "--disable-domain-reliability --disable-extensions --no-first-run --disable-breakpad " +
-  "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"
 
 Add-Type @"
 using System;
-using System.Text;
 using System.Runtime.InteropServices;
 public static class FreefallTrayNative {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)]
@@ -50,62 +43,37 @@ public static class FreefallTrayNative {
 }
 "@
 
-Add-Type -ReferencedAssemblies "System.dll", "System.Core.dll" @"
+$Refs = @("System.dll", "System.Core.dll")
+if ($PSVersionTable.PSEdition -eq "Core") {
+  $Refs += @("System.Net.WebSockets", "System.Net.WebSockets.Client")
+}
+Add-Type -ReferencedAssemblies $Refs @"
 using System;
 using System.Net.WebSockets;
 using System.Text;
 using System.Threading;
-public static class FreefallCdp {
-  private static string Escape(string s) {
-    var sb = new StringBuilder();
-    foreach (char c in s) {
-      switch (c) {
-        case '"': sb.Append("\\\""); break;
-        case '\\': sb.Append("\\\\"); break;
-        case '\n': sb.Append("\\n"); break;
-        case '\r': sb.Append("\\r"); break;
-        case '\t': sb.Append("\\t"); break;
-        default:
-          if (c < 0x20) sb.AppendFormat("\\u{0:x4}", (int)c);
-          else sb.Append(c);
-          break;
-      }
-    }
-    return sb.ToString();
-  }
-  public static string Eval(string wsUrl, string expression, int timeoutMs) {
+public static class FreefallSocket {
+  public static string Send(string wsUrl, string json, int timeoutMs) {
     using (var ws = new ClientWebSocket()) {
       var cts = new CancellationTokenSource(timeoutMs);
-      try {
-        ws.ConnectAsync(new Uri(wsUrl), cts.Token).GetAwaiter().GetResult();
-        string body = "{\"id\":1,\"method\":\"Runtime.evaluate\",\"params\":{\"expression\":\"" +
-          Escape(expression) + "\",\"returnByValue\":true,\"awaitPromise\":true}}";
-        var bytes = Encoding.UTF8.GetBytes(body);
-        ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, cts.Token)
-          .GetAwaiter().GetResult();
-        var buffer = new byte[16384];
-        while (true) {
-          var text = new StringBuilder();
-          WebSocketReceiveResult r;
-          do {
-            r = ws.ReceiveAsync(new ArraySegment<byte>(buffer), cts.Token).GetAwaiter().GetResult();
-            if (r.MessageType == WebSocketMessageType.Close) break;
-            text.Append(Encoding.UTF8.GetString(buffer, 0, r.Count));
-          } while (!r.EndOfMessage);
-          if (r.MessageType == WebSocketMessageType.Close) {
-            throw new InvalidOperationException("the page closed the debugging socket");
-          }
-          string message = text.ToString();
-          if (message.IndexOf("\"id\":1") >= 0) {
-            try {
-              ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "done",
-                CancellationToken.None).Wait(300);
-            } catch { }
-            return message;
-          }
+      ws.ConnectAsync(new Uri(wsUrl), cts.Token).GetAwaiter().GetResult();
+      var bytes = Encoding.UTF8.GetBytes(json);
+      ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, cts.Token)
+        .GetAwaiter().GetResult();
+      var buffer = new byte[65536];
+      while (true) {
+        var text = new StringBuilder();
+        WebSocketReceiveResult r;
+        do {
+          r = ws.ReceiveAsync(new ArraySegment<byte>(buffer), cts.Token).GetAwaiter().GetResult();
+          if (r.MessageType == WebSocketMessageType.Close) break;
+          text.Append(Encoding.UTF8.GetString(buffer, 0, r.Count));
+        } while (!r.EndOfMessage);
+        if (r.MessageType == WebSocketMessageType.Close) {
+          throw new InvalidOperationException("the page closed the debugging socket");
         }
-      } catch (OperationCanceledException) {
-        throw new TimeoutException("the page did not answer the DevTools call");
+        string message = text.ToString();
+        if (message.Contains("result") || message.Contains("error")) { return message; }
       }
     }
   }
@@ -131,7 +99,7 @@ $External = $null
 $OldKeys = @{}
 $EnvNames = @("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
               "FREEFALL_FAKE_CHUNK_MS", "FREEFALL_DATA_DIR", "FREEFALL_UI_THEME",
-              "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
+              "FREEFALL_UI_BROWSER_ARGS")
 
 function Restore-Env {
   foreach ($k in $EnvNames) {
@@ -192,7 +160,12 @@ function Get-CdpTarget([string] $Kind, [int] $Seconds = 30) {
 
 function Get-JsValue([string] $Kind, [string] $Script) {
   $wsUrl = Get-CdpTarget $Kind 5
-  $raw = [string][FreefallCdp]::Eval($wsUrl, $Script, 5000)
+  $message = @{
+    id = 1
+    method = "Runtime.evaluate"
+    params = @{ expression = $Script; returnByValue = $true; awaitPromise = $true }
+  } | ConvertTo-Json -Compress -Depth 5
+  $raw = [string][FreefallSocket]::Send($wsUrl, $message, 5000)
   $reply = $raw | ConvertFrom-Json
   if ($reply.error) { throw "page script failed: $($reply.error.message)" }
   if ($reply.result.exceptionDetails) {
@@ -348,7 +321,7 @@ try {
   $env:OPENAI_API_KEY = "sk-freefall-msi-test-not-a-real-key"
   $env:FREEFALL_FAKE_CHUNK_MS = "70"
   # The pages' loopback debugging port for this proof run.
-  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $BrowserArgs
+  $env:FREEFALL_UI_BROWSER_ARGS = "--remote-debugging-port=$CdpPort"
 
   Write-Host "2/8 Start menu launches the tray app and first run explains sharing"
   Start-Process -FilePath $Shortcut | Out-Null

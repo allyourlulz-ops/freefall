@@ -51,6 +51,7 @@ def test_the_tray_dialogs_are_webview2_windows_hosting_the_page():
     assert "with_ipc_handler(handler)" in web
     assert "with_theme(" in web
     assert "--disable-background-networking" in web
+    assert "FREEFALL_UI_BROWSER_ARGS" in web
     readme = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
     assert "WebView2" in readme and "React 19" in readme
     assert "clients/windows/ui" in readme and "bin\\ui" in readme
@@ -79,7 +80,7 @@ def test_ci_proves_the_clean_x64_msi_install():
     assert "ok=true" in check
     # The dialogs are WebView2 pages: the proof drives them over the loopback
     # DevTools protocol instead of Win32 edit and button controls.
-    assert "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS" in check
+    assert "FREEFALL_UI_BROWSER_ARGS" in check
     assert "--remote-debugging-port=9222" in check
     assert "Runtime.evaluate" in check
     assert "Invoke-PageClick" in check

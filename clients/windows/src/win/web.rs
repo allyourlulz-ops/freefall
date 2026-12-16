@@ -132,6 +132,24 @@ fn serve(request: &Request<Vec<u8>>, bin: &Path) -> Response<Cow<'static, [u8]>>
     }
 }
 
+/// The WebView2 switches: the privacy switches that keep background traffic
+/// off, plus any in `FREEFALL_UI_BROWSER_ARGS` (the MSI proof adds its
+/// loopback-only debugging port for that run).
+fn browser_args() -> String {
+    let mut args = String::from(
+        "--disable-background-networking --disable-component-update --disable-sync \
+         --disable-domain-reliability --disable-extensions --no-first-run --disable-breakpad",
+    );
+    if let Ok(extra) = std::env::var("FREEFALL_UI_BROWSER_ARGS") {
+        let extra = extra.trim();
+        if !extra.is_empty() {
+            args.push(' ');
+            args.push_str(extra);
+        }
+    }
+    args
+}
+
 fn json(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
@@ -193,10 +211,7 @@ pub(crate) fn open(
         .with_background_color((0, 0, 0, 0))
         .with_theme(if dark { Theme::Dark } else { Theme::Light })
         .with_devtools(false)
-        .with_additional_browser_args(
-            "--disable-background-networking --disable-component-update --disable-sync \
-             --disable-domain-reliability --disable-extensions --no-first-run --disable-breakpad",
-        )
+        .with_additional_browser_args(browser_args())
         .with_custom_protocol(
             "freefall".to_string(),
             move |_id: WebViewId<'_>, request: Request<Vec<u8>>| serve(&request, &protocol_bin),
