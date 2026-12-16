@@ -887,7 +887,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             if !p.is_null() {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, p as isize);
             }
-            return LRESULT(1);
+            // DefWindowProcW also stores the title: returning TRUE on its own
+            // leaves every window without one (Windows 10 22H2).
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
         if msg == WM_NCDESTROY {
             let p = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowState;
