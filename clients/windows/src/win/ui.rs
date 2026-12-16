@@ -398,9 +398,9 @@ impl Gfx {
         let p1 = PointF { x: x1, y: y1 };
         let p2 = PointF { x: x2, y: y2 };
         let mut b: Gp = null_mut();
-        // WrapModeClamp: outside the gradient line the end colours hold, so a
-        // sheen never repeats (or brightens) the part of a card below it.
-        let s = unsafe { GdipCreateLineBrush(&p1, &p2, c1, c2, 4, &mut b) };
+        // WrapModeTile extends the gradient along the line; every caller spans
+        // it exactly over the rect it fills.
+        let s = unsafe { GdipCreateLineBrush(&p1, &p2, c1, c2, 0, &mut b) };
         if s == 0 && !b.is_null() { Some(b) } else { None }
     }
 
@@ -576,24 +576,22 @@ impl Gfx {
     }
 
     /// A frosted card. Its solid fill matches the Edit child inside it; a top
-    /// sheen and a hairline give the glass edge.
+    /// highlight and a hairline give the glass edge.
     #[allow(clippy::too_many_arguments)]
     fn card(&self, x: f32, y: f32, w: f32, h: f32, r: f32, fill: u32, p: &Palette) {
         let Some(path) = self.round_path(x, y, w, h, r) else { return };
         self.fill(path, fill);
-        let sheen = argb(0xFFFFFF, if p.dark { 0.07 } else { 0.55 });
-        if let Some(b) =
-            self.line_brush(x + w * 0.5, y, x + w * 0.5, y + h * 0.5, sheen, 0x0000_0000)
-        {
-            unsafe {
-                let _ = GdipFillPath(self.0, b, path);
-                let _ = GdipDeleteBrush(b);
-            }
-        }
         let line = argb(if p.dark { 0xFFFFFF } else { 0x101318 }, if p.dark { 0.16 } else { 0.10 });
         self.stroke(path, line, 1.0);
         unsafe {
             let _ = GdipDeletePath(path);
+            // A light inner edge along the top: the glass highlight.
+            let mut top: Gp = null_mut();
+            if GdipCreatePath(0, &mut top) == 0 {
+                GdipAddPathLine(top, x + r, y + 1.0, x + w - r, y + 1.0);
+                self.stroke(top, argb(0xFFFFFF, if p.dark { 0.22 } else { 0.85 }), 1.0);
+                let _ = GdipDeletePath(top);
+            }
         }
     }
 }
@@ -661,6 +659,8 @@ struct UiState {
     surfaces: HashMap<isize, Surface>,
     /// (top-level window, pulse area, active)
     pulse: Option<(isize, RECT, bool)>,
+    /// The Ask input shows its placeholder (so it is drawn in the quieter ink).
+    placeholder: bool,
 }
 
 thread_local! {
@@ -671,7 +671,16 @@ thread_local! {
         buttons: HashMap::new(),
         surfaces: HashMap::new(),
         pulse: None,
+        placeholder: false,
     });
+}
+
+pub(crate) fn set_placeholder(on: bool) {
+    UI.with(|u| u.borrow_mut().placeholder = on);
+}
+
+pub(crate) fn is_placeholder() -> bool {
+    UI.with(|u| u.borrow().placeholder)
 }
 
 /// Once, before any window paints: GDI+ and Inter.

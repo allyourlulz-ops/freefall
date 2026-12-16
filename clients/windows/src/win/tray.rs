@@ -621,6 +621,7 @@ impl TrayApp {
             ui::font(400, (15.0 * s) as i32),
         )?;
         self.placeholder = true;
+        ui::set_placeholder(true);
         let output = create_control(
             hwnd,
             "EDIT",
@@ -948,18 +949,16 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
     // The dialogs: glass controls, custom paint, drag by the header.
     if kind != Kind::Tray {
         if msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORSTATIC {
-            if let Ok(a) = app.try_borrow() {
-                let p = ui::palette();
-                let hdc = HDC(wparam.0 as *mut c_void);
-                let edit = msg == WM_CTLCOLOREDIT;
-                let bg = if edit { p.field } else { p.card };
-                let ink = if edit && a.placeholder { p.ink2 } else { p.ink };
-                unsafe {
-                    SetTextColor(hdc, ui::colorref(ink));
-                    SetBkColor(hdc, ui::colorref(bg));
-                }
-                return LRESULT(ui::brush(bg).0 as isize);
+            let p = ui::palette();
+            let hdc = HDC(wparam.0 as *mut c_void);
+            let edit = msg == WM_CTLCOLOREDIT;
+            let bg = if edit { p.field } else { p.card };
+            let ink = if edit && ui::is_placeholder() { p.ink2 } else { p.ink };
+            unsafe {
+                SetTextColor(hdc, ui::colorref(ink));
+                SetBkColor(hdc, ui::colorref(bg));
             }
+            return LRESULT(ui::brush(bg).0 as isize);
         }
         if msg == WM_NCHITTEST {
             let x = (lparam.0 & 0xFFFF) as u16 as i16 as i32;
@@ -1124,11 +1123,13 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         if code == 0x0100 {
                             if a.placeholder {
                                 a.placeholder = false;
+                                ui::set_placeholder(false);
                                 set_text(input, "");
                                 let _ = unsafe { InvalidateRect(Some(input), None, false) };
                             }
                         } else if get_text(input).trim().is_empty() {
                             a.placeholder = true;
+                            ui::set_placeholder(true);
                             set_text(input, ASK_PLACEHOLDER);
                             let _ = unsafe { InvalidateRect(Some(input), None, false) };
                         }
@@ -1144,6 +1145,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 if let Ok(mut a) = app.try_borrow_mut() {
                     a.window_destroyed(kind, hwnd);
                     a.placeholder = false;
+                    ui::set_placeholder(false);
                 }
                 return LRESULT(0);
             }
@@ -1222,6 +1224,7 @@ fn submit_ask(app: &Rc<RefCell<TrayApp>>) {
             Err(_) => return,
         };
         a.placeholder = false;
+        ui::set_placeholder(false);
         if a.status.phase == Phase::Running {
             a.status.line = "A task is running. Press Stop first.".into();
             a.refresh_windows();
