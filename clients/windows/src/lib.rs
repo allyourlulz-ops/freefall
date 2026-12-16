@@ -23,9 +23,11 @@
 #[rustfmt::skip]
 pub mod agent;
 pub mod background;
+pub mod credentials;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
+pub mod sharing;
 #[rustfmt::skip]
 pub mod tray;
 pub mod theme;

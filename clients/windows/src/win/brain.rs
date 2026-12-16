@@ -76,6 +76,18 @@ pub fn spawn(cmd: &BrainCommand) -> Result<Child, String> {
     if let Some(dir) = cmd.log.parent() {
         p.current_dir(dir);
     }
+    if !cmd.demo && !cmd.env.is_empty() {
+        // Keys saved in the app reach only this child, in its environment
+        // (never arguments, files or the log). The names go in
+        // FREEFALL_APP_KEYS so the brain can say where its key came from.
+        let mut names: Vec<&str> = Vec::new();
+        for (name, value) in &cmd.env {
+            p.env(name, value);
+            names.push(name.as_str());
+        }
+        names.sort_unstable();
+        p.env("FREEFALL_APP_KEYS", names.join(","));
+    }
     if cmd.demo {
         for key in KEY_ENVS {
             p.env_remove(key);

@@ -157,10 +157,15 @@ pub fn run() -> i32 {
 fn run_app() -> i32 {
     let paths = super::brain::paths();
     let settings = tray::load_settings(&paths.settings);
-    let initial = Status::initial(settings);
+    let initial = Status::initial(settings.clone());
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("freefall-tray.exe"));
+    // Keys come from the Windows Credential Manager and reach only the brain
+    // this app starts, in its environment.
+    let keys = crate::credentials::keys(&settings);
     let worker = Worker::start(
         initial,
+        settings,
+        keys,
         exe,
         paths.log.clone(),
         backends,
@@ -183,9 +188,10 @@ fn run_app() -> i32 {
     }
     let started = {
         let mut a = app.borrow_mut();
-        let s = a.settings;
+        let s = a.settings.clone();
         if s.onboarded {
-            a.worker.start_session(s.demo, None);
+            let keys = crate::credentials::keys(&s);
+            a.worker.start_session(s.demo, None, s.clone(), keys);
             None
         } else {
             a.show_onboarding(&app).err()
@@ -349,7 +355,7 @@ impl TrayApp {
         };
         TrayApp {
             worker,
-            status: Status::initial(settings),
+            status: Status::initial(settings.clone()),
             settings,
             settings_path,
             hinstance,
@@ -525,8 +531,16 @@ impl TrayApp {
     }
 
     fn save_settings(&mut self, onboarded: bool, demo: bool) -> Result<(), String> {
-        let s = Settings { onboarded, demo };
-        tray::save_settings(&self.settings_path, s)?;
+        let mut s = self.settings.clone();
+        s.onboarded = onboarded;
+        s.demo = demo;
+        // The first-run screen names everyone who receives data; choosing
+        // Continue or Try Demo there is the first acceptance. A company a
+        // later change adds is not covered until the user accepts again.
+        if s.accepted.is_none() {
+            s.accepted = Some(s.recipients());
+        }
+        tray::save_settings(&self.settings_path, &s)?;
         self.settings = s;
         Ok(())
     }
@@ -663,9 +677,11 @@ fn create_window_for(
 }
 
 /// A JSON message from the page in a tray dialog (see `app.tsx`): `ready`
-/// asks for the first-run text or the current status, `ask` sends a request,
-/// `demo`/`continue` finish the first run, `quit` quits, `close` closes the
-/// Ask or Status window, and `drag` moves the window by its header.
+/// asks for the first-run text, the setup catalog or the current status,
+/// `ask` sends a request, `saveKey` and `forgetKey` keep a key in the Windows
+/// Credential Manager, `demo`/`continue` finish the first run, `quit` quits,
+/// `close` closes the Ask or Status window, and `drag` moves the window by
+/// its header.
 fn on_web_message(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND, message: &str) {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(message) else {
         return;
@@ -684,11 +700,42 @@ fn on_web_message(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND, message: &
         }
         "demo" if kind == Kind::Onboarding => choose_onboarding(app, true),
         "continue" if kind == Kind::Onboarding => choose_onboarding(app, false),
+        "saveKey" if kind == Kind::Onboarding => save_key(hwnd, &value),
+        "forgetKey" if kind == Kind::Onboarding => {
+            let account = value.get("account").and_then(|v| v.as_str()).unwrap_or("");
+            let result = if crate::sharing::KEY_ACCOUNTS.contains(&account) {
+                crate::credentials::delete(account)
+            } else {
+                Err("That is not a key account Freefall can forget.".into())
+            };
+            super::web::message(hwnd, &key_reply(account, result).to_string());
+        }
         "quit" if kind == Kind::Onboarding => quit_app(app),
         "close" if kind != Kind::Tray => {
             let _ = unsafe { DestroyWindow(hwnd) };
         }
         _ => {}
+    }
+}
+
+/// Save a pasted key in the Windows Credential Manager (never in
+/// settings.ini or a log) and tell the page. The key itself is never sent
+/// back; only whether it was saved.
+fn save_key(hwnd: HWND, value: &serde_json::Value) {
+    let account = value.get("account").and_then(|v| v.as_str()).unwrap_or("");
+    let key = value.get("key").and_then(|v| v.as_str()).unwrap_or("");
+    let result = if crate::sharing::KEY_ACCOUNTS.contains(&account) {
+        crate::credentials::save(account, key)
+    } else {
+        Err("That is not a key account Freefall can save.".into())
+    };
+    super::web::message(hwnd, &key_reply(account, result).to_string());
+}
+
+fn key_reply(account: &str, result: Result<(), String>) -> serde_json::Value {
+    match result {
+        Ok(()) => serde_json::json!({"keySaved": {"account": account, "ok": true, "error": null}}),
+        Err(e) => serde_json::json!({"keySaved": {"account": account, "ok": false, "error": e}}),
     }
 }
 
@@ -705,7 +752,7 @@ fn request_state(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND) {
 
 fn send_state(app: &TrayApp, kind: Kind, hwnd: HWND) {
     match kind {
-        Kind::Onboarding => super::web::first_run(hwnd, FIRST_RUN_TEXT),
+        Kind::Onboarding => super::web::first_run(hwnd, FIRST_RUN_TEXT, &app.settings),
         Kind::Ask | Kind::Status => super::web::status(hwnd, &app.status),
         Kind::Tray => {}
     }
@@ -863,14 +910,17 @@ fn choose_onboarding(app: &Rc<RefCell<TrayApp>>, demo: bool) {
             return;
         }
         let onboarding = a.onboarding.take();
+        let settings = a.settings.clone();
+        let keys = crate::credentials::keys(&settings);
         a.status.phase = Phase::Starting;
         a.status.demo = demo;
+        a.status.brain_note = None;
         a.status.line = if demo { "Starting Demo".into() } else { "Starting".into() };
         a.update_tip();
         if demo {
-            a.worker.start_session(true, Some(DEMO_REQUEST.to_string()));
+            a.worker.start_session(true, Some(DEMO_REQUEST.to_string()), settings, keys);
         } else {
-            a.worker.start_session(false, None);
+            a.worker.start_session(false, None, settings, keys);
         }
         onboarding
     };

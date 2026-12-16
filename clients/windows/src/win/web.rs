@@ -6,9 +6,11 @@
 //! `http://freefall.localhost`): `bin\ui\` holds the built page and
 //! `bin\fonts\` the Inter files. The page and the tray app talk in JSON: the
 //! page posts `{"type":"ask","text":…}`, `{"type":"demo"}`, `{"type":"continue"}`,
+//! `{"type":"saveKey","account":…,"key":…}`, `{"type":"forgetKey","account":…}`,
 //! `{"type":"quit"}`, `{"type":"close"}`, `{"type":"drag"}` and `{"type":"ready"}`;
-//! the tray app posts the status (`{"status":{…}}`) and, to the first run, the
-//! sharing text (`{"firstRun":…}`).
+//! the tray app posts the status (`{"status":{…}}`), the first-run sharing
+//! text with the setup catalog (`{"firstRun":…,"onboarding":{…}}`) and the
+//! answer to a key (`{"keySaved":{…}}`), never a key value.
 //!
 //! Only the tray thread (the UI thread, a single-threaded COM apartment)
 //! touches this module.
@@ -29,6 +31,8 @@ use wry::{Rect, Theme, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWin
 
 use super::tray::Kind;
 use crate::agent::{Phase, Status};
+use crate::sharing;
+use crate::tray::Settings;
 
 thread_local! {
     static VIEWS: RefCell<HashMap<isize, WebView>> = RefCell::new(HashMap::new());
@@ -264,10 +268,54 @@ pub(crate) fn status(hwnd: HWND, st: &Status) {
     send(hwnd, &message.to_string());
 }
 
-/// Post the first-run sharing text (the same text `tray.rs` tests).
-pub(crate) fn first_run(hwnd: HWND, text: &str) {
-    let message = format!("{{\"firstRun\":{}}}", json(text));
+/// Post the first-run text (the same text `tray.rs` tests) and the setup
+/// catalog: every provider, the decider choices for the selected model, the
+/// key accounts saved in the Windows Credential Manager (names only, never a
+/// key) and the settings picked so far.
+pub(crate) fn first_run(hwnd: HWND, text: &str, settings: &Settings) {
+    let providers: Vec<serde_json::Value> = sharing::PROVIDERS
+        .iter()
+        .map(|p| {
+            serde_json::json!({
+                "name": p.name,
+                "vendor": p.vendor,
+                "key": p.key_account,
+                "model": p.default_model,
+                "hint": p.key_hint,
+            })
+        })
+        .collect();
+    let deciders: Vec<serde_json::Value> = sharing::decider_options(&settings.provider, &settings.model)
+        .into_iter()
+        .map(|d| {
+            serde_json::json!({
+                "name": d.name,
+                "spec": d.spec,
+                "key": d.key_account,
+                "note": d.note,
+            })
+        })
+        .collect();
+    let catalog = serde_json::json!({
+        "providers": providers,
+        "deciders": deciders,
+        "keysSaved": crate::credentials::saved(sharing::KEY_ACCOUNTS),
+        "accepted": settings.accepted,
+        "provider": settings.provider,
+        "model": settings.model,
+        "decider": settings.decider,
+        "stt": settings.stt,
+        "voice": settings.voice,
+        "tunnel": settings.tunnel_url,
+    });
+    let message = format!("{{\"firstRun\":{},\"onboarding\":{catalog}}}", json(text));
     send(hwnd, &message);
+}
+
+/// Post one JSON message to the page in a window (a reply to `saveKey` or
+/// `forgetKey`).
+pub(crate) fn message(hwnd: HWND, message: &str) {
+    send(hwnd, message);
 }
 
 /// Move the keyboard focus into the web view (a dialog just showed again).

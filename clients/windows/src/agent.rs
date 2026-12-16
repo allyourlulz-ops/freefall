@@ -20,6 +20,7 @@ use freefall_client_core::transport::WsTransport;
 use freefall_client_core::{Client, ClientConfig};
 
 use crate::CLIENT_NAME;
+use crate::sharing;
 use crate::tray::{self, BRAIN_PORT, BrainCommand, Settings};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +69,9 @@ pub struct Status {
     pub answer: String,
     pub error: Option<String>,
     pub last_request: Option<String>,
+    /// Plain words about the brain in use: an external brain never gets the
+    /// keys saved in the app (it keeps its own environment).
+    pub brain_note: Option<String>,
 }
 
 impl Status {
@@ -86,6 +90,7 @@ impl Status {
                 answer: String::new(),
                 error: None,
                 last_request: None,
+                brain_note: None,
             }
         } else {
             Status {
@@ -97,6 +102,7 @@ impl Status {
                 answer: String::new(),
                 error: None,
                 last_request: None,
+                brain_note: None,
             }
         }
     }
@@ -140,6 +146,9 @@ impl Status {
             },
             self.brain.label(),
         );
+        if let Some(note) = &self.brain_note {
+            out.push_str(&format!("Note: {}\n", one_line(note, 500)));
+        }
         if let Some(request) = &self.last_request {
             out.push_str(&format!("Last request: {}\n", one_line(request, 400)));
         }
@@ -183,6 +192,8 @@ pub enum Command {
     Start {
         demo: bool,
         initial: Option<String>,
+        settings: Settings,
+        keys: Vec<(String, String)>,
     },
     Ask(String),
     Retry,
@@ -208,6 +219,8 @@ pub struct Worker {
 impl Worker {
     pub fn start(
         initial: Status,
+        settings: Settings,
+        keys: Vec<(String, String)>,
         exe: PathBuf,
         log: PathBuf,
         backends: BackendsFactory,
@@ -235,6 +248,8 @@ impl Worker {
                     launch,
                     monitor,
                     demo,
+                    settings,
+                    keys,
                     status: initial,
                     task: TaskRunner::default(),
                     client: None,
@@ -258,8 +273,13 @@ impl Worker {
         &self.rx
     }
 
-    pub fn start_session(&self, demo: bool, initial: Option<String>) {
-        let _ = self.tx.send(Command::Start { demo, initial });
+    pub fn start_session(&self, demo: bool, initial: Option<String>, settings: Settings, keys: Vec<(String, String)>) {
+        let _ = self.tx.send(Command::Start {
+            demo,
+            initial,
+            settings,
+            keys,
+        });
     }
 
     pub fn ask(&self, text: &str) {
@@ -366,6 +386,11 @@ struct Session {
     launch: BrainLauncher,
     monitor: Option<MonitorFactory>,
     demo: bool,
+    /// The provider, decider and speech to text picked in setup.
+    settings: Settings,
+    /// Keys from the Windows Credential Manager: they reach only the brain
+    /// this app starts, never an external one.
+    keys: Vec<(String, String)>,
     status: Status,
     task: TaskRunner,
     client: Option<Client<WsTransport>>,
@@ -435,12 +460,15 @@ impl Session {
     /// Returns false on Quit.
     fn command(&mut self, cmd: Command) -> bool {
         match cmd {
-            Command::Start { demo, initial } => {
+            Command::Start { demo, initial, settings, keys } => {
                 if self.client.is_some() && initial.is_none() {
                     return true;
                 }
                 self.demo = demo;
+                self.settings = settings;
+                self.keys = keys;
                 self.status.demo = demo;
+                self.status.brain_note = None;
                 self.status.error = None;
                 self.status.answer.clear();
                 self.status.task.clear();
@@ -617,6 +645,13 @@ impl Session {
             self.task.state = BrainState::External;
             self.task.url = Some(brain_url(BRAIN_PORT));
             self.status.brain = BrainState::External;
+            // Keys saved in the app are not pushed to a brain it did not
+            // start: that one keeps its own environment.
+            let saved = sharing::provider_named(&self.settings.provider)
+                .and_then(|p| p.key_account)
+                .is_some_and(|account| self.keys.iter().any(|(k, _)| k.as_str() == account));
+            self.status.brain_note =
+                sharing::external_brain_note(&brain_url(BRAIN_PORT), &self.settings.provider, saved);
             return true;
         }
         self.spawn_brain(false)
@@ -641,13 +676,17 @@ impl Session {
         let fallback = std::env::var_os("FREEFALL_WINDOWS_PYTHON")
             .or_else(|| std::env::var_os("FREEFALL_PYTHON"))
             .map(PathBuf::from);
-        let cmd = match tray::brain_command(&self.exe, demo, port, fallback, self.log.clone()) {
+        let mut chosen = self.settings.clone();
+        chosen.demo = demo;
+        let keys: &[(String, String)] = if demo { &[] } else { &self.keys };
+        let cmd = match tray::brain_command(&self.exe, port, fallback, self.log.clone(), &chosen, keys) {
             Ok(c) => c,
             Err(e) => {
                 self.set_error("The bundled brain is missing", e);
                 return false;
             }
         };
+        self.status.brain_note = None;
         let mut child = match (self.launch)(&cmd) {
             Ok(c) => c,
             Err(e) => {
@@ -900,6 +939,7 @@ mod tests {
         let mut s = Status::initial(Settings {
             onboarded: true,
             demo: true,
+            ..Settings::default()
         });
         assert_eq!(s.phase, Phase::Starting);
         assert!(s.can_stop() && !s.can_ask() && !s.can_retry());
@@ -927,6 +967,7 @@ mod tests {
         let mut s = Status::initial(Settings {
             onboarded: true,
             demo: true,
+            ..Settings::default()
         });
         s.phase = Phase::Ready;
         s.brain = BrainState::Owned;
@@ -944,10 +985,25 @@ mod tests {
         let mut s = Status::initial(Settings {
             onboarded: true,
             demo: true,
+            ..Settings::default()
         });
         s.last_request = Some("first line\nsecond line".into());
         let text = s.summary();
         assert!(text.contains("Last request: first line second line"), "{text}");
         assert_eq!(text.lines().filter(|l| l.starts_with("Last request:")).count(), 1);
+    }
+
+    #[test]
+    fn an_external_brain_is_told_that_saved_keys_are_not_pushed_to_it() {
+        let mut s = Status::initial(Settings::default());
+        s.brain = BrainState::External;
+        s.brain_note = sharing::external_brain_note("ws://127.0.0.1:8765", "OpenAI", true);
+        let text = s.summary();
+        assert!(text.contains("Note: Using the brain already running at ws://127.0.0.1:8765"), "{text}");
+        assert!(text.contains("started outside the app"), "{text}");
+        assert!(text.contains("Brain: already running (not managed by Freefall)"), "{text}");
+        // A key saved for another provider is never named.
+        s.brain_note = sharing::external_brain_note("ws://127.0.0.1:8765", "Demo", true);
+        assert!(!s.summary().contains("Note:"));
     }
 }

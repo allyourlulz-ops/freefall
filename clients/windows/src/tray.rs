@@ -2,11 +2,15 @@
 //!
 //! The Win32 shell lives in `win::tray`; everything that decides what the app
 //! says, what it persists and how it starts the bundled brain is here so it is
-//! tested on any OS.
+//! tested on any OS. Keys are not here: they live in the Windows Credential
+//! Manager (`credentials`) and reach only the brain the app starts.
 
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use crate::credentials;
+use crate::sharing;
 
 /// The loopback brain port the Windows CLI has always used.
 pub const BRAIN_PORT: u16 = 8765;
@@ -34,31 +38,181 @@ pub const DEMO_REQUEST: &str =
     "Find the most obvious button on screen and say what it does. Dry run: do not change anything.";
 
 /// Settings persisted once per signed-in user (`%LOCALAPPDATA%\Freefall`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Keys are never written here: they live in the Windows Credential Manager
+/// (`credentials`), one generic credential per key account. The MCP tunnel
+/// token is not written here either, only its address.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     pub onboarded: bool,
     pub demo: bool,
+    /// The provider picked in setup (`OpenRouter`, `OpenAI`, ...), or a
+    /// `vendor:model` spec.
+    pub provider: String,
+    /// The model id; empty = the provider's default.
+    pub model: String,
+    /// The safety checker spec (`local`, `openai:gpt-6-luna`, ...).
+    pub decider: String,
+    /// The speech-to-text spec; empty = the brain's default.
+    pub stt: String,
+    /// Also speak replies; off by default.
+    pub voice: bool,
+    /// Who the user agreed to receive data: None before the first
+    /// acceptance, Some(empty) when accepted with nobody named.
+    pub accepted: Option<Vec<String>>,
+    /// The MCP tunnel address (wss://...), never the token.
+    pub tunnel_url: String,
 }
 
-/// `onboarded=1` and `demo=1`, one per line. Anything else is off.
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            onboarded: false,
+            demo: false,
+            provider: "OpenRouter".into(),
+            model: String::new(),
+            decider: "local".into(),
+            stt: String::new(),
+            voice: false,
+            accepted: None,
+            tunnel_url: String::new(),
+        }
+    }
+}
+
+impl Settings {
+    /// The planner spec the brain is started with (`openrouter:...`).
+    pub fn spec(&self) -> String {
+        sharing::provider_spec(&self.provider, &self.model)
+    }
+
+    /// The key accounts the brain the app starts gets, in its environment:
+    /// the selected provider's key, the decider's key and the OpenAI key
+    /// (speech to text and the safety check), each once. Demo gets none.
+    pub fn brain_key_accounts(&self) -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = Vec::new();
+        if self.demo {
+            return out;
+        }
+        let mut add = |a: Option<&'static str>| {
+            if let Some(a) = a
+                && !out.contains(&a)
+            {
+                out.push(a);
+            }
+        };
+        add(sharing::provider_named(&self.provider).and_then(|p| p.key_account));
+        add(sharing::decider_key(&self.decider));
+        add(Some("OPENAI_API_KEY"));
+        out
+    }
+
+    /// Who receives data with these settings: the planner's company (with
+    /// the model's company when a router forwards it), the Local model's
+    /// server when it is not on this PC, and OpenAI when its key is saved.
+    pub fn recipients(&self) -> Vec<String> {
+        sharing::recipients(
+            &self.provider,
+            Some(&self.model),
+            None,
+            self.key_accounts_saved().iter().any(|a| a == "OPENAI_API_KEY"),
+            std::env::var("FREEFALL_OLLAMA_BASE_URL").ok().as_deref(),
+            false,
+        )
+    }
+
+    /// The key accounts among the brain's that hold a saved credential.
+    pub fn key_accounts_saved(&self) -> Vec<String> {
+        credentials::saved(&self.brain_key_accounts())
+    }
+}
+
+fn valid_spec(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 200
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-' | '.' | '/' | '@'))
+}
+
+/// `onboarded=1`, `demo=1`, `provider=...`, `model=...`, `decider=...`,
+/// `stt=...`, `voice=1`, `accepted=...` (line absent = never accepted,
+/// `accepted=` = accepted with nobody) and `tunnel=...`. Anything else, or an
+/// unknown value, is ignored.
 pub fn parse_settings(text: &str) -> Settings {
     let mut s = Settings::default();
-    for line in text.lines() {
-        match line.trim() {
-            "onboarded=1" => s.onboarded = true,
-            "demo=1" => s.demo = true,
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        match key.trim() {
+            "onboarded" => s.onboarded = value == "1",
+            "demo" => s.demo = value == "1",
+            "provider" => {
+                if let Some(p) = sharing::provider_named(value) {
+                    s.provider = p.name.into();
+                } else if value.contains(':') && valid_spec(value) {
+                    s.provider = value.to_string();
+                }
+            }
+            "model" => {
+                if value.len() <= 200 && !value.chars().any(|c| c.is_control()) {
+                    s.model = value.to_string();
+                }
+            }
+            "decider" => {
+                if value.is_empty() {
+                    s.decider = "local".into();
+                } else if valid_spec(value) {
+                    s.decider = value.to_string();
+                }
+            }
+            "stt" => {
+                if value.is_empty() || valid_spec(value) {
+                    s.stt = value.to_string();
+                }
+            }
+            "voice" => s.voice = value == "1",
+            "accepted" => {
+                s.accepted = sharing::Consent::parse(Some(value))
+                    .accepted
+                    .map(|set| set.into_iter().collect());
+            }
+            "tunnel" => {
+                if value.is_empty() || sharing::tunnel_url_issue(value).is_none() {
+                    s.tunnel_url = value.to_string();
+                }
+            }
             _ => {}
         }
     }
     s
 }
 
-pub fn render_settings(s: Settings) -> String {
-    format!(
-        "onboarded={}\ndemo={}\n",
-        u8::from(s.onboarded),
-        u8::from(s.demo),
-    )
+pub fn render_settings(s: &Settings) -> String {
+    let mut out = format!("onboarded={}\ndemo={}\n", u8::from(s.onboarded), u8::from(s.demo));
+    if !s.provider.is_empty() {
+        out.push_str(&format!("provider={}\n", s.provider));
+    }
+    if !s.model.is_empty() {
+        out.push_str(&format!("model={}\n", s.model));
+    }
+    out.push_str(&format!("decider={}\n", s.decider));
+    if !s.stt.is_empty() {
+        out.push_str(&format!("stt={}\n", s.stt));
+    }
+    out.push_str(&format!("voice={}\n", u8::from(s.voice)));
+    if let Some(accepted) = &s.accepted {
+        out.push_str(&format!("accepted={}\n", accepted.join(",")));
+    }
+    if !s.tunnel_url.is_empty() {
+        out.push_str(&format!("tunnel={}\n", s.tunnel_url));
+    }
+    out
 }
 
 pub fn load_settings(path: &Path) -> Settings {
@@ -67,14 +221,14 @@ pub fn load_settings(path: &Path) -> Settings {
         .unwrap_or_default()
 }
 
-pub fn save_settings(path: &Path, s: Settings) -> Result<(), String> {
+pub fn save_settings(path: &Path, s: &Settings) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
     std::fs::write(path, render_settings(s)).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
-/// What the tray app starts when the user has finished the first run.
+/// What the tray app starts when the user has finished setup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrainCommand {
     pub program: PathBuf,
@@ -82,6 +236,10 @@ pub struct BrainCommand {
     /// Demo removes inherited provider keys and picks `fake:demo`; no network.
     pub demo: bool,
     pub log: PathBuf,
+    /// Keys from the Windows Credential Manager, for the brain the app
+    /// starts only: they go into that child's environment (never into
+    /// arguments or a file), with the names in FREEFALL_APP_KEYS.
+    pub env: Vec<(String, String)>,
 }
 
 impl BrainCommand {
@@ -94,19 +252,13 @@ impl BrainCommand {
 
 /// The bundled CPython of an installed Freefall, or a test/development
 /// interpreter passed as `python_override`.
-pub fn brain_command(
-    exe: &Path,
-    demo: bool,
-    port: u16,
-    python_override: Option<PathBuf>,
-    log: PathBuf,
-) -> Result<BrainCommand, String> {
+pub fn python_program(exe: &Path, python_override: Option<PathBuf>) -> Result<PathBuf, String> {
     let bundled = exe
         .parent()
         .and_then(Path::parent)
         .map(|install| install.join("brain").join("python").join("python.exe"));
-    let program = match bundled {
-        Some(p) if p.is_file() => p,
+    match bundled {
+        Some(p) if p.is_file() => Ok(p),
         other => python_override
             .filter(|p| p.is_file())
             .ok_or_else(|| match other {
@@ -116,7 +268,22 @@ pub fn brain_command(
                 ),
                 None => "the bundled brain is missing; reinstall Freefall".into(),
             })?,
-    };
+    }
+}
+
+/// The brain the app starts with the chosen provider, decider and speech to
+/// text (`Settings::spec`), on loopback. With Demo: a scripted planner,
+/// decider and speech, no key and no network. `keys` reach this child only,
+/// in its environment.
+pub fn brain_command(
+    exe: &Path,
+    port: u16,
+    python_override: Option<PathBuf>,
+    log: PathBuf,
+    settings: &Settings,
+    keys: &[(String, String)],
+) -> Result<BrainCommand, String> {
+    let program = python_program(exe, python_override)?;
     let mut args = vec![
         "-B".into(),
         "-m".into(),
@@ -127,25 +294,30 @@ pub fn brain_command(
         "--port".into(),
         port.to_string(),
     ];
-    if demo {
+    let mut env: Vec<(String, String)> = Vec::new();
+    if settings.demo {
         // Fake planner, fake decider and fake speech: no key, no network.
-        args.extend(
-            [
-                "--provider",
-                "fake:demo",
-                "--decider",
-                "fake",
-                "--stt",
-                "fake:",
-            ]
-            .map(String::from),
-        );
+        args.extend(["--provider", "fake:demo", "--decider", "fake", "--stt", "fake:"].map(String::from));
+    } else {
+        args.extend(["--provider".to_string(), settings.spec()]);
+        if !settings.decider.is_empty() {
+            args.extend(["--decider".to_string(), settings.decider.clone()]);
+        }
+        if !settings.stt.is_empty() {
+            args.extend(["--stt".to_string(), settings.stt.clone()]);
+        }
+        env = keys
+            .iter()
+            .filter(|(k, v)| credentials::valid_account(k) && !v.trim().is_empty())
+            .map(|(k, v)| (k.clone(), v.trim().to_string()))
+            .collect();
     }
     Ok(BrainCommand {
         program,
         args,
-        demo,
+        demo: settings.demo,
         log,
+        env,
     })
 }
 
@@ -171,15 +343,40 @@ pub fn listening(port: u16) -> bool {
 mod tests {
     use super::*;
 
+    fn has(args: &[String], a: &str, b: &str) -> bool {
+        args.windows(2).any(|w| w[0].as_str() == a && w[1].as_str() == b)
+    }
+
     #[test]
     fn settings_round_trip_and_unknown_values_are_off() {
         let s = Settings {
             onboarded: true,
             demo: true,
+            provider: "OpenAI".into(),
+            model: "gpt-6-luna".into(),
+            decider: "openai:gpt-6-luna".into(),
+            stt: "fake:".into(),
+            voice: true,
+            accepted: Some(vec!["Google".into(), "OpenAI".into()]),
+            tunnel_url: "wss://abc.trycloudflare.com".into(),
         };
-        assert_eq!(parse_settings(&render_settings(s)), s);
+        assert_eq!(parse_settings(&render_settings(&s)), s);
         assert_eq!(parse_settings("onboarded=yes\ndemo=0\n"), Settings::default());
         assert_eq!(parse_settings(""), Settings::default());
+        // An unknown provider or a bad decider is ignored, never stored.
+        assert_eq!(parse_settings("provider=refused"), Settings::default());
+        let s = parse_settings("provider=openai\ndecider=local;rm\naccepted=\nvoice=1\n");
+        assert_eq!(s.provider, "OpenAI");
+        assert_eq!(s.decider, "local");
+        assert_eq!(s.accepted, Some(Vec::new())); // accepted with nobody
+        assert!(s.voice);
+        assert_eq!(parse_settings("tunnel=ws://evil.example").tunnel_url, "");
+        assert_eq!(
+            parse_settings("tunnel=wss://abc.trycloudflare.com").tunnel_url,
+            "wss://abc.trycloudflare.com"
+        );
+        // A line that looks like a secret is never read into settings.
+        assert!(!render_settings(&parse_settings("token=not-a-key\nkey=sk-1\n")).contains("sk-1"));
     }
 
     #[test]
@@ -208,22 +405,45 @@ mod tests {
         std::fs::create_dir_all(python.parent().unwrap()).unwrap();
         std::fs::write(&python, b"fixture").unwrap();
 
-        let normal = brain_command(&exe, false, BRAIN_PORT, None, root.join("brain.log")).unwrap();
+        let normal =
+            brain_command(&exe, BRAIN_PORT, None, root.join("brain.log"), &Settings::default(), &[]).unwrap();
         assert_eq!(normal.program, python);
         assert!(!normal.demo);
-        let has =
-            |args: &[String], a: &str, b: &str| args.windows(2).any(|w| w[0].as_str() == a && w[1].as_str() == b);
         assert!(has(&normal.args, "--host", "127.0.0.1"));
         assert!(has(&normal.args, "--port", "8765"));
-        assert!(!normal.args.iter().any(|a| a.as_str() == "--provider"));
+        assert!(has(&normal.args, "--provider", "openrouter:google/gemini-3.1-flash-lite"));
+        assert!(has(&normal.args, "--decider", "local"));
+        assert!(!normal.args.iter().any(|a| a == "--stt"));
+        assert!(normal.env.is_empty());
 
-        let demo = brain_command(&exe, true, 4567, None, root.join("brain.log")).unwrap();
+        let s = Settings {
+            provider: "OpenAI".into(),
+            model: "gpt-6-luna".into(),
+            decider: "openai:gpt-6-luna".into(),
+            stt: "fake:".into(),
+            ..Settings::default()
+        };
+        let keys = vec![("OPENAI_API_KEY".to_string(), "sk-test".to_string())];
+        let picked = brain_command(&exe, BRAIN_PORT, None, root.join("brain.log"), &s, &keys).unwrap();
+        assert!(has(&picked.args, "--provider", "openai:gpt-6-luna"));
+        assert!(has(&picked.args, "--decider", "openai:gpt-6-luna"));
+        assert!(has(&picked.args, "--stt", "fake:"));
+        // The key goes to the child's environment only, never into arguments.
+        assert_eq!(picked.env, keys);
+        assert!(!picked.args.iter().any(|a| a.contains("sk-test")));
+
+        let demo_settings = Settings {
+            demo: true,
+            ..Settings::default()
+        };
+        let demo = brain_command(&exe, 4567, None, root.join("brain.log"), &demo_settings, &keys).unwrap();
         assert_eq!(demo.program, python);
         assert!(demo.demo);
         assert!(has(&demo.args, "--port", "4567"));
         assert!(has(&demo.args, "--provider", "fake:demo"));
         assert!(has(&demo.args, "--decider", "fake"));
         assert!(has(&demo.args, "--stt", "fake:"));
+        assert!(demo.env.is_empty(), "Demo gets no key at all");
         assert!(!demo.args.iter().any(|a| a.contains("http")));
 
         let _ = std::fs::remove_dir_all(root);
@@ -232,7 +452,8 @@ mod tests {
     #[test]
     fn a_missing_bundled_brain_is_named() {
         let exe = std::env::temp_dir().join("freefall-no-install").join("bin").join("freefall-windows.exe");
-        let err = brain_command(&exe, false, BRAIN_PORT, None, exe.with_extension("log")).unwrap_err();
+        let err =
+            brain_command(&exe, BRAIN_PORT, None, exe.with_extension("log"), &Settings::default(), &[]).unwrap_err();
         assert!(err.contains("bundled brain is missing"), "{err}");
         assert!(err.contains("reinstall Freefall"), "{err}");
     }
