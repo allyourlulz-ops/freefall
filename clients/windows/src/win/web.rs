@@ -55,7 +55,7 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 /// The Windows app theme (`AppsUseLightTheme`; light when it cannot be read).
-pub fn system_dark() -> bool {
+pub(crate) fn system_dark() -> bool {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
     let key = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
     let value = wide("AppsUseLightTheme");
@@ -156,7 +156,7 @@ fn json(text: &str) -> String {
 /// React UI at `freefall://localhost`, in the window's theme. `width` and
 /// `height` are the window's client size in physical pixels. `on_message`
 /// gets each JSON message the page posts.
-pub fn open(
+pub(crate) fn open(
     kind: Kind,
     hwnd: HWND,
     width: i32,
@@ -232,7 +232,7 @@ fn send(hwnd: HWND, message: &str) {
 }
 
 /// Post the current status to the page (the status pill and the summary panel).
-pub fn status(hwnd: HWND, st: &Status) {
+pub(crate) fn status(hwnd: HWND, st: &Status) {
     let phase = match st.phase {
         Phase::Onboarding => "onboarding",
         Phase::Starting => "starting",
@@ -248,13 +248,13 @@ pub fn status(hwnd: HWND, st: &Status) {
 }
 
 /// Post the first-run sharing text (the same text `tray.rs` tests).
-pub fn first_run(hwnd: HWND, text: &str) {
+pub(crate) fn first_run(hwnd: HWND, text: &str) {
     let message = format!("{{\"firstRun\":{}}}", json(text));
     send(hwnd, &message);
 }
 
 /// Move the keyboard focus into the web view (a dialog just showed again).
-pub fn focus(hwnd: HWND) {
+pub(crate) fn focus(hwnd: HWND) {
     VIEWS.with(|views| {
         if let Some(view) = views.borrow().get(&(hwnd.0 as isize)) {
             let _ = view.focus();
@@ -263,7 +263,7 @@ pub fn focus(hwnd: HWND) {
 }
 
 /// Put the caret in the page's text field (the Ask window, shown again).
-pub fn focus_input(hwnd: HWND) {
+pub(crate) fn focus_input(hwnd: HWND) {
     VIEWS.with(|views| {
         if let Some(view) = views.borrow().get(&(hwnd.0 as isize)) {
             let _ = view.evaluate_script("document.querySelector('input')?.focus();");
@@ -272,7 +272,7 @@ pub fn focus_input(hwnd: HWND) {
 }
 
 /// The window is going away: drop its web view (the controller closes).
-pub fn close(hwnd: HWND) {
+pub(crate) fn close(hwnd: HWND) {
     VIEWS.with(|views| {
         views.borrow_mut().remove(&(hwnd.0 as isize));
     });
