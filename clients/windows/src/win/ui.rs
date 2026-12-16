@@ -318,14 +318,14 @@ pub fn brush(hex: u32) -> HBRUSH {
 
 // ---- Text -----------------------------------------------------------------------------------
 
-const DT_CENTER: i32 = 1;
-const DT_VCENTER: i32 = 4;
-const DT_SINGLELINE: i32 = 0x20;
-const DT_CALCRECT: i32 = 0x400;
-const DT_NOPREFIX: i32 = 0x800;
-const DT_END_ELLIPSIS: i32 = 0x8000;
+const DT_CENTER: u32 = 1;
+const DT_VCENTER: u32 = 4;
+const DT_SINGLELINE: u32 = 0x20;
+const DT_CALCRECT: u32 = 0x400;
+const DT_NOPREFIX: u32 = 0x800;
+const DT_END_ELLIPSIS: u32 = 0x8000;
 
-fn draw_text(hdc: HDC, text: &str, rect: RECT, px: i32, weight: u16, color: u32, align: i32) -> RECT {
+fn draw_text(hdc: HDC, text: &str, rect: RECT, px: i32, weight: u16, color: u32, align: u32) -> RECT {
     let mut buf = wide(text);
     let mut rc = rect;
     let hf = font(weight, px);
@@ -1038,7 +1038,7 @@ pub fn paint(hwnd: HWND, kind: Kind, status: Option<&Status>) {
                     biHeight: -h,
                     biPlanes: 1,
                     biBitCount: 32,
-                    biCompression: BI_RGB,
+                    biCompression: BI_RGB.0,
                     biSizeImage: 0,
                     biXPelsPerMeter: 0,
                     biYPelsPerMeter: 0,
@@ -1133,9 +1133,9 @@ pub fn draw_button(dialog: HWND, kind: Kind, dis: &DRAWITEMSTRUCT) {
     let _ = unsafe { GetClientRect(dialog, &mut wr) };
     let s = ((wr.right as f32) / 800.0).max(0.5);
     let hover = hover_of(hwnd);
-    let pressed = (dis.itemState & ODS_SELECTED) != 0;
-    let disabled = (dis.itemState & ODS_DISABLED) != 0;
-    let focused = (dis.itemState & ODS_FOCUS) != 0;
+    let pressed = (dis.itemState.0 & ODS_SELECTED) != 0;
+    let disabled = (dis.itemState.0 & ODS_DISABLED) != 0;
+    let focused = (dis.itemState.0 & ODS_FOCUS) != 0;
     let caption = caption_of(hwnd);
     let look = match kind {
         Kind::Onboarding => match caption.as_str() {
