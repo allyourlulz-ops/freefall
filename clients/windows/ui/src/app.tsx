@@ -7,7 +7,44 @@ import { GlassStyles } from './components/liquid-glass/glass-layer'
 import { drag, Droplet, GlassPill, QuietButton, Scene, Stage, type Tone } from './glass'
 
 type Status = { phase: string; line: string; summary: string }
-type Received = { status?: Status; firstRun?: string }
+type ProviderInfo = { name: string; vendor: string; key: string | null; model: string; hint: string }
+type DeciderInfo = { name: string; spec: string; key: string | null; note: string }
+type Disclosure = { recipients: string[]; text: string; unaccepted: string[]; newLine: string | null }
+type OnboardingInfo = {
+  providers: ProviderInfo[]
+  deciders: DeciderInfo[]
+  keysSaved: string[]
+  accepted: string[] | null
+  provider: string
+  model: string
+  decider: string
+  stt: string
+  voice: boolean
+  tunnel: string
+  tunnelSaved?: boolean
+  disclosure: Disclosure
+}
+type McpInfo = {
+  cloudflared: string | null
+  agents: { id: string; name: string; how: string; tunnel_found: boolean }[]
+  issue: string | null
+}
+type CheckReport = {
+  agents?: Record<string, string>
+  permissions?: { name: string; status: string; note: string }[]
+  mcp?: McpInfo
+}
+type KeySaved = { account: string; ok: boolean; error?: string | null }
+type Received = {
+  status?: Status
+  firstRun?: string
+  onboarding?: OnboardingInfo
+  checksFor?: string
+  checks?: CheckReport
+  checksError?: string
+  keySaved?: KeySaved
+  error?: string
+}
 
 declare global {
   interface Window {
@@ -25,9 +62,9 @@ function post(message: Record<string, unknown>) {
   window.ipc?.postMessage(JSON.stringify(message))
 }
 
-// The first state from the host (the first-run text or the current status):
-// the page asks for it before React renders, so the first paint has it while
-// the glass engine is still taking its moment to draw its first frame.
+// The first state from the host (the first-run text with the setup catalog or
+// the current status): the page asks for it before React renders, so the first
+// paint has it while the glass engine is still taking its moment to draw.
 const received: Received = {}
 const listeners = new Set<(message: Received) => void>()
 let started = false
@@ -48,6 +85,7 @@ export function mount() {
     receive: (message) => {
       if (message.status) received.status = message.status
       if (message.firstRun !== undefined) received.firstRun = message.firstRun
+      if (message.onboarding) received.onboarding = message.onboarding
       for (const listener of listeners) listener(message)
       start()
     },
@@ -107,24 +145,290 @@ function Summary({ status, className = '' }: { status?: Status; className?: stri
   )
 }
 
-function Onboarding({ firstRun }: { firstRun: string }) {
+// ------------------------------------------------------------------ onboarding
+
+const TABS = ['Agent', 'What is sent', 'Permissions', 'Voice']
+const PAGES = ['Agent', 'What is sent', 'Permissions', 'Voice', 'Practice, optional']
+
+// The providers a key or a local server can be set up for by hand.
+const MANUAL = ['OpenAI', 'Anthropic', 'Gemini', 'OpenRouter', 'Local']
+
+const AGENT_ROWS: { id: string; name: string; line: string; button: string; pick: string }[] = [
+  {
+    id: 'codex',
+    name: 'ChatGPT',
+    line: 'Your ChatGPT plan through the Codex CLI. No API key.',
+    button: 'Use ChatGPT',
+    pick: 'ChatGPT plan',
+  },
+  {
+    id: 'claude',
+    name: 'Claude',
+    line: 'Anthropic lets only its own apps use a Claude plan. Add an Anthropic API key instead.',
+    button: 'Add Anthropic key',
+    pick: 'Anthropic',
+  },
+  {
+    id: 'antigravity',
+    name: 'Antigravity',
+    line: 'Freefall cannot use Antigravity yet. A Gemini API key works today.',
+    button: 'Add Gemini key',
+    pick: 'Gemini',
+  },
+]
+
+/** "OpenAI", "OpenAI and Google", "OpenRouter, Google and OpenAI". */
+function listNames(names: string[]): string {
+  if (names.length === 0) return ''
+  if (names.length === 1) return names[0]
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
+type Choice = { name: string; spec: string; note: string }
+
+/** The safety checker choices for the selected model (the same rule as the
+ *  host and the brain: structured only when the provider has a key). */
+function deciderChoices(info: OnboardingInfo | undefined, provider: string, model: string): Choice[] {
+  const choices: Choice[] = [
+    { name: 'Local (offline)', spec: 'local', note: 'Runs on this PC. No key, no network. Catches clear risks only.' },
+  ]
+  const p = info?.providers.find((x) => x.name === provider)
+  if (p && p.key && !['Demo', 'Local', 'ChatGPT plan'].includes(p.name)) {
+    const m = model.trim() || p.model
+    choices.push({
+      name: `Structured with ${p.name}`,
+      spec: `structured:${p.vendor}:${m}`,
+      note: `Asks the ${p.name} model you picked to answer with a risk score. Uses your ${p.name} key.`,
+    })
+  }
+  choices.push({
+    name: 'OpenAI Decisions',
+    spec: 'openai:gpt-6-luna',
+    note: 'A small OpenAI model checks each action before it runs.',
+  })
+  choices.push({
+    name: 'Jev through OpenRouter',
+    spec: 'jev:openrouter:typesafe/jev-1.14',
+    note: "TypeSafe's Jev model, billed through OpenRouter.",
+  })
+  choices.push({ name: 'Jev (TypeSafe)', spec: 'jev', note: "TypeSafe's Jev directly." })
+  return choices
+}
+
+function pillClass(on: boolean) {
+  return `h-[28px] rounded-full px-3 text-[12.5px] font-semibold transition-colors ${
+    on
+      ? 'bg-[#FF6233] text-white'
+      : 'bg-white/60 text-(--ink-2) hover:text-(--ink) dark:bg-white/10'
+  }`
+}
+
+function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInfo }) {
+  const [page, setPage] = useState(0)
+  const [provider, setProvider] = useState(info?.provider ?? 'OpenRouter')
+  const [model, setModel] = useState(info?.model ?? '')
+  const [decider, setDecider] = useState(info?.decider ?? 'local')
+  const [stt, setStt] = useState(info?.stt ?? '')
+  const [voice, setVoice] = useState(info?.voice ?? false)
+  const [tunnel, setTunnel] = useState(info?.tunnel ?? '')
+  const [tunnelToken, setTunnelToken] = useState('')
+  const [tunnelSaved, setTunnelSaved] = useState(Boolean(info?.tunnelSaved))
+  const [accepted, setAccepted] = useState<string[] | null>(info?.accepted ?? null)
+  const [keysSaved, setKeysSaved] = useState<string[]>(info?.keysSaved ?? [])
+  const [checks, setChecks] = useState<CheckReport | undefined>(undefined)
+  const [checksProblem, setChecksProblem] = useState('')
+  const [checking, setChecking] = useState(true)
+  const [tick, setTick] = useState(0)
+  const [keyText, setKeyText] = useState('')
+  const [keyNote, setKeyNote] = useState('')
+  const [replacingKey, setReplacingKey] = useState(false)
+  const [manualOpen, setManualOpen] = useState(false)
+  const [error, setError] = useState('')
+
+  // The page may load before the host's catalog arrives; take it once.
+  const synced = useRef(false)
+  useEffect(() => {
+    if (!info || synced.current) return
+    synced.current = true
+    setProvider(info.provider)
+    setModel(info.model)
+    setDecider(info.decider)
+    setStt(info.stt)
+    setVoice(info.voice)
+    setTunnel(info.tunnel)
+    setTunnelSaved(Boolean(info.tunnelSaved))
+    setAccepted(info.accepted)
+    setKeysSaved(info.keysSaved)
+  }, [info])
+
+  const checkKey = `${provider}|${model}|${decider}|${stt}|${voice ? 1 : 0}`
+  const checkKeyRef = useRef(checkKey)
+  checkKeyRef.current = checkKey
+
+  // Ask the host for the setup check (agent CLIs, cloudflared, permissions
+  // and the disclosure) for the current choices, a moment after a change.
+  useEffect(() => {
+    if (!info) return
+    const id = window.setTimeout(() => {
+      setChecking(true)
+      post({ type: 'check', key: checkKey, settings: { provider, model, decider, stt, voice } })
+    }, 250)
+    return () => window.clearTimeout(id)
+  }, [info, checkKey, tick])
+
+  useEffect(() => {
+    const onMessage = (message: Received) => {
+      if (message.checksFor !== undefined) {
+        if (message.checksFor === checkKeyRef.current) {
+          setChecking(false)
+          if (message.checks) {
+            setChecks(message.checks)
+            setChecksProblem('')
+          } else {
+            setChecksProblem(message.checksError ?? 'The setup check failed.')
+          }
+        } else {
+          // An answer for an older selection: ask again for the current one.
+          setTick((n) => n + 1)
+        }
+      }
+      if (message.keySaved) {
+        const saved = message.keySaved
+        if (saved.ok) {
+          setKeysSaved((list) => (list.includes(saved.account) ? list : [...list, saved.account]))
+          setKeyNote('')
+          setKeyText('')
+          setReplacingKey(false)
+          setTick((n) => n + 1)
+        } else {
+          setKeyNote(saved.error ?? 'The key could not be saved.')
+        }
+      }
+      if (message.error !== undefined) setError(message.error)
+    }
+    listeners.add(onMessage)
+    return () => {
+      listeners.delete(onMessage)
+    }
+  }, [])
+
+  const disclosure = checks?.disclosure
+  const fresh = !checking && Boolean(disclosure)
+  const recips = disclosure?.recipients ?? []
+  const covered = fresh && accepted !== null && recips.every((r) => accepted.includes(r))
+  const choices = deciderChoices(info, provider, model)
+  const current = info?.providers.find(
+    (p) => p.name === provider || provider.toLowerCase().startsWith(`${p.vendor}:`),
+  )
+  const agentState = checks?.agents ?? {}
+  const signedIn = AGENT_ROWS.filter((r) => agentState[r.id] === 'signed-in')
+  const agentsChecking = checking && !checks
+  const providerKey = current?.key ?? null
+  const keyIsSaved = providerKey !== null && keysSaved.includes(providerKey)
+  const dataLine = !fresh
+    ? 'Checking what is sent…'
+    : recips.length > 0
+      ? `Data goes to ${listNames(recips)}`
+      : 'Data stays on this PC'
+
+  // A decider that no longer matches the selected provider falls back to local.
+  useEffect(() => {
+    if (info && !choices.some((c) => c.spec === decider)) setDecider('local')
+  }, [info, provider, model, decider])
+
+  const pickProvider = (name: string) => {
+    setProvider(name)
+    setModel('')
+    setKeyText('')
+    setKeyNote('')
+    setReplacingKey(false)
+    setError('')
+    if (!deciderChoices(info, name, '').some((c) => c.spec === decider)) setDecider('local')
+  }
+
+  const useAgent = (pick: string) => {
+    pickProvider(pick)
+    if (pick !== 'ChatGPT plan') setManualOpen(true)
+  }
+
+  const saveKey = () => {
+    if (!providerKey || !keyText.trim()) return
+    setKeyNote('Saving…')
+    post({ type: 'saveKey', account: providerKey, key: keyText })
+  }
+
+  const acceptDisclosure = () => {
+    if (!fresh || covered) return
+    setAccepted((before) => Array.from(new Set([...(before ?? []), ...recips])))
+    setError('')
+  }
+
+  const goTab = (index: number) => {
+    if (index <= page || (index >= 2 && covered)) {
+      setError('')
+      setPage(index)
+    }
+  }
+
+  const finish = () => {
+    if (!covered) return
+    const settings = {
+      provider,
+      model,
+      decider,
+      stt,
+      voice,
+      tunnel,
+      ...(tunnel.trim() && tunnelToken.trim() ? { tunnelToken } : {}),
+      accepted: accepted ?? [],
+    }
+    post({ type: 'continue', settings })
+  }
+
+  const goForward = () => {
+    if (page < 4) {
+      if (page === 1 && !covered) return
+      setError('')
+      setPage(page + 1)
+      return
+    }
+    finish()
+  }
+
+  const canContinue = page === 1 || page === 4 ? covered : true
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.target as HTMLElement | null)?.closest('button')) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest('button') || target?.closest('input')) return
       if (event.key === 'Escape') post({ type: 'quit' })
-      else if (event.key === 'Enter') post({ type: 'continue' })
+      else if (event.key === 'Enter') goForward()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
-  // Centre of each provider pill (logical px of the 800×760 window).
-  const providers: [string, number, number][] = [
+  })
+
+  if (!info && !firstRun) {
+    return (
+      <Stage height={760}>
+        <Scene tone={tone} />
+        <GlassStyles />
+        <div className="relative z-10 flex h-full w-full items-center justify-center">
+          <span className="text-[15px] text-(--ink-2)">Starting Freefall…</span>
+        </div>
+      </Stage>
+    )
+  }
+
+  // Centre of each provider pill of the hero (logical px of the 800×760 window).
+  const heroPills: [string, number, number][] = [
     ['Local', 400, 34],
     ['OpenRouter', 168, 82],
     ['Anthropic', 560, 76],
     ['OpenAI', 280, 142],
     ['Gemini', 600, 142],
   ]
+
   return (
     <Stage height={760}>
       <Scene tone={tone} />
@@ -132,7 +436,7 @@ function Onboarding({ firstRun }: { firstRun: string }) {
       <div className="relative z-10 h-full w-full">
         <div className="absolute top-0 left-0 h-[210px] w-[800px]" {...drag(post)}>
           <Droplet size={60} className="absolute top-[108px] left-[370px]" />
-          {providers.map(([name, cx, cy]) => (
+          {heroPills.map(([name, cx, cy]) => (
             <GlassPill
               key={name}
               style={{ left: cx, top: cy }}
@@ -142,40 +446,415 @@ function Onboarding({ firstRun }: { firstRun: string }) {
             </GlassPill>
           ))}
         </div>
-        <Droplet size={24} className="absolute top-[234px] left-[40px]" />
-        <span className="absolute top-[232px] left-[76px] text-[20px] leading-[28px] font-semibold text-(--ink)">
+        <Droplet size={24} className="absolute top-[230px] left-[40px]" />
+        <span className="absolute top-[228px] left-[76px] text-[20px] leading-[28px] font-semibold text-(--ink)">
           Freefall
         </span>
-        <GlassPill className="absolute top-[233px] right-[40px] h-[26px] px-3.5 text-[12px] font-medium">
-          First run
+        <GlassPill className="absolute top-[228px] right-[40px] h-[32px] gap-0 p-1 text-[12px] font-semibold">
+          {TABS.map((name, i) => (
+            <button
+              key={name}
+              type="button"
+              onClick={() => goTab(i)}
+              className={`h-[24px] rounded-full px-3 transition-colors ${
+                i === page ? 'bg-[#FF6233] text-white' : 'text-(--ink-2) hover:text-(--ink)'
+              }`}
+            >
+              {name}
+            </button>
+          ))}
         </GlassPill>
-        <h1 className="absolute top-[280px] left-[40px] w-[720px] text-[30px] leading-[42px] font-semibold text-(--ink)">
-          What Freefall shares
+        <h1 className="absolute top-[276px] left-[40px] w-[720px] text-[26px] leading-[34px] font-semibold text-(--ink)">
+          {PAGES[page]}
         </h1>
-        <p className="absolute top-[326px] left-[40px] w-[720px] text-[15px] leading-6 text-(--ink-2)">
-          Nothing leaves your PC until you choose.
+        <p className="absolute top-[316px] left-[40px] w-[720px] text-[14px] leading-5 text-(--ink-2)">
+          {page === 0
+            ? 'Pick the model that plans and checks what Freefall does. Nothing is captured or sent yet.'
+            : page === 1
+              ? 'Nothing leaves your PC until you choose Continue.'
+              : page === 2
+                ? 'What Windows lets Freefall do. There are no permission prompts to wait for.'
+                : page === 3
+                  ? 'Spoken replies stay off unless you turn them on.'
+                  : 'Try Freefall before you send anything real.'}
         </p>
-        <div
-          className={`${PANEL} absolute top-[364px] left-[40px] h-[312px] w-[720px] min-h-0 overflow-y-auto px-6 py-6`}
-        >
-          <pre className="font-sans text-[13px] leading-5 whitespace-pre-wrap text-(--ink)">{firstRun}</pre>
+        <div className={`${PANEL} absolute top-[352px] left-[40px] h-[312px] w-[720px] min-h-0 overflow-y-auto px-5 py-4`}>
+          {page === 0 ? (
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-[14px] font-semibold text-(--ink)">Signed in on this PC</h2>
+                <GlassButton size="sm" onClick={() => setTick((n) => n + 1)}>
+                  Check again
+                </GlassButton>
+              </div>
+              {agentsChecking ? (
+                <p className="text-[13px] leading-5 text-(--ink-2)">Looking for agents signed in on this PC…</p>
+              ) : checksProblem ? (
+                <p className="text-[13px] leading-5 text-(--ink-2)">{checksProblem}</p>
+              ) : signedIn.length === 0 ? (
+                <p className="text-[13px] leading-5 text-(--ink-2)">
+                  No signed-in agent found on this PC. Set one up below, or pick the Demo model.
+                </p>
+              ) : (
+                <div className="flex flex-col">
+                  {signedIn.map((row) => (
+                    <div
+                      key={row.id}
+                      className="flex items-center gap-3 border-b border-black/10 py-2 last:border-b-0 dark:border-white/10"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13.5px] font-semibold text-(--ink)">
+                          {row.name}{' '}
+                          <span className="font-normal text-(--ink-2)">· signed in on this PC</span>
+                        </div>
+                        <div className="text-[12px] leading-4 text-(--ink-2)">{row.line}</div>
+                      </div>
+                      <GlassButton size="sm" onClick={() => useAgent(row.pick)}>
+                        {row.button}
+                      </GlassButton>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <p className="text-[11.5px] leading-4 text-(--ink-3)">
+                Freefall only asks each tool whether it is signed in. It never opens their sign-in files.
+              </p>
+
+              <div className="flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setManualOpen((open) => !open)}
+                  className="text-[13px] font-semibold text-(--ink-2) hover:text-(--ink)"
+                >
+                  {manualOpen ? '▾ Configure manually' : '▸ Configure manually'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => pickProvider('Demo')}
+                  className="text-[12.5px] font-semibold text-[#FF6233]"
+                >
+                  Just looking? Use the Demo model
+                </button>
+              </div>
+
+              {manualOpen ? (
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {MANUAL.map((name) => (
+                      <button key={name} type="button" onClick={() => pickProvider(name)} className={pillClass(provider === name)}>
+                        {name}
+                      </button>
+                    ))}
+                  </div>
+                  {provider === 'Local' ? (
+                    <p className="text-[12px] leading-4 text-(--ink-2)">
+                      Ollama on this PC. No key, no cloud. Install Ollama and pull the model once; Freefall never
+                      downloads it for you.
+                    </p>
+                  ) : provider === 'ChatGPT plan' ? (
+                    <p className="text-[12px] leading-4 text-(--ink-2)">
+                      Runs your own Codex CLI (codex login). No API key.
+                    </p>
+                  ) : provider === 'Demo' ? (
+                    <p className="text-[12px] leading-4 text-(--ink-2)">
+                      Demo runs on this PC and never acts. It shows a plan and where it would act. Pick a real model
+                      to get work done.
+                    </p>
+                  ) : current?.key ? (
+                    keyIsSaved && !replacingKey ? (
+                      <div className="flex items-center gap-2">
+                        <GlassPill className="h-[26px] px-3 text-[12px]">
+                          Key saved in Windows Credential Manager
+                        </GlassPill>
+                        <GlassButton size="sm" onClick={() => setReplacingKey(true)}>
+                          Replace
+                        </GlassButton>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <GlassInput
+                          size="md"
+                          type="password"
+                          value={keyText}
+                          onValueChange={(next) => setKeyText(next)}
+                          placeholder={`Paste your ${current?.name ?? ''} key`}
+                          aria-label={`${current?.name ?? ''} API key`}
+                          autoComplete="off"
+                          spellCheck={false}
+                          className="min-w-0 flex-1"
+                        />
+                        <GlassButton size="md" disabled={!keyText.trim()} onClick={saveKey}>
+                          Save key
+                        </GlassButton>
+                      </div>
+                    )
+                  ) : null}
+                  {current?.key && !keyIsSaved ? (
+                    <p className="text-[12px] leading-4 text-(--ink-2)">
+                      Get one at {current?.hint}. Kept in Windows Credential Manager, never in settings.ini or a log.
+                    </p>
+                  ) : null}
+                  {keyNote ? <p className="text-[12px] leading-4 text-(--ink-2)">{keyNote}</p> : null}
+                  {current?.key ? (
+                    <div className="flex items-center gap-2">
+                      <span className="w-[48px] text-[12.5px] font-semibold text-(--ink-2)">Model</span>
+                      <GlassInput
+                        size="md"
+                        value={model}
+                        onValueChange={(next) => setModel(next)}
+                        placeholder={current?.model ?? ''}
+                        aria-label="Model"
+                        autoComplete="off"
+                        spellCheck={false}
+                        className="min-w-0 flex-1"
+                      />
+                    </div>
+                  ) : null}
+                  <p className="text-[12.5px] font-semibold text-(--ink)">{dataLine}</p>
+                </div>
+              ) : null}
+
+              <div className="flex flex-col gap-1.5">
+                <h2 className="text-[14px] font-semibold text-(--ink)">Safety checker</h2>
+                <div className="flex flex-wrap gap-1.5">
+                  {choices.map((c) => (
+                    <button key={c.spec} type="button" onClick={() => setDecider(c.spec)} className={pillClass(decider === c.spec)}>
+                      {c.name}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[12px] leading-4 text-(--ink-2)">
+                  {choices.find((c) => c.spec === decider)?.note ?? ''}
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <h2 className="text-[14px] font-semibold text-(--ink)">Work through MCP</h2>
+                <p className="text-[12px] leading-4 text-(--ink-2)">
+                  FreeMilk and Hark Pro work through Freefall's MCP server over a cloudflared tunnel of their own.
+                  Freefall only checks the address and token; it never starts or changes your tunnel.
+                </p>
+                <div className="flex items-center gap-2">
+                  <GlassInput
+                    size="md"
+                    value={tunnel}
+                    onValueChange={(next) => setTunnel(next)}
+                    placeholder="wss://your-tunnel.example"
+                    aria-label="MCP tunnel address"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="min-w-0 flex-1"
+                  />
+                </div>
+                {tunnel.trim() && !tunnelSaved ? (
+                  <div className="flex items-center gap-2">
+                    <GlassInput
+                      size="md"
+                      type="password"
+                      value={tunnelToken}
+                      onValueChange={(next) => setTunnelToken(next)}
+                      placeholder="Paste the tunnel token (32+ hex characters)"
+                      aria-label="MCP tunnel token"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="min-w-0 flex-1"
+                    />
+                  </div>
+                ) : tunnelSaved ? (
+                  <p className="text-[12px] leading-4 text-(--ink-2)">Tunnel token saved in Windows Credential Manager.</p>
+                ) : null}
+                <p className="text-[12px] leading-4 text-(--ink-2)">
+                  {checks?.mcp?.cloudflared
+                    ? 'A trusted cloudflared is installed.'
+                    : 'No trusted cloudflared found. Install it yourself to use a tunnel agent.'}
+                </p>
+              </div>
+            </div>
+          ) : null}
+
+          {page === 1 ? (
+            <div className="flex flex-col gap-3">
+              {fresh && disclosure ? (
+                <p className="text-[13.5px] leading-5 font-semibold text-(--ink)">{disclosure.text}</p>
+              ) : null}
+              <pre className="font-sans text-[13px] leading-5 whitespace-pre-wrap text-(--ink-2)">{firstRun}</pre>
+              {disclosure?.newLine ? (
+                <p className="text-[12.5px] leading-5 font-semibold text-(--ink)">{disclosure.newLine}</p>
+              ) : null}
+              {recips.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {recips.map((name) => (
+                    <GlassPill key={name} className="h-[24px] px-3 text-[12px]">
+                      {name}
+                    </GlassPill>
+                  ))}
+                </div>
+              ) : null}
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={covered}
+                onClick={acceptDisclosure}
+                disabled={!fresh || covered}
+                className="flex items-start gap-3 rounded-xl border border-black/10 bg-white/50 px-4 py-3 text-left disabled:cursor-default dark:border-white/10 dark:bg-white/5"
+              >
+                <span
+                  aria-hidden
+                  className={`mt-0.5 grid size-[18px] shrink-0 place-items-center rounded-[6px] border text-[12px] ${
+                    covered ? 'border-[#FF6233] bg-[#FF6233] text-white' : 'border-black/30 dark:border-white/30'
+                  }`}
+                >
+                  {covered ? '✓' : ''}
+                </span>
+                <span className="text-[13px] leading-5 text-(--ink)">
+                  {!fresh
+                    ? 'Checking what is sent…'
+                    : covered
+                      ? recips.length > 0
+                        ? `You agreed: Freefall may send to ${listNames(recips)}.`
+                        : 'You agreed: nothing leaves this PC.'
+                      : recips.length > 0
+                        ? `I understand: ${listNames(recips)} receives my screen, voice and app text.`
+                        : 'I understand: nothing leaves this PC.'}
+                </span>
+              </button>
+              <p className="text-[11.5px] leading-4 text-(--ink-3)">
+                Private mode sends only the windows of one app you pick.
+              </p>
+            </div>
+          ) : null}
+
+          {page === 2 ? (
+            <div className="flex flex-col">
+              {(checks?.permissions ?? []).length === 0 ? (
+                <p className="text-[13px] leading-5 text-(--ink-2)">Checking what applies on this PC…</p>
+              ) : (
+                (checks?.permissions ?? []).map((perm) => (
+                  <div
+                    key={perm.name}
+                    className="flex items-start gap-3 border-b border-black/10 py-2.5 last:border-b-0 dark:border-white/10"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13.5px] font-semibold text-(--ink)">{perm.name}</div>
+                      <div className="text-[12px] leading-4 text-(--ink-2)">{perm.note}</div>
+                    </div>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold ${
+                        perm.status === 'ok'
+                          ? 'bg-[#16A36A]/15 text-[#0E7A50] dark:text-[#5CE0A8]'
+                          : 'bg-black/10 text-(--ink-2) dark:bg-white/10'
+                      }`}
+                    >
+                      {perm.status === 'ok' ? 'Ready' : perm.status === 'limited' ? 'Limited' : perm.status}
+                    </span>
+                  </div>
+                ))
+              )}
+              <p className="mt-2 text-[11.5px] leading-4 text-(--ink-3)">
+                Windows asks for the microphone the first time push to talk uses it. You can continue without it.
+              </p>
+            </div>
+          ) : null}
+
+          {page === 3 ? (
+            <div className="flex flex-col gap-3">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={voice}
+                onClick={() => setVoice((on) => !on)}
+                className="flex w-full items-center justify-between rounded-xl border border-black/10 bg-white/50 px-4 py-3 text-left dark:border-white/10 dark:bg-white/5"
+              >
+                <span className="flex flex-col">
+                  <span className="text-[13.5px] font-semibold text-(--ink)">Also speak replies</span>
+                  <span className="text-[12px] leading-4 text-(--ink-2)">
+                    Off by default. Answers are always written on screen; this reads them out loud too.
+                  </span>
+                </span>
+                <span
+                  aria-hidden
+                  className={`relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors ${
+                    voice ? 'bg-[#FF6233]' : 'bg-black/20 dark:bg-white/20'
+                  }`}
+                >
+                  <span
+                    className={`absolute top-[2px] size-[18px] rounded-full bg-white transition-[left] ${
+                      voice ? 'left-[18px]' : 'left-[2px]'
+                    }`}
+                  />
+                </span>
+              </button>
+              <p className="text-[12.5px] leading-5 text-(--ink-2)">
+                {voice
+                  ? 'Answers are read out loud on this PC when a reply finishes. Spoken replies need no key.'
+                  : 'Answers stay written on screen.'}
+              </p>
+              <div className="flex flex-col gap-1">
+                <h2 className="text-[14px] font-semibold text-(--ink)">Speech to text</h2>
+                <div className="rounded-xl border border-black/10 bg-white/50 px-4 py-2.5 dark:border-white/10 dark:bg-white/5">
+                  <div className="text-[13px] font-semibold text-(--ink)">Push to talk</div>
+                  <div className="text-[12px] leading-4 text-(--ink-2)">
+                    Hold to talk arrives with the Voice milestone; typed Ask works today. Speech to text stays on the
+                    cloud you agreed to ({stt || 'the brain default'}), never to a new company.
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {page === 4 ? (
+            <div className="flex flex-col gap-3">
+              <p className="text-[13px] leading-5 text-(--ink-2)">
+                Try Demo uses a scripted model on this PC and a simulated screen. It needs no key, makes no network
+                connection and dry-runs one request: it shows what it would do and clicks or types nothing in your apps.
+              </p>
+              <p className="text-[13px] leading-5 text-(--ink-2)">
+                Freefall remembers Demo for the next launch. Pick the tray menu's Set up… to choose a real model again.
+              </p>
+              <div className="flex items-center gap-2">
+                <GlassButton size="md" onClick={() => post({ type: 'demo' })}>
+                  Try Demo
+                </GlassButton>
+                <span className="text-[12px] leading-4 text-(--ink-3)">
+                  Or choose Finish to start Freefall with {current?.name ?? provider}.
+                </span>
+              </div>
+            </div>
+          ) : null}
         </div>
-        <div className="absolute top-[688px] left-[40px] flex h-12 w-[720px] items-center">
-          <QuietButton className="w-[88px] px-0" onClick={() => post({ type: 'quit' })}>
+        <div className="absolute top-[672px] left-[40px] h-[16px] w-[720px] truncate text-[12px] leading-4 text-[#E3365A] dark:text-[#FF5577]">
+          {error}
+        </div>
+        <div className="absolute top-[692px] left-[40px] flex h-12 w-[720px] items-center">
+          <QuietButton className="w-[88px]" onClick={() => post({ type: 'quit' })}>
             Quit
           </QuietButton>
-          <span className="ml-6 w-[320px] text-[12px] leading-4 text-(--ink-3)">Esc quits · Enter continues</span>
+          {page > 0 ? (
+            <QuietButton
+              className="ml-2 w-[80px]"
+              onClick={() => {
+                setError('')
+                setPage(page - 1)
+              }}
+            >
+              Back
+            </QuietButton>
+          ) : null}
+          <span className="ml-5 w-[240px] text-[12px] leading-4 text-(--ink-3)">Esc quits · Enter continues</span>
           <div className="ml-auto flex items-center gap-2">
-            <GlassButton size="lg" className="w-[128px]" onClick={() => post({ type: 'continue' })}>
-              Continue
-            </GlassButton>
+            {page < 4 ? (
+              <GlassButton size="lg" className="w-[116px]" onClick={() => post({ type: 'demo' })}>
+                Try Demo
+              </GlassButton>
+            ) : null}
             <GlassButton
               size="lg"
               material="tinted"
-              className="w-[156px] bg-[#FF6233] text-white"
-              onClick={() => post({ type: 'demo' })}
+              disabled={!canContinue}
+              className="w-[128px] bg-[#FF6233] text-white"
+              onClick={goForward}
             >
-              Try Demo
+              {page === 4 ? 'Finish' : 'Continue'}
             </GlassButton>
           </div>
         </div>
@@ -285,10 +964,12 @@ function StatusWindow({ status }: { status?: Status }) {
 export function App({ initial }: { initial: Received }) {
   const [status, setStatus] = useState<Status | undefined>(initial.status)
   const [firstRun, setFirstRun] = useState(initial.firstRun ?? '')
+  const [info, setInfo] = useState<OnboardingInfo | undefined>(initial.onboarding)
   useEffect(() => {
     const onMessage = (message: Received) => {
       if (message.status) setStatus(message.status)
       if (message.firstRun !== undefined) setFirstRun(message.firstRun)
+      if (message.onboarding) setInfo(message.onboarding)
     }
     listeners.add(onMessage)
     onMessage(initial)
@@ -296,7 +977,7 @@ export function App({ initial }: { initial: Received }) {
       listeners.delete(onMessage)
     }
   }, [initial])
-  if (kind === 'onboarding') return <Onboarding firstRun={firstRun} />
+  if (kind === 'onboarding') return <Onboarding firstRun={firstRun} info={info} />
   if (kind === 'status') return <StatusWindow status={status} />
   return <Ask status={status} />
 }

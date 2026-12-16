@@ -461,8 +461,17 @@ impl Session {
     fn command(&mut self, cmd: Command) -> bool {
         match cmd {
             Command::Start { demo, initial, settings, keys } => {
-                if self.client.is_some() && initial.is_none() {
+                let changed = settings != self.settings || demo != self.demo || keys != self.keys;
+                if self.client.is_some() && initial.is_none() && !changed {
                     return true;
+                }
+                if changed && self.client.is_some() {
+                    // A new model, decider or keys (Set up… again): the brain
+                    // is restarted with them; a child the app started is
+                    // stopped first, a brain someone else started is kept.
+                    self.stop_task();
+                    self.task.stop_child();
+                    self.client = None;
                 }
                 self.demo = demo;
                 self.settings = settings;

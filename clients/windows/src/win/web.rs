@@ -296,6 +296,15 @@ pub(crate) fn first_run(hwnd: HWND, text: &str, settings: &Settings) {
             })
         })
         .collect();
+    let recips = settings.recipients();
+    let accepted_set: Option<std::collections::BTreeSet<String>> =
+        settings.accepted.as_ref().map(|list| list.iter().cloned().collect());
+    let consent = sharing::Consent {
+        accepted: accepted_set,
+    };
+    let unaccepted = consent.unaccepted(&recips);
+    let disclosure = sharing::disclosure_text(&recips, false, false);
+    let new_line = sharing::new_recipients_line(&unaccepted);
     let catalog = serde_json::json!({
         "providers": providers,
         "deciders": deciders,
@@ -307,8 +316,26 @@ pub(crate) fn first_run(hwnd: HWND, text: &str, settings: &Settings) {
         "stt": settings.stt,
         "voice": settings.voice,
         "tunnel": settings.tunnel_url,
+        "tunnelSaved": crate::credentials::read(sharing::TUNNEL_ACCOUNT).is_some(),
+        "disclosure": {
+            "recipients": recips,
+            "text": disclosure,
+            "unaccepted": unaccepted,
+            "newLine": new_line,
+        },
     });
     let message = format!("{{\"firstRun\":{},\"onboarding\":{catalog}}}", json(text));
+    send(hwnd, &message);
+}
+
+/// Post the answer to the page's setup check: the brain's report (agent
+/// categories, a trusted cloudflared, permissions and the tunnel check,
+/// names only) for the selection key the page sent, or why it failed.
+pub(crate) fn checks(hwnd: HWND, key: &str, result: &Result<String, String>) {
+    let message = match result {
+        Ok(text) => format!("{{\"checksFor\":{},\"checks\":{text}}}", json(key)),
+        Err(e) => format!("{{\"checksFor\":{},\"checksError\":{}}}", json(key), json(e)),
+    };
     send(hwnd, &message);
 }
 

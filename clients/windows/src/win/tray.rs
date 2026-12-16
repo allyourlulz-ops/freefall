@@ -71,6 +71,9 @@ const CMD_STATUS: u32 = 1002;
 const CMD_RETRY: u32 = 1003;
 const CMD_STOP: u32 = 1004;
 const CMD_QUIT: u32 = 1005;
+// Set up… again: the onboarding page with the saved choices (a new model,
+// decider, keys or tunnel). Continue restarts the brain the app started.
+const CMD_SETUP: u32 = 1006;
 
 // Shell notification messages sent as the callback's lParam low word.
 const NIN_SELECT: u32 = 0x0400;
@@ -441,6 +444,11 @@ impl TrayApp {
 
     fn poll(&mut self) {
         super::web::reap();
+        if let Some((key, result)) = super::diagnose::take()
+            && let Some(hwnd) = self.onboarding
+        {
+            super::web::checks(hwnd, &key, &result);
+        }
         let ready: Vec<(Kind, HWND)> = PENDING.with(|p| p.borrow_mut().drain(..).collect());
         for (kind, hwnd) in ready {
             send_state(self, kind, hwnd);
@@ -699,7 +707,8 @@ fn on_web_message(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND, message: &
             }
         }
         "demo" if kind == Kind::Onboarding => choose_onboarding(app, true),
-        "continue" if kind == Kind::Onboarding => choose_onboarding(app, false),
+        "continue" if kind == Kind::Onboarding => finish_onboarding(app, hwnd, &value),
+        "check" if kind == Kind::Onboarding => check_onboarding(app, hwnd, &value),
         "saveKey" if kind == Kind::Onboarding => save_key(hwnd, &value),
         "forgetKey" if kind == Kind::Onboarding => {
             let account = value.get("account").and_then(|v| v.as_str()).unwrap_or("");
@@ -716,6 +725,205 @@ fn on_web_message(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND, message: &
         }
         _ => {}
     }
+}
+
+/// A short key the page uses to match an answer to its check (its own
+/// selection), echoed back with the report. Anything else is refused.
+fn page_key(value: Option<&serde_json::Value>) -> String {
+    value
+        .and_then(|v| v.as_str())
+        .map(|s| s.chars().filter(|c| !c.is_control()).take(300).collect())
+        .unwrap_or_default()
+}
+
+/// The choices a page sent (`provider`, `model`, `decider`, `stt`, `voice`,
+/// `tunnel`, `tunnelToken`), checked again here: the page is not trusted,
+/// so a bad value never becomes the brain's arguments or settings.ini.
+fn selection_from_page(value: Option<&serde_json::Value>, base: &Settings) -> Result<Settings, String> {
+    let mut s = base.clone();
+    let Some(value) = value else {
+        return Ok(s);
+    };
+    let Some(obj) = value.as_object() else {
+        return Err("The setup choices could not be read.".into());
+    };
+    if let Some(p) = obj.get("provider").and_then(|v| v.as_str()) {
+        let p = p.trim();
+        if let Some(known) = crate::sharing::provider_named(p) {
+            s.provider = known.name.into();
+        } else if p.contains(':') && tray::valid_spec(p) {
+            s.provider = p.to_string();
+        } else if !p.is_empty() {
+            return Err(format!("{p:?} is not a model Freefall offers."));
+        }
+    }
+    if let Some(m) = obj.get("model").and_then(|v| v.as_str()) {
+        let m = m.trim();
+        if m.len() > 200 || m.chars().any(|c| c.is_control()) {
+            return Err("The model name is too long or holds control characters.".into());
+        }
+        s.model = m.to_string();
+    }
+    if let Some(d) = obj.get("decider").and_then(|v| v.as_str()) {
+        let d = d.trim();
+        if d.is_empty() || d == "local" {
+            s.decider = "local".into();
+        } else if tray::valid_spec(d) {
+            s.decider = d.to_string();
+        } else {
+            return Err("That safety checker is not one Freefall offers.".into());
+        }
+    }
+    if let Some(t) = obj.get("stt").and_then(|v| v.as_str()) {
+        let t = t.trim();
+        if !t.is_empty() && !tray::valid_spec(t) {
+            return Err("That speech-to-text choice is not one Freefall offers.".into());
+        }
+        s.stt = t.to_string();
+    }
+    if let Some(v) = obj.get("voice").and_then(|v| v.as_bool()) {
+        s.voice = v;
+    }
+    if let Some(u) = obj.get("tunnel").and_then(|v| v.as_str()) {
+        let u = u.trim();
+        if !u.is_empty()
+            && let Some(why) = crate::sharing::tunnel_url_issue(u)
+        {
+            return Err(why.into());
+        }
+        s.tunnel_url = u.to_string();
+    }
+    if !s.tunnel_url.is_empty() {
+        let token = obj.get("tunnelToken").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if !token.is_empty() {
+            if let Some(why) = crate::sharing::tunnel_issue(&s.tunnel_url, token) {
+                return Err(why);
+            }
+        } else if crate::credentials::read(crate::sharing::TUNNEL_ACCOUNT).is_none() {
+            return Err("The tunnel token is missing.".into());
+        }
+    }
+    Ok(s)
+}
+
+/// The choices plus the acceptance of the disclosure: everyone who receives
+/// data with the chosen model must be accepted, or the page has to show the
+/// disclosure first (a new recipient asks again).
+fn settings_from_page(value: Option<&serde_json::Value>, base: &Settings) -> Result<Settings, String> {
+    let mut s = selection_from_page(value, base)?;
+    s.onboarded = true;
+    s.demo = false;
+    let Some(value) = value else {
+        return Ok(s); // an older page's Continue: settings.ini's disclosure was shown
+    };
+    let Some(obj) = value.as_object() else {
+        return Ok(s);
+    };
+    let recips = s.recipients();
+    let Some(list) = obj.get("accepted").and_then(|v| v.as_array()) else {
+        if recips.is_empty() {
+            s.accepted = Some(Vec::new());
+            return Ok(s);
+        }
+        return Err(format!(
+            "Accept the disclosure for {} first.",
+            crate::sharing::list_names(&recips)
+        ));
+    };
+    let mut accepted = std::collections::BTreeSet::new();
+    for item in list {
+        let Some(name) = item.as_str() else {
+            return Err("The accepted companies could not be read.".into());
+        };
+        let name = name.trim();
+        if name.is_empty() || name.len() > 80 || name.chars().any(|c| c.is_control()) {
+            return Err("The accepted companies could not be read.".into());
+        }
+        accepted.insert(name.to_string());
+    }
+    let consent = crate::sharing::Consent {
+        accepted: Some(accepted),
+    };
+    if !consent.covers(&recips) {
+        let missing = consent.unaccepted(&recips);
+        return Err(format!(
+            "Accept the disclosure for {} first.",
+            crate::sharing::list_names(&missing)
+        ));
+    }
+    s.accepted = consent.accepted.map(|set| set.into_iter().collect());
+    Ok(s)
+}
+
+/// The page asked for the setup check with its current choices: the brain's
+/// `freefall setup --json` runs in the background (never with a key in its
+/// arguments) and its answer is posted to the page when it arrives.
+fn check_onboarding(app: &Rc<RefCell<TrayApp>>, hwnd: HWND, value: &serde_json::Value) {
+    let key = page_key(value.get("key"));
+    let chosen = match app.try_borrow() {
+        Ok(a) => selection_from_page(value.get("settings"), &a.settings),
+        Err(_) => return,
+    };
+    let s = match chosen {
+        Ok(s) => s,
+        Err(e) => {
+            super::web::message(hwnd, &serde_json::json!({"checksFor": key, "checksError": e}).to_string());
+            return;
+        }
+    };
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("freefall-tray.exe"));
+    let fallback = std::env::var_os("FREEFALL_WINDOWS_PYTHON")
+        .or_else(|| std::env::var_os("FREEFALL_PYTHON"))
+        .map(PathBuf::from);
+    let saved = crate::credentials::saved(&s.brain_key_accounts());
+    let (program, args) = match tray::setup_command(&exe, fallback, &s, &saved) {
+        Ok(c) => c,
+        Err(e) => {
+            super::web::message(hwnd, &serde_json::json!({"checksFor": key, "checksError": e}).to_string());
+            return;
+        }
+    };
+    let mut env: Vec<(String, String)> = Vec::new();
+    if !s.tunnel_url.is_empty()
+        && let Some(token) = crate::credentials::read(crate::sharing::TUNNEL_ACCOUNT)
+    {
+        env.push((crate::sharing::TUNNEL_ACCOUNT.to_string(), token));
+    }
+    super::diagnose::start(&program, &args, &env, &key);
+}
+
+/// Continue on the page the user finished: the choices are checked and
+/// saved (the tunnel token into the Credential Manager, never settings.ini),
+/// the first-run window closes and the brain starts.
+fn finish_onboarding(app: &Rc<RefCell<TrayApp>>, hwnd: HWND, value: &serde_json::Value) {
+    let chosen = match app.try_borrow() {
+        Ok(a) => settings_from_page(value.get("settings"), &a.settings),
+        Err(_) => return,
+    };
+    let s = match chosen {
+        Ok(s) => s,
+        Err(e) => {
+            super::web::message(hwnd, &serde_json::json!({"error": e}).to_string());
+            return;
+        }
+    };
+    let token = value
+        .get("settings")
+        .and_then(|v| v.get("tunnelToken"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    if !s.tunnel_url.is_empty()
+        && !token.is_empty()
+        && let Err(e) = crate::credentials::save(crate::sharing::TUNNEL_ACCOUNT, token)
+    {
+        super::web::message(hwnd, &serde_json::json!({"error": e}).to_string());
+        return;
+    }
+    if let Ok(mut a) = app.try_borrow_mut() {
+        a.settings = s;
+    }
+    choose_onboarding(app, false);
 }
 
 /// Save a pasted key in the Windows Credential Manager (never in
@@ -847,6 +1055,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         CMD_STATUS => {
                             let _ = a.show_status(&app);
                         }
+                        CMD_SETUP => {
+                            let _ = a.show_onboarding(&app);
+                        }
                         CMD_RETRY => a.worker.retry(),
                         CMD_STOP => a.worker.stop_task(),
                         _ => {}
@@ -959,6 +1170,9 @@ fn show_menu(app: &Rc<RefCell<TrayApp>>, tray: HWND) {
             CMD_STATUS => {
                 let _ = a.show_status(app);
             }
+            CMD_SETUP => {
+                let _ = a.show_onboarding(app);
+            }
             CMD_RETRY => a.worker.retry(),
             CMD_STOP => a.worker.stop_task(),
             _ => {}
@@ -987,6 +1201,7 @@ fn fill_menu(menu: HMENU, s: &Status) -> Result<(), String> {
         "Ask…",
     )?;
     append_menu(menu, MF_STRING, CMD_STATUS, "Status…")?;
+    append_menu(menu, MF_STRING, CMD_SETUP, "Set up…")?;
     append_menu(menu, MF_SEPARATOR, 0, "")?;
     append_menu(
         menu,

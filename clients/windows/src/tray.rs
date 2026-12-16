@@ -103,6 +103,9 @@ impl Settings {
         add(sharing::provider_named(&self.provider).and_then(|p| p.key_account));
         add(sharing::decider_key(&self.decider));
         add(Some("OPENAI_API_KEY"));
+        if !self.tunnel_url.is_empty() {
+            add(Some(sharing::TUNNEL_ACCOUNT));
+        }
         out
     }
 
@@ -130,7 +133,9 @@ impl Settings {
     }
 }
 
-fn valid_spec(value: &str) -> bool {
+/// A spec the settings or the page may send (a model, decider or speech to
+/// text): letters, digits and `: _ - . / @`, at most 200 characters.
+pub fn valid_spec(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 200
         && value
@@ -325,6 +330,53 @@ pub fn brain_command(
     })
 }
 
+/// The brain's setup check: `freefall setup --json` with the chosen
+/// provider, decider and speech to text, the key accounts saved in the
+/// Windows Credential Manager (names only) and the tunnel address. The
+/// token reaches the child only in its environment (`FREEFALL_TUNNEL_TOKEN`).
+pub fn setup_command(
+    exe: &Path,
+    python_override: Option<PathBuf>,
+    settings: &Settings,
+    saved: &[String],
+) -> Result<(PathBuf, Vec<String>), String> {
+    let program = python_program(exe, python_override)?;
+    let mut args = vec![
+        "-B".into(),
+        "-m".into(),
+        "freefall.cli".into(),
+        "setup".into(),
+        "--json".into(),
+        "--provider".into(),
+    ];
+    args.push(if settings.provider.is_empty() {
+        "OpenRouter".into()
+    } else {
+        settings.provider.clone()
+    });
+    if !settings.model.is_empty() {
+        args.extend(["--model".into(), settings.model.clone()]);
+    }
+    if !settings.decider.is_empty() {
+        args.extend(["--decider".into(), settings.decider.clone()]);
+    }
+    if !settings.stt.is_empty() {
+        args.extend(["--stt".into(), settings.stt.clone()]);
+    }
+    if settings.voice {
+        args.push("--voice".into());
+    }
+    if !settings.tunnel_url.is_empty() {
+        args.extend(["--tunnel-url".into(), settings.tunnel_url.clone()]);
+    }
+    for account in saved {
+        if credentials::valid_account(account) {
+            args.extend(["--saved".into(), account.clone()]);
+        }
+    }
+    Ok((program, args))
+}
+
 /// A free loopback port for the Demo brain, so it never uses a brain someone
 /// else started on 8765.
 pub fn free_port() -> Result<u16, String> {
@@ -470,5 +522,37 @@ mod tests {
     fn demo_can_pick_a_free_loopback_port() {
         let port = free_port().unwrap();
         assert_ne!(port, 0);
+    }
+
+    #[test]
+    fn the_setup_check_passes_the_picked_model_and_saved_key_names() {
+        let root = std::env::temp_dir().join("freefall-tray-setup");
+        let exe = root.join("bin").join("freefall-windows.exe");
+        let python = root.join("brain").join("python").join("python.exe");
+        std::fs::create_dir_all(python.parent().unwrap()).unwrap();
+        std::fs::write(&python, b"fixture").unwrap();
+        let s = Settings {
+            provider: "OpenRouter".into(),
+            model: "google/gemini-3.1-flash-lite".into(),
+            decider: "structured:openrouter:google/gemini-3.1-flash-lite".into(),
+            stt: "fake:".into(),
+            voice: true,
+            tunnel_url: "wss://abc.trycloudflare.com".into(),
+            ..Settings::default()
+        };
+        let saved = vec!["OPENROUTER_API_KEY".to_string(), "not valid".to_string()];
+        let (program, args) = setup_command(&exe, None, &s, &saved).unwrap();
+        assert_eq!(program, python);
+        assert!(has(&args, "-m", "freefall.cli"));
+        assert!(args.iter().any(|a| a == "setup") && args.iter().any(|a| a == "--json"));
+        assert!(has(&args, "--provider", "OpenRouter"));
+        assert!(has(&args, "--model", "google/gemini-3.1-flash-lite"));
+        assert!(has(&args, "--decider", "structured:openrouter:google/gemini-3.1-flash-lite"));
+        assert!(has(&args, "--stt", "fake:"));
+        assert!(has(&args, "--tunnel-url", "wss://abc.trycloudflare.com"));
+        assert!(args.contains(&"--voice".to_string()));
+        assert_eq!(args.iter().filter(|a| a.as_str() == "--saved").count(), 1);
+        assert!(has(&args, "--saved", "OPENROUTER_API_KEY"));
+        let _ = std::fs::remove_dir_all(root);
     }
 }

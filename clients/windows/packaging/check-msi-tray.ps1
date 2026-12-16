@@ -331,6 +331,12 @@ try {
   Write-Host "2/8 Start menu launches the tray app and first run explains sharing"
   Start-Process -FilePath $Shortcut | Out-Null
   $onboard = Wait-Window "Welcome to Freefall" 40
+  $agent = Get-TextWhen "onboarding" "Signed in on this PC" 40
+  foreach ($needle in @("Signed in on this PC", "Safety checker", "Work through MCP",
+                        "Just looking? Use the Demo model")) {
+    if ($agent -notlike "*$needle*") { throw "the Agent page is missing: $needle" }
+  }
+  Invoke-PageClick "onboarding" "What is sent"
   $explain = Get-TextWhen "onboarding" "Nothing is captured or sent" 40
   foreach ($needle in @("What Freefall shares", "Nothing is captured or sent", "no key, no network",
                         "dry-runs one request", "clicks or types nothing", "Quit stops the brain")) {

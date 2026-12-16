@@ -19,19 +19,26 @@ freefall-windows --fake ...      # fake backends, any OS: nothing captured or to
 One tray instance runs per signed-in user (a per-user mutex in the session
 namespace). Starting Freefall again from Start opens the running instance's
 Ask window; it does not start a second brain. The tray menu has typed **Ask…**,
-**Status…**, **Retry**, **Stop** and **Quit Freefall**.
+**Status…**, **Set up…** (the onboarding page again, with the saved choices;
+Continue restarts the brain the app started with the new model, decider or
+keys), **Retry**, **Stop** and **Quit Freefall**.
 
-On first launch, before any brain starts, Freefall explains what it shares:
-screen frames and typed requests go to the brain on this PC, and with a real
-model the brain sends them to the configured model provider or local model.
-The first-run window offers:
+On first launch, before any brain starts, the onboarding page has four tabs
+(Agent, What is sent, Permissions, Voice) and an optional Practice page. The
+Agent tab runs each agent CLI's own status command (through `freefall setup
+--json`: categories only), picks the provider, the safety checker and the MCP
+tunnel, and saves keys. The What is sent tab is a gate: Continue needs the
+disclosure accepted for everyone who receives data. The Permissions tab lists
+what applies on Windows. Voice keeps spoken replies off by default. The page
+offers **Try Demo** on every tab and **Finish** on Practice:
 
 - **Try Demo**: a scripted model on this PC with a simulated screen. It needs
   no API key, makes no network connection and dry-runs one request without
   posting input to any app. The Demo brain always runs as its own loopback
   child; it never borrows a separately started brain.
-- **Continue**: starts the normal dry-run session. The CLI's `--mode drive`
-  refusal is unchanged; this tray milestone does not enable Drive.
+- **Continue** / **Finish**: starts the normal dry-run session with the picked
+  provider, decider and speech to text. The CLI's `--mode drive` refusal is
+  unchanged; this tray milestone does not enable Drive.
 - **Quit**: exits without starting a brain.
 
 Freefall stops only the brain child it started itself. That child exits when
@@ -65,11 +72,18 @@ The brain is started with `--provider` (the picked provider and model),
 Demo keeps `fake:demo`, `fake` and `fake:` and gets no key.
 
 The first run sends the page the first-run text plus the setup catalog
-(`firstRun` and `onboarding`: providers, decider choices, saved key names and
-the settings so far). The page can post `saveKey` and `forgetKey`; the app
-answers `keySaved`, never a key value. `freefall setup --json` (brain side,
-`src/freefall/setup.py`) reports the same catalog with who receives data, the
-disclosure text, agent CLI categories and the tunnel check, using names only.
+(`firstRun` and `onboarding`: providers, decider choices, saved key names, the
+disclosure and the settings so far). The page posts `check` with its choices;
+the app runs the brain's `freefall setup --json` in the background (agent
+categories, a trusted cloudflared, permissions and the tunnel check, no key in
+its arguments) and posts `checks` (or `checksError`) for that selection. The
+page can post `saveKey` and `forgetKey`; the app answers `keySaved`, never a
+key value. `continue` may carry `settings` and the accepted recipients; the
+app checks them again (a recipient not accepted asks for the disclosure
+again), saves the tunnel token in the Credential Manager and starts the brain.
+`freefall setup --json` (brain side, `src/freefall/setup.py`) reports the same
+catalog with who receives data, the disclosure text, agent CLI categories and
+the tunnel check, using names only.
 
 ## Look
 

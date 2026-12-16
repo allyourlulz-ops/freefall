@@ -89,6 +89,10 @@ pub const KEY_ACCOUNTS: &[&str] = &[
     "DEEPGRAM_API_KEY",
 ];
 
+/// The env var name of the MCP tunnel token: a secret like a key, kept in
+/// the Windows Credential Manager, never in settings.ini or arguments.
+pub const TUNNEL_ACCOUNT: &str = "FREEFALL_TUNNEL_TOKEN";
+
 const MEMORY_SENT: &str = "Memory is on: your requests also carry a short list of your recent tasks and stated \
 preferences, kept only on this PC in ~/.freefall.";
 const MEMORY_LOCAL: &str =
