@@ -20,8 +20,8 @@ use windows::Win32::Foundation::{
     WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    COLOR_WINDOW, CreateRoundRectRgn, GetSysColorBrush, HDC, HFONT, SetBkColor, SetTextColor,
-    SetWindowRgn,
+    COLOR_WINDOW, CreateRoundRectRgn, GetSysColorBrush, HDC, HFONT, InvalidateRect,
+    ScreenToClient, SetBkColor, SetTextColor, SetWindowRgn,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
@@ -37,10 +37,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CREATESTRUCTW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos, GetMessageW,
     GetSystemMetrics, GetWindowLongPtrW, GetWindowTextW, GWLP_USERDATA, HICON, HMENU, IDC_ARROW,
-    IDI_APPLICATION, InvalidateRect, IsChild, IsDialogMessageW, IsWindow, KillTimer, LoadCursorW,
+    IDI_APPLICATION, IsChild, IsDialogMessageW, KillTimer, LoadCursorW,
     LoadIconW, MB_ICONERROR, MB_OK, MENU_ITEM_FLAGS, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG,
     MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN,
-    SW_HIDE, SW_SHOWNORMAL, ScreenToClient, SendMessageW, SetForegroundWindow, SetTimer,
+    SW_HIDE, SW_SHOWNORMAL, SendMessageW, SetForegroundWindow, SetTimer,
     SetWindowLongPtrW, SetWindowTextW, ShowWindow, TrackPopupMenuEx, TranslateMessage,
     TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND,
     WM_CONTEXTMENU, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM, WM_ERASEBKGND,

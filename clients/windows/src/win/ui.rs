@@ -16,16 +16,15 @@ use std::time::Instant;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
-    AddFontResourceExW, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BitBlt, CLEARTYPE_QUALITY,
-    CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush,
-    DIB_RGB_COLORS, DRAW_TEXT_FORMAT, DeleteDC, DeleteObject, DrawTextW, FONT_CHARSET,
-    FONT_CLIP_PRECISION, FONT_OUTPUT_PRECISION, FONT_QUALITY, FR_PRIVATE, GetDC, GetTextFaceW,
-    HBRUSH, HBITMAP, HDC, HFONT, HGDIOBJ, ReleaseDC, SRCCOPY, SelectObject, SetBkColor, SetBkMode,
-    SetTextColor, TRANSPARENT,
+    AddFontResourceExW, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BitBlt, CreateCompatibleDC,
+    CreateDIBSection, CreateFontW, CreateSolidBrush, DIB_RGB_COLORS, DRAW_TEXT_FORMAT, DeleteDC,
+    DeleteObject, DrawTextW, FONT_CHARSET, FONT_CLIP_PRECISION, FONT_OUTPUT_PRECISION,
+    FONT_QUALITY, FR_PRIVATE, GetDC, GetTextFaceW, HBRUSH, HBITMAP, HDC, HFONT, HGDIOBJ,
+    InvalidateRect, ReleaseDC, SRCCOPY, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetWindowTextW, InvalidateRect, IsChild, KillTimer, SetTimer,
+    GetClientRect, GetWindowTextW, IsChild, KillTimer, SetTimer,
 };
 
 use crate::agent::{Phase, Status};
@@ -1018,7 +1017,7 @@ pub fn paint(hwnd: HWND, kind: Kind, status: Option<&Status>) {
         let l = layout(kind, w, h);
         let s = l.s;
         let need = UI.with(|u| {
-            let mut u = u.borrow_mut();
+            let u = u.borrow();
             let key = hwnd.0 as isize;
             let stale = match u.surfaces.get(&key) {
                 Some(sf) => sf.w != w || sf.h != h || sf.dark != p.dark,
@@ -1031,7 +1030,7 @@ pub fn paint(hwnd: HWND, kind: Kind, status: Option<&Status>) {
                 return Some(None);
             }
             let mem = CreateCompatibleDC(None);
-            let mut bmi = BITMAPINFO {
+            let bmi = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
                     biWidth: w,
