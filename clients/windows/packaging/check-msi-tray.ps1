@@ -147,7 +147,10 @@ function Get-CdpTarget([string] $Kind, [int] $Seconds = 30) {
   return Wait-Until {
     $found = $null
     try {
-      $targets = @(Invoke-RestMethod -Uri "$CdpBase/json" -TimeoutSec 2)
+      # Invoke-RestMethod hands a JSON array back as one object in Windows
+      # PowerShell 5.1: parse the page's text instead, so each target is one.
+      $page = Invoke-WebRequest -Uri "$CdpBase/json" -UseBasicParsing -TimeoutSec 2
+      $targets = $page.Content | ConvertFrom-Json
       foreach ($t in $targets) {
         if (([string]$t.type -eq "page") -and ([string]$t.url -like "*kind=$Kind*")) {
           $found = [string]$t.webSocketDebuggerUrl
