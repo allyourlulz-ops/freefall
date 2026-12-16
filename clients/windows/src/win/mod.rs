@@ -11,12 +11,11 @@ pub mod monitor;
 pub mod probe;
 #[rustfmt::skip]
 pub mod tray;
-#[rustfmt::skip]
-pub mod ui;
+pub mod web;
 
 use freefall_client_core::backend::Backends;
 use freefall_client_core::privacy::TargetBinding;
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 
 use crate::winlist;
@@ -29,6 +28,22 @@ pub fn init() -> Result<(), String> {
         // Fails when already set (by a manifest): fine either way.
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+        if hr.is_err() {
+            return Err(format!("COM: {}", windows::core::Error::from(hr)));
+        }
+    }
+    Ok(())
+}
+
+/// Once per process, on the tray thread (the windows' UI thread): the same
+/// per-monitor DPI awareness, and a single-threaded COM apartment, which
+/// WebView2 requires.
+pub fn init_ui() -> Result<(), String> {
+    // SAFETY: process-wide DPI setting and this thread's COM apartment,
+    // called before the tray window class or any web view is created.
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         if hr.is_err() {
             return Err(format!("COM: {}", windows::core::Error::from(hr)));
         }

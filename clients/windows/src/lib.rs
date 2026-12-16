@@ -28,6 +28,7 @@ pub mod hooks;
 pub mod keys;
 #[rustfmt::skip]
 pub mod tray;
+pub mod theme;
 pub mod uia;
 pub mod winlist;
 

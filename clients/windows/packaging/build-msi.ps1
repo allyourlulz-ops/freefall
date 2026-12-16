@@ -4,12 +4,15 @@
 
 .DESCRIPTION
   1. cargo build --locked --release of freefall-windows and freefall-tray.
-  2. A standalone CPython (python-build-standalone "install_only" archive for
+  2. The tray dialogs' React UI (clients\windows\ui): npm ci and vite build,
+     staged into bin\ui. The tray app shows it in WebView2 (the Evergreen
+     runtime, present on Windows 11 and installed on Windows 10).
+  3. A standalone CPython (python-build-standalone "install_only" archive for
      x86_64-pc-windows-msvc), checked against the SHA-256 you pass.
-  3. The brain installed into it from this checkout with its exactly pinned
+  4. The brain installed into it from this checkout with its exactly pinned
      dependencies, wheels only (pip --only-binary=:all:).
-  4. WiX Toolset 5 (pinned) builds out\Freefall-<version>-x64.msi, with the
-     Start menu shortcut that launches the native tray app.
+  5. WiX Toolset 5 (pinned) builds out\Freefall-<version>-x64.msi, with the
+     Start menu shortcut that launches the tray app.
 
   It builds a file. It does not sign, upload or publish anything.
   packaging\check-msi-tray.ps1 installs and proves it on a clean desktop.
@@ -35,7 +38,7 @@ $Stage = Join-Path $Out "stage"
 if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path (Join-Path $Stage "bin"), (Join-Path $Stage "brain") | Out-Null
 
-Write-Host "1/4 client and tray app (release)"
+Write-Host "1/5 client and tray app (release)"
 # No build-machine paths in the binary: panic locations name the checkout
 # and the cargo registry (which holds the user name); map both to neutral names.
 $CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME ".cargo" }
@@ -55,7 +58,28 @@ New-Item -ItemType Directory -Force -Path $Fonts | Out-Null
 Copy-Item -Path (Join-Path $Here "fonts\Inter-*.otf") -Destination $Fonts
 Copy-Item -LiteralPath (Join-Path $Here "fonts\OFL.txt") -Destination $Fonts
 
-Write-Host "2/4 standalone Python, checked"
+Write-Host "2/5 tray UI (React, Tailwind and the Liquid Glass kit)"
+$Ui = Join-Path $Root "clients\windows\ui"
+if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
+  throw "Node.js (npm.cmd) is needed to build the tray UI"
+}
+Push-Location -LiteralPath $Ui
+try {
+  npm.cmd ci --no-audit --no-fund
+  if ($LASTEXITCODE -ne 0) { throw "npm ci of the tray UI failed" }
+  npm.cmd run build
+  if ($LASTEXITCODE -ne 0) { throw "the tray UI build failed" }
+} finally {
+  Pop-Location
+}
+$UiStage = Join-Path $Stage "bin\ui"
+New-Item -ItemType Directory -Force -Path $UiStage | Out-Null
+Copy-Item -Path (Join-Path $Ui "dist\*") -Destination $UiStage -Recurse -Force
+if (-not (Test-Path -LiteralPath (Join-Path $UiStage "index.html"))) {
+  throw "the tray UI was not built (clients\windows\ui\dist\index.html is missing)"
+}
+
+Write-Host "3/5 standalone Python, checked"
 $Archive = Join-Path $Out "python.tar.gz"
 Invoke-WebRequest -Uri $PythonUrl -OutFile $Archive -UseBasicParsing
 $Actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $Archive).Hash
@@ -65,7 +89,7 @@ if ($LASTEXITCODE -ne 0) { throw "cannot extract the Python archive" }
 $Python = Join-Path $Stage "brain\python\python.exe"
 if (-not (Test-Path -LiteralPath $Python)) { throw "the archive has no python\python.exe (use an install_only build)" }
 
-Write-Host "3/4 brain and its pinned dependencies (wheels only)"
+Write-Host "4/5 brain and its pinned dependencies (wheels only)"
 $PyDir = Join-Path $Stage "brain\python"
 & $Python -I -m pip install --disable-pip-version-check --no-cache-dir --no-compile --no-warn-script-location --only-binary=:all: $Root
 if ($LASTEXITCODE -ne 0) { throw "pip install of the brain failed" }
@@ -112,7 +136,7 @@ if ($Hits) {
   throw "build-machine paths left in the package (see above)"
 }
 
-Write-Host "4/4 MSI (WiX $WixVersion)"
+Write-Host "5/5 MSI (WiX $WixVersion)"
 # Keep each pin in its own directory so changing -WixVersion or building
 # another release cannot silently reuse the previous wix.exe.
 $Tools = Join-Path $Out ("tools\wix-" + [Uri]::EscapeDataString($WixVersion))

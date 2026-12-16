@@ -1,0 +1,279 @@
+//! The web view of the tray windows: WebView2 through wry, hosting the React UI
+//! that draws with the Liquid Glass kit (github.com/bilalgursen/liquid-glass,
+//! its WebGL2 engine copied verbatim).
+//!
+//! The page is served from the `freefall://` custom protocol (on Windows,
+//! `http://freefall.localhost`): `bin\ui\` holds the built page and
+//! `bin\fonts\` the Inter files. The page and the tray app talk in JSON: the
+//! page posts `{"type":"ask","text":…}`, `{"type":"demo"}`, `{"type":"continue"}`,
+//! `{"type":"quit"}`, `{"type":"close"}`, `{"type":"drag"}` and `{"type":"ready"}`;
+//! the tray app posts the status (`{"status":{…}}`) and, to the first run, the
+//! sharing text (`{"firstRun":…}`).
+//!
+//! Only the tray thread (the UI thread, a single-threaded COM apartment)
+//! touches this module.
+
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::num::NonZeroIsize;
+use std::path::Path;
+use std::rc::Rc;
+
+use raw_window_handle::{
+    HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
+};
+use windows::Win32::Foundation::HWND;
+use windows::core::PCWSTR;
+use wry::dpi::{PhysicalPosition, PhysicalSize};
+use wry::http::{Request, Response};
+use wry::{Rect, Theme, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewId};
+
+use super::tray::Kind;
+use crate::agent::{Phase, Status};
+
+thread_local! {
+    static VIEWS: RefCell<HashMap<isize, WebView>> = RefCell::new(HashMap::new());
+    static CONTEXT: RefCell<Option<WebContext>> = RefCell::new(None);
+}
+
+/// A parent window that wry can build the web view's child window on.
+struct Parent(isize);
+
+impl HasWindowHandle for Parent {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        let hwnd = NonZeroIsize::new(self.0).ok_or(HandleError::Unavailable)?;
+        let handle = RawWindowHandle::Win32(Win32WindowHandle::new(hwnd));
+        // SAFETY: the handle is the tray window's HWND, which outlives the
+        // web view: the view is dropped when that window is destroyed.
+        Ok(unsafe { WindowHandle::borrow_raw(handle) })
+    }
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// The Windows app theme (`AppsUseLightTheme`; light when it cannot be read).
+pub fn system_dark() -> bool {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    let key = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    let value = wide("AppsUseLightTheme");
+    let mut v: u32 = 1;
+    let mut size = 4u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(value.as_ptr()),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut v as *mut u32 as *mut c_void),
+            Some(&mut size),
+        )
+    };
+    status.is_ok() && v == 0
+}
+
+fn mime(path: &Path) -> &'static str {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "html" => "text/html; charset=utf-8",
+        "js" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "otf" => "font/otf",
+        "woff2" => "font/woff2",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "ico" => "image/x-icon",
+        "json" => "application/json",
+        _ => "application/octet-stream",
+    }
+}
+
+fn reply(status: u16, kind: &'static str, body: Vec<u8>) -> Response<Cow<'static, [u8]>> {
+    Response::builder()
+        .status(status)
+        .header("Content-Type", kind)
+        .header("Cache-Control", "no-store")
+        .body(Cow::Owned(body))
+        .unwrap_or_else(|_| Response::new(Cow::Borrowed(&[])))
+}
+
+/// The page at the root of the `freefall://` protocol: `bin\ui` for the page,
+/// `bin\fonts` for the Inter files. Nothing outside those two folders is served.
+fn serve(request: &Request<Vec<u8>>, bin: &Path) -> Response<Cow<'static, [u8]>> {
+    let path = request.uri().path();
+    let clean = |rel: &str| !rel.contains("..") && !rel.contains('\\');
+    let file = if let Some(name) = path.strip_prefix("/fonts/") {
+        (clean(name) && !name.is_empty())
+            .then(|| bin.join("fonts").join(name))
+            .filter(|p| p.is_file())
+    } else {
+        let rel = path.trim_start_matches('/');
+        let rel = if rel.is_empty() { "index.html" } else { rel };
+        (clean(rel) && !rel.contains('/'))
+            .then(|| bin.join("ui").join(rel))
+            .filter(|p| p.is_file())
+    };
+    // Assets sit in `ui\assets\` (`assets/index-….js`): only that folder is one
+    // level deeper, and `clean` already refuses a step up.
+    let file = file.or_else(|| {
+        let rel = path.strip_prefix("/assets/")?;
+        (clean(rel) && !rel.contains('/'))
+            .then(|| bin.join("ui").join("assets").join(rel))
+            .filter(|p| p.is_file())
+    });
+    match file.and_then(|p| std::fs::read(&p).ok().map(|bytes| (p, bytes))) {
+        Some((p, bytes)) => reply(200, mime(&p), bytes),
+        None => reply(404, "text/plain; charset=utf-8", b"not found".to_vec()),
+    }
+}
+
+fn json(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Open the web view of a tray dialog (the window already exists): the built
+/// React UI at `freefall://localhost`, in the window's theme. `width` and
+/// `height` are the window's client size in physical pixels. `on_message`
+/// gets each JSON message the page posts.
+pub fn open(
+    kind: Kind,
+    hwnd: HWND,
+    width: i32,
+    height: i32,
+    on_message: Box<dyn Fn(&str)>,
+) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+    let bin = exe.parent().map(Path::to_path_buf).unwrap_or_default();
+    let dark = crate::theme::dark(system_dark);
+    let page = match kind {
+        Kind::Onboarding => "onboarding",
+        Kind::Ask => "ask",
+        Kind::Status => "status",
+        Kind::Tray => return Ok(()),
+    };
+    let theme = if dark { "dark" } else { "light" };
+    let url = format!("freefall://localhost/index.html?kind={page}&theme={theme}");
+
+    let data = super::brain::paths().data_dir.join("webview2");
+    let _ = std::fs::create_dir_all(&data);
+    let mut context = CONTEXT.with(|c| c.borrow_mut().take());
+    if context.is_none() {
+        context = Some(WebContext::new(Some(data)));
+    }
+    let Some(ctx) = context.as_mut() else {
+        return Err("the WebView2 context could not be made".into());
+    };
+    let protocol_bin = bin.clone();
+    let handler = Box::new(move |request: Request<String>| on_message(request.body()));
+    let builder = WebViewBuilder::new_with_web_context(ctx)
+        .with_bounds(Rect {
+            position: PhysicalPosition::<i32>::new(0, 0).into(),
+            size: PhysicalSize::<u32>::new(width.max(1) as u32, height.max(1) as u32).into(),
+        })
+        .with_transparent(true)
+        .with_background_color((0, 0, 0, 0))
+        .with_theme(if dark { Theme::Dark } else { Theme::Light })
+        .with_devtools(false)
+        .with_additional_browser_args(
+            "--disable-background-networking --disable-component-update --disable-sync \
+             --disable-domain-reliability --disable-extensions --no-first-run --disable-breakpad",
+        )
+        .with_custom_protocol(
+            "freefall".to_string(),
+            move |_id: WebViewId<'_>, request: Request<Vec<u8>>| serve(&request, &protocol_bin),
+        )
+        .with_ipc_handler(handler)
+        .with_url(&url);
+    let parent = Parent(hwnd.0 as isize);
+    let built = builder.build_as_child(&parent);
+    // The context owns the shared WebView2 environment: keep it for the other
+    // tray dialogs, whatever the build says.
+    CONTEXT.with(|c| *c.borrow_mut() = context);
+    match built {
+        Ok(view) => {
+            VIEWS.with(|views| {
+                views.borrow_mut().insert(hwnd.0 as isize, view);
+            });
+            Ok(())
+        }
+        Err(e) => Err(format!("the web view could not be made: {e}")),
+    }
+}
+
+/// Post a JSON message to the page in a window (the page defines the handler).
+fn send(hwnd: HWND, message: &str) {
+    let script = format!("window.freefall && window.freefall.receive({message});");
+    VIEWS.with(|views| {
+        if let Some(view) = views.borrow().get(&(hwnd.0 as isize)) {
+            let _ = view.evaluate_script(&script);
+        }
+    });
+}
+
+/// Post the current status to the page (the status pill and the summary panel).
+pub fn status(hwnd: HWND, st: &Status) {
+    let phase = match st.phase {
+        Phase::Onboarding => "onboarding",
+        Phase::Starting => "starting",
+        Phase::Ready => "ready",
+        Phase::Running => "running",
+        Phase::Stopped => "stopped",
+        Phase::Error => "error",
+    };
+    let message = serde_json::json!({
+        "status": { "phase": phase, "line": st.line, "summary": st.summary() }
+    });
+    send(hwnd, &message.to_string());
+}
+
+/// Post the first-run sharing text (the same text `tray.rs` tests).
+pub fn first_run(hwnd: HWND, text: &str) {
+    let message = format!("{{\"firstRun\":{}}}", json(text));
+    send(hwnd, &message);
+}
+
+/// Move the keyboard focus into the web view (a dialog just showed again).
+pub fn focus(hwnd: HWND) {
+    VIEWS.with(|views| {
+        if let Some(view) = views.borrow().get(&(hwnd.0 as isize)) {
+            let _ = view.focus();
+        }
+    });
+}
+
+/// Put the caret in the page's text field (the Ask window, shown again).
+pub fn focus_input(hwnd: HWND) {
+    VIEWS.with(|views| {
+        if let Some(view) = views.borrow().get(&(hwnd.0 as isize)) {
+            let _ = view.evaluate_script("document.querySelector('input')?.focus();");
+        }
+    });
+}
+
+/// The window is going away: drop its web view (the controller closes).
+pub fn close(hwnd: HWND) {
+    VIEWS.with(|views| {
+        views.borrow_mut().remove(&(hwnd.0 as isize));
+    });
+}
