@@ -19,7 +19,6 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::num::NonZeroIsize;
 use std::path::Path;
-use std::rc::Rc;
 
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
@@ -96,12 +95,13 @@ fn mime(path: &Path) -> &'static str {
 }
 
 fn reply(status: u16, kind: &'static str, body: Vec<u8>) -> Response<Cow<'static, [u8]>> {
+    let failed: Response<Cow<'static, [u8]>> = Response::new(Cow::Borrowed(&[]));
     Response::builder()
         .status(status)
         .header("Content-Type", kind)
         .header("Cache-Control", "no-store")
-        .body(Cow::Owned(body))
-        .unwrap_or_else(|_| Response::new(Cow::Borrowed(&[])))
+        .body(Cow::<[u8]>::Owned(body))
+        .unwrap_or(failed)
 }
 
 /// The page at the root of the `freefall://` protocol: `bin\ui` for the page,
@@ -276,4 +276,43 @@ pub fn close(hwnd: HWND) {
     VIEWS.with(|views| {
         views.borrow_mut().remove(&(hwnd.0 as isize));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_escapes_the_first_run_text() {
+        assert_eq!(json("say \"hi\"\n\t\\"), "\"say \\\"hi\\\"\\n\\t\\\\\"");
+        assert!(json("\u{1}").contains("\\u0001"));
+    }
+
+    #[test]
+    fn the_protocol_serves_only_bin_ui_and_bin_fonts() {
+        let root = std::env::temp_dir().join(format!("freefall-web-{}", std::process::id()));
+        let bin = root.join("bin");
+        let ui = bin.join("ui");
+        std::fs::create_dir_all(ui.join("assets")).unwrap();
+        std::fs::create_dir_all(bin.join("fonts")).unwrap();
+        std::fs::write(ui.join("index.html"), b"<html>").unwrap();
+        std::fs::write(ui.join("assets").join("app.js"), b"js").unwrap();
+        std::fs::write(bin.join("fonts").join("Inter-Regular.otf"), b"font").unwrap();
+        std::fs::write(root.join("secret.txt"), b"no").unwrap();
+
+        let get = |path: &str| {
+            let request = Request::builder().uri(path).body(Vec::new()).unwrap();
+            serve(&request, &bin)
+        };
+        assert_eq!(get("/").status(), 200);
+        assert_eq!(get("/index.html").headers()["Content-Type"], "text/html; charset=utf-8");
+        assert_eq!(get("/assets/app.js").headers()["Content-Type"], "text/javascript; charset=utf-8");
+        assert_eq!(get("/fonts/Inter-Regular.otf").headers()["Content-Type"], "font/otf");
+        assert_eq!(get("/secret.txt").status(), 404);
+        assert_eq!(get("/%2e%2e/secret.txt").status(), 404);
+        assert_eq!(get("/..%5csecret.txt").status(), 404);
+        assert_eq!(get("/assets/../../secret.txt").status(), 404);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

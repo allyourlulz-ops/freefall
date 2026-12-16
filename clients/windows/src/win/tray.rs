@@ -39,7 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MF_STRING, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXSCREEN,
     SM_CYSCREEN, SW_HIDE, SW_SHOWNORMAL, SendMessageW, SetForegroundWindow, SetTimer,
     SetWindowLongPtrW, ShowWindow, TrackPopupMenuEx, TranslateMessage, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY,
+    TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY,
     WM_LBUTTONUP, WM_NCCREATE, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_RBUTTONUP, WM_TIMER,
     WNDCLASSEXW, WNDCLASS_STYLES, WS_EX_DLGMODALFRAME, WS_EX_TOOLWINDOW, WS_OVERLAPPED, WS_POPUP,
     WS_SYSMENU,
@@ -104,7 +104,7 @@ pub fn run() -> i32 {
         "Local\\FreefallTray-{}",
         if clean_user.is_empty() { "user" } else { &clean_user },
     );
-    let mut mutex_w = wide(&mutex_name);
+    let mutex_w = wide(&mutex_name);
     let mutex = match unsafe { CreateMutexW(None, true, pcwstr(&mutex_w)) } {
         Ok(h) => h,
         Err(e) => {
@@ -574,7 +574,6 @@ fn present(hwnd: HWND) {
     super::web::focus(hwnd);
 }
 
-#[allow(clippy::too_many_arguments)]
 fn create_window_for(
     kind: Kind,
     title: &str,
@@ -591,8 +590,8 @@ fn create_window_for(
     } else {
         center_rect(width, height)
     };
-    let state = Box::new(WindowState { kind, app });
-    let ptr = Box::into_raw(state);
+    let window_state = Box::new(WindowState { kind, app });
+    let ptr = Box::into_raw(window_state);
     let title_w = wide(title);
     let style = if kind == Kind::Tray {
         WS_OVERLAPPED
@@ -802,8 +801,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     uID: TRAY_ICON_ID,
                     ..Default::default()
                 };
-                let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
-                PostQuitMessage(0);
+                let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
+                unsafe { PostQuitMessage(0) };
                 return LRESULT(0);
             }
         }
@@ -812,7 +811,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 if kind == Kind::Onboarding {
                     quit_app(&app);
                 } else {
-                    let _ = DestroyWindow(hwnd);
+                    let _ = unsafe { DestroyWindow(hwnd) };
                 }
                 return LRESULT(0);
             }
