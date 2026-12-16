@@ -22,15 +22,54 @@ if (-not (Test-Path -LiteralPath $Msi)) { throw "MSI not found: $Msi" }
 $Msi = (Resolve-Path -LiteralPath $Msi).Path
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type @"
 using System;
+using System.Text;
 using System.Runtime.InteropServices;
 public static class FreefallTrayNative {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)]
   public static extern IntPtr FindWindow(string cls, string title);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+  public static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string cls, string title);
   [DllImport("user32.dll")]
   public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wparam, IntPtr lparam);
+  [DllImport("user32.dll", EntryPoint="SendMessageW")]
+  public static extern IntPtr SendMessagePlain(IntPtr hwnd, uint msg, IntPtr wparam, IntPtr lparam);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageW")]
+  public static extern IntPtr SendMessageText(IntPtr hwnd, uint msg, IntPtr wparam, StringBuilder lparam);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageW")]
+  public static extern IntPtr SendMessageStr(IntPtr hwnd, uint msg, IntPtr wparam, string lparam);
+  [DllImport("user32.dll", EntryPoint="GetWindowLongW")]
+  public static extern int GetWindowLong(IntPtr hwnd, int index);
+  // WM_GETTEXT works across processes (GetWindowText does not for controls).
+  public static string Text(IntPtr hwnd) {
+    int n = (int)SendMessagePlain(hwnd, 0x000E, IntPtr.Zero, IntPtr.Zero);
+    if (n <= 0) return "";
+    var sb = new StringBuilder(n + 1);
+    SendMessageText(hwnd, 0x000D, (IntPtr)(n + 1), sb);
+    return sb.ToString();
+  }
+  // The read-only output (longest) or the editable input Edit of a window.
+  public static IntPtr EditControl(IntPtr parent, bool readOnly) {
+    IntPtr best = IntPtr.Zero;
+    IntPtr h = IntPtr.Zero;
+    int bestLen = -1;
+    while ((h = FindWindowExW(parent, h, "Edit", null)) != IntPtr.Zero) {
+      bool ro = (GetWindowLong(h, -16) & 0x0800) != 0;
+      if (ro != readOnly) continue;
+      if (!readOnly) return h;
+      int n = Text(h).Length;
+      if (n > bestLen) { bestLen = n; best = h; }
+    }
+    return best;
+  }
+  public static IntPtr Button(IntPtr parent, string text) {
+    IntPtr h = IntPtr.Zero;
+    while ((h = FindWindowExW(parent, h, "Button", null)) != IntPtr.Zero) {
+      if (Text(h) == text) return h;
+    }
+    return IntPtr.Zero;
+  }
 }
 "@
 
@@ -61,12 +100,12 @@ function Restore-Env {
   }
 }
 
-$UiRoot = [System.Windows.Automation.AutomationElement]::RootElement
+$Zero = [IntPtr]::Zero
 
 function Find-Window([string] $Name) {
-  $cond = [System.Windows.Automation.PropertyCondition]::new(
-    [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
-  return $UiRoot.FindFirst([System.Windows.Automation.TreeScope]::Children, $cond)
+  $h = [FreefallTrayNative]::FindWindow($null, $Name)
+  if ($h -eq $Zero) { return $null }
+  return $h
 }
 
 function Wait-Until([scriptblock] $Test, [string] $What, [int] $Seconds = 30) {
@@ -90,49 +129,24 @@ function Wait-No-Window([string] $Name, [int] $Seconds = 20) {
 }
 
 function Invoke-Button($Window, [string] $Name) {
-  $cond = [System.Windows.Automation.PropertyCondition]::new(
-    [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
-  $button = $Window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
-  if (-not $button) { throw "button '$Name' not found" }
-  $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-  $pattern.Invoke()
+  $button = [FreefallTrayNative]::Button($Window, $Name)
+  if ($button -eq $Zero) { throw "button '$Name' not found" }
+  # BM_CLICK: the same BN_CLICKED the user's click sends.
+  if (-not [FreefallTrayNative]::PostMessage($button, 0x00F5, $Zero, $Zero)) {
+    throw "could not click '$Name'"
+  }
 }
 
 function Get-DialogText($Window) {
-  $cond = [System.Windows.Automation.PropertyCondition]::new(
-    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-    [System.Windows.Automation.ControlType]::Edit)
-  $edits = $Window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
-  $best = ""
-  for ($i = 0; $i -lt $edits.Count; $i++) {
-    $e = $edits.Item($i)
-    try {
-      $vp = $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-      $value = [string]$vp.Current.Value
-      if ($vp.Current.IsReadOnly -and $value.Length -gt $best.Length) {
-        $best = $value
-      }
-    } catch { }
-  }
-  return $best
+  $edit = [FreefallTrayNative]::EditControl($Window, $true)
+  if ($edit -eq $Zero) { return "" }
+  return [FreefallTrayNative]::Text($edit)
 }
 
 function Set-AskText($Window, [string] $Text) {
-  $cond = [System.Windows.Automation.PropertyCondition]::new(
-    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-    [System.Windows.Automation.ControlType]::Edit)
-  $edits = $Window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
-  for ($i = 0; $i -lt $edits.Count; $i++) {
-    $e = $edits.Item($i)
-    try {
-      $vp = $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-      if (-not $vp.Current.IsReadOnly) {
-        $vp.SetValue($Text)
-        return
-      }
-    } catch { }
-  }
-  throw "editable Ask field not found"
+  $edit = [FreefallTrayNative]::EditControl($Window, $false)
+  if ($edit -eq $Zero) { throw "editable Ask field not found" }
+  [FreefallTrayNative]::SendMessageStr($edit, 0x000C, $Zero, $Text) | Out-Null
 }
 
 function Get-TextWhen($Window, [string] $Needle, [int] $Seconds = 30) {
