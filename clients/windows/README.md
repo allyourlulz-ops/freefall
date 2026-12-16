@@ -143,16 +143,27 @@ appeared in any tree, every read and frame was the fixture's, a full-screen
 frame is a JPEG of the primary display, and the hooks turn the user's Esc
 twice into a stop while ignoring the agent's own tagged Esc.
 
-## What has never run on real Windows
+## What has run on real Windows
 
-Everything under `src/win/`, the fixture app and `tests/e2e_windows.rs` have
-only been type-checked (`make check-windows`); there was no Windows machine
-and the `windows-latest` CI job is waiting on GitHub Actions billing. The
-first run there is the real test of: capture (monitor and per-window, the
-first-frame wait, resize handling), the WIC JPEG settings, the UIA cache
-request and pattern calls, posted background messages, SendInput, the hooks,
-the fixture's element numbering, and the MSI. The OS-neutral modules listed
-above are fully tested on macOS.
+On a Windows 10 22H2 (build 19045) x64 desktop, `cargo test --locked
+--manifest-path clients/Cargo.toml -p freefall-windows` passes the
+OS-neutral decisions and `tests/brain_platform.rs`; the four desktop tests
+in `tests/e2e_windows.rs` skip until `FREEFALL_WINDOWS_E2E=1` is set.
+`packaging/build-msi.ps1` built `Freefall-0.2.0-x64.msi`, and
+`packaging/check-msi-tray.ps1` passed its clean-install proof there:
+install, Start menu shortcut, first-run explanation, no-key Demo, one tray
+instance, typed Ask and Status, Stop, Retry, Quit stopping only its own
+brain child, a separate brain used but never owned, the installed CLI and
+uninstall. The proof drives the tray windows with Win32 messages
+(`FindWindow`, `BM_CLICK`, `WM_GETTEXT`) and reads the installed CLI's
+output, so it does not need the .NET UI Automation client-side providers.
+
+Still first tested on a real desktop by `FREEFALL_WINDOWS_E2E=1` (the
+`windows-latest` CI job): capture (monitor and per-window, the first-frame
+wait, resize handling), the WIC JPEG settings, the UIA cache request and
+pattern calls, posted background messages, SendInput, the hooks, and the
+fixture's element numbering. The OS-neutral modules listed above are fully
+tested on any OS.
 
 ## Packaging
 
