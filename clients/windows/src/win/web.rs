@@ -33,6 +33,10 @@ use crate::agent::{Phase, Status};
 thread_local! {
     static VIEWS: RefCell<HashMap<isize, WebView>> = RefCell::new(HashMap::new());
     static CONTEXT: RefCell<Option<WebContext>> = const { RefCell::new(None) };
+    /// Web views whose window is gone: dropped on the next timer tick, never
+    /// inside the page's own message or the window's destroy message (closing
+    /// WebView2 from inside its event callbacks can deadlock the UI thread).
+    static GRAVEYARD: RefCell<Vec<WebView>> = const { RefCell::new(Vec::new()) };
 }
 
 /// A parent window that wry can build the web view's child window on.
@@ -286,9 +290,16 @@ pub(crate) fn focus_input(hwnd: HWND) {
 
 /// The window is going away: drop its web view (the controller closes).
 pub(crate) fn close(hwnd: HWND) {
-    VIEWS.with(|views| {
-        views.borrow_mut().remove(&(hwnd.0 as isize));
-    });
+    let view = VIEWS.with(|views| views.borrow_mut().remove(&(hwnd.0 as isize)));
+    if let Some(view) = view {
+        GRAVEYARD.with(|g| g.borrow_mut().push(view));
+    }
+}
+
+/// Drop the web views whose window is gone (called from the timer tick).
+pub(crate) fn reap() {
+    let dead: Vec<WebView> = GRAVEYARD.with(|g| g.borrow_mut().drain(..).collect());
+    drop(dead);
 }
 
 #[cfg(test)]

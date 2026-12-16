@@ -434,6 +434,7 @@ impl TrayApp {
     }
 
     fn poll(&mut self) {
+        super::web::reap();
         let ready: Vec<(Kind, HWND)> = PENDING.with(|p| p.borrow_mut().drain(..).collect());
         for (kind, hwnd) in ready {
             send_state(self, kind, hwnd);
