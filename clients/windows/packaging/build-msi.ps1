@@ -49,6 +49,11 @@ try {
 }
 Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\freefall-windows.exe") -Destination (Join-Path $Stage "bin")
 Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\freefall-tray.exe") -Destination (Join-Path $Stage "bin")
+# The tray's Inter typeface (SIL OFL): bin\fonts\Inter-*.otf next to the exe.
+$Fonts = Join-Path $Stage "bin\fonts"
+New-Item -ItemType Directory -Force -Path $Fonts | Out-Null
+Copy-Item -Path (Join-Path $Here "fonts\Inter-*.otf") -Destination $Fonts
+Copy-Item -LiteralPath (Join-Path $Here "fonts\OFL.txt") -Destination $Fonts
 
 Write-Host "2/4 standalone Python, checked"
 $Archive = Join-Path $Out "python.tar.gz"

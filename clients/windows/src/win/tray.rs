@@ -16,32 +16,42 @@ use freefall_client_core::backend::Backends;
 use freefall_client_core::fakes;
 use freefall_client_core::safety::UserEvent;
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT,
+    WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    COLOR_WINDOW, DEFAULT_GUI_FONT, GetStockObject, GetSysColorBrush,
+    COLOR_WINDOW, CreateRoundRectRgn, GetSysColorBrush, HDC, HFONT, SetBkColor, SetTextColor,
+    SetWindowRgn,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetFocus, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+};
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
+    DefSubclassProc, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW, SetWindowSubclass, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CREATESTRUCTW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DestroyWindow, DispatchMessageW, FindWindowW, GWLP_USERDATA, GetCursorPos, GetMessageW,
-    GetSystemMetrics, GetWindowLongPtrW, GetWindowTextW, HICON, HMENU, IDC_ARROW, IDI_APPLICATION,
-    IsDialogMessageW, KillTimer, LoadCursorW, LoadIconW, MB_ICONERROR, MB_OK, MENU_ITEM_FLAGS,
-    MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, MessageBoxW, PostMessageW, PostQuitMessage,
-    RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOWNORMAL, SendMessageW,
-    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowTextW, ShowWindow, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenuEx, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
-    WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP, WM_NCCREATE, WM_NCDESTROY,
-    WM_RBUTTONUP, WM_SETFONT, WM_TIMER, WNDCLASSEXW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_DLGMODALFRAME,
-    WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos, GetMessageW,
+    GetSystemMetrics, GetWindowLongPtrW, GetWindowTextW, GWLP_USERDATA, HICON, HMENU, IDC_ARROW,
+    IDI_APPLICATION, InvalidateRect, IsChild, IsDialogMessageW, IsWindow, KillTimer, LoadCursorW,
+    LoadIconW, MB_ICONERROR, MB_OK, MENU_ITEM_FLAGS, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG,
+    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN,
+    SW_HIDE, SW_SHOWNORMAL, ScreenToClient, SendMessageW, SetForegroundWindow, SetTimer,
+    SetWindowLongPtrW, SetWindowTextW, ShowWindow, TrackPopupMenuEx, TranslateMessage,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND,
+    WM_CONTEXTMENU, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM, WM_ERASEBKGND,
+    WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT,
+    WM_RBUTTONUP, WM_SETFONT, WM_TIMER, WNDCLASSEXW, WNDCLASS_STYLES, WS_CHILD, WS_CLIPCHILDREN,
+    WS_EX_DLGMODALFRAME, WS_EX_TOOLWINDOW, WS_OVERLAPPED, WS_POPUP, WS_SYSMENU, WS_TABSTOP,
+    WS_VISIBLE,
 };
 use windows::core::PCWSTR;
 
+use super::ui::{self, Look};
 use crate::agent::{Phase, Status, Worker};
 use crate::tray::{
     self, ASK_TITLE, DEMO_REQUEST, FIRST_RUN_TEXT, FIRST_RUN_TITLE, STATUS_TITLE, Settings, TRAY_TITLE,
@@ -61,22 +71,25 @@ const CMD_RETRY: u32 = 1003;
 const CMD_STOP: u32 = 1004;
 const CMD_QUIT: u32 = 1005;
 
-const IDOK: u32 = 1;
-const IDCANCEL: u32 = 2;
-const ONBOARD_DEMO: u32 = 101;
-const ONBOARD_QUIT: u32 = 103;
+pub(crate) const IDOK: u32 = 1;
+pub(crate) const IDCANCEL: u32 = 2;
+pub(crate) const ONBOARD_DEMO: u32 = 101;
+pub(crate) const ONBOARD_QUIT: u32 = 103;
 
 const ASK_INPUT: u32 = 201;
 const ASK_OUTPUT: u32 = 202;
 const STATUS_OUTPUT: u32 = 301;
+
+/// The editable Ask field shows this until it is focused (or replaced).
+const ASK_PLACEHOLDER: &str = "Ask Freefall to do something…";
+const MY_MOUSELEAVE: u32 = 0x02A3;
 
 // Standard control styles not all exposed as typed constants by windows-rs.
 const ES_AUTOHSCROLL: u32 = 0x0080;
 const ES_AUTOVSCROLL: u32 = 0x0040;
 const ES_MULTILINE: u32 = 0x0004;
 const ES_READONLY: u32 = 0x0800;
-const BS_PUSHBUTTON: u32 = 0;
-const BS_DEFPUSHBUTTON: u32 = 1;
+const BS_OWNERDRAW: u32 = 0x000B;
 // Shell notification messages sent as the callback's lParam low word.
 const NIN_SELECT: u32 = 0x0400;
 const NIN_KEYSELECT: u32 = 0x0401;
@@ -163,6 +176,7 @@ fn run_app() -> i32 {
     let settings = tray::load_settings(&paths.settings);
     let initial = Status::initial(settings);
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("freefall-tray.exe"));
+    let exe_dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_default();
     let worker = Worker::start(
         initial,
         exe,
@@ -185,6 +199,9 @@ fn run_app() -> i32 {
         fatal("Freefall could not start", &e);
         return 1;
     }
+    // The look: Inter from bin\fonts, GDI+ and the theme, once the tray window
+    // (the timer's owner) exists.
+    ui::start(tray, &exe_dir);
     let started = {
         let mut a = app.borrow_mut();
         let s = a.settings;
@@ -212,10 +229,33 @@ fn run_app() -> i32 {
         }
         let dialogs = {
             let a = app.borrow();
-            [a.onboarding, a.ask, a.status_window].into_iter().flatten().collect::<Vec<_>>()
+            [
+                a.onboarding.map(|h| (h, Kind::Onboarding)),
+                a.ask.map(|h| (h, Kind::Ask)),
+                a.status_window.map(|h| (h, Kind::Status)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
         };
+        // Enter and Esc: ownerdraw buttons cannot be the dialog manager's
+        // default/cancel button, so route them to the focused dialog.
+        if msg.message == WM_KEYDOWN && (msg.wParam.0 == 0x0D || msg.wParam.0 == 0x1B) {
+            let focus = unsafe { GetFocus() };
+            if let Some((win, kind)) =
+                dialogs.iter().find(|(d, _)| unsafe { IsChild(*d, focus).as_bool() })
+            {
+                let id = if msg.wParam.0 == 0x0D && *kind != Kind::Status {
+                    IDOK
+                } else {
+                    IDCANCEL
+                };
+                let _ = unsafe { PostMessageW(Some(*win), WM_COMMAND, WPARAM(id as usize), LPARAM(0)) };
+                continue;
+            }
+        }
         let mut handled = false;
-        for dialog in dialogs {
+        for (dialog, _) in dialogs {
             if unsafe { IsDialogMessageW(dialog, &msg) }.as_bool() {
                 handled = true;
                 break;
@@ -231,6 +271,7 @@ fn run_app() -> i32 {
     // The windows normally shut down through Quit; this also covers WM_QUIT.
     app.borrow_mut().worker.quit();
     let _ = unsafe { KillTimer(Some(tray), TIMER_ID) };
+    ui::stop();
     0
 }
 
@@ -247,7 +288,7 @@ fn register_class() -> Result<(), String> {
     };
     let wc = WNDCLASSEXW {
         cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-        style: Default::default(),
+        style: WNDCLASS_STYLES(0x0002_0000), // CS_DROPSHADOW
         lpfnWndProc: Some(wnd_proc),
         cbClsExtra: 0,
         cbWndExtra: 0,
@@ -304,7 +345,7 @@ fn center_rect(width: i32, height: i32) -> (i32, i32) {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Kind {
     Tray,
     Onboarding,
     Ask,
@@ -337,6 +378,8 @@ struct TrayApp {
     status_output: Option<HWND>,
     icon_added: bool,
     quitting: bool,
+    /// The Ask input currently shows ASK_PLACEHOLDER, not a request.
+    placeholder: bool,
 }
 
 impl TrayApp {
@@ -365,6 +408,7 @@ impl TrayApp {
             status_output: None,
             icon_added: false,
             quitting: false,
+            placeholder: false,
         }
     }
 
@@ -456,6 +500,9 @@ impl TrayApp {
         if let Some(h) = self.status_output {
             set_text(h, &text);
         }
+        for h in [self.ask, self.status_window].into_iter().flatten() {
+            let _ = unsafe { InvalidateRect(Some(h), None, false) };
+        }
     }
 
     fn show_onboarding(&mut self, app: &Rc<RefCell<TrayApp>>) -> Result<(), String> {
@@ -466,7 +513,7 @@ impl TrayApp {
             }
             return Ok(());
         }
-        let (w, h) = (720, 600);
+        let (w, h) = (800, 760);
         let (x, y) = center_rect(w, h);
         let hwnd = create_window_for(
             Kind::Onboarding,
@@ -478,54 +525,33 @@ impl TrayApp {
             self.hinstance,
             app.clone(),
         )?;
+        let l = ui::layout(Kind::Onboarding, w, h);
+        let s = l.s;
         let _ = create_control(
             hwnd,
             "EDIT",
             FIRST_RUN_TEXT,
             edit_multiline_style(),
             0,
-            20,
-            20,
-            680,
-            470,
+            l.edit,
             self.hinstance,
+            ui::font(400, (13.0 * s) as i32),
         )?;
-        let _demo = create_control(
-            hwnd,
-            "BUTTON",
-            "Try Demo",
-            button_style(false),
-            ONBOARD_DEMO,
-            20,
-            512,
-            120,
-            32,
-            self.hinstance,
-        )?;
-        let _cont = create_control(
-            hwnd,
-            "BUTTON",
-            "Continue",
-            button_style(true),
-            IDOK,
-            152,
-            512,
-            120,
-            32,
-            self.hinstance,
-        )?;
-        let _quit = create_control(
-            hwnd,
-            "BUTTON",
-            "Quit",
-            button_style(false),
-            ONBOARD_QUIT,
-            284,
-            512,
-            120,
-            32,
-            self.hinstance,
-        )?;
+        for (id, text, rect, look) in &l.buttons {
+            let button = create_control(
+                hwnd,
+                "BUTTON",
+                text,
+                button_style(*look),
+                *id,
+                *rect,
+                self.hinstance,
+                ui::font(600, (14.0 * s) as i32),
+            )?;
+            unsafe {
+                let _ = SetWindowSubclass(button, Some(button_subclass), 1, 0);
+            }
+        }
         self.onboarding = Some(hwnd);
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
@@ -553,7 +579,7 @@ impl TrayApp {
             }
             return Ok(());
         }
-        let (w, h) = (640, 500);
+        let (w, h) = (800, 620);
         let (x, y) = center_rect(w, h);
         let hwnd = create_window_for(
             Kind::Ask,
@@ -565,78 +591,44 @@ impl TrayApp {
             self.hinstance,
             app.clone(),
         )?;
-        let _label = create_control(
-            hwnd,
-            "STATIC",
-            "Request",
-            static_style(),
-            0,
-            16,
-            16,
-            200,
-            20,
-            self.hinstance,
-        )?;
+        let l = ui::layout(Kind::Ask, w, h);
+        let s = l.s;
         let input = create_control(
             hwnd,
             "EDIT",
-            "",
+            ASK_PLACEHOLDER,
             input_style(),
             ASK_INPUT,
-            16,
-            40,
-            608,
-            26,
+            l.input.unwrap_or_default(),
             self.hinstance,
+            ui::font(400, (15.0 * s) as i32),
         )?;
-        let _ask = create_control(
-            hwnd,
-            "BUTTON",
-            "Ask",
-            button_style(true),
-            IDOK,
-            16,
-            78,
-            90,
-            30,
-            self.hinstance,
-        )?;
-        let _close = create_control(
-            hwnd,
-            "BUTTON",
-            "Close",
-            button_style(false),
-            IDCANCEL,
-            114,
-            78,
-            90,
-            30,
-            self.hinstance,
-        )?;
-        let _label = create_control(
-            hwnd,
-            "STATIC",
-            "Status and answer",
-            static_style(),
-            0,
-            16,
-            122,
-            200,
-            20,
-            self.hinstance,
-        )?;
+        self.placeholder = true;
         let output = create_control(
             hwnd,
             "EDIT",
             "",
             edit_multiline_style(),
             ASK_OUTPUT,
-            16,
-            146,
-            608,
-            338,
+            l.edit,
             self.hinstance,
+            ui::font(400, (13.0 * s) as i32),
         )?;
+        for (id, text, rect, look) in &l.buttons {
+            let button = create_control(
+                hwnd,
+                "BUTTON",
+                text,
+                button_style(*look),
+                *id,
+                *rect,
+                self.hinstance,
+                ui::font(600, (14.0 * s) as i32),
+            )?;
+            unsafe {
+                let _ = SetWindowSubclass(button, Some(button_subclass), 1, 0);
+            }
+        }
         self.ask = Some(hwnd);
         self.ask_input = Some(input);
         self.ask_output = Some(output);
@@ -661,7 +653,7 @@ impl TrayApp {
             }
             return Ok(());
         }
-        let (w, h) = (640, 520);
+        let (w, h) = (800, 620);
         let (x, y) = center_rect(w, h);
         let hwnd = create_window_for(
             Kind::Status,
@@ -673,30 +665,33 @@ impl TrayApp {
             self.hinstance,
             app.clone(),
         )?;
+        let l = ui::layout(Kind::Status, w, h);
+        let s = l.s;
         let output = create_control(
             hwnd,
             "EDIT",
             &text,
             edit_multiline_style(),
             STATUS_OUTPUT,
-            16,
-            16,
-            608,
-            440,
+            l.edit,
             self.hinstance,
+            ui::font(400, (13.0 * s) as i32),
         )?;
-        let _close = create_control(
-            hwnd,
-            "BUTTON",
-            "Close",
-            button_style(true),
-            IDCANCEL,
-            16,
-            468,
-            90,
-            30,
-            self.hinstance,
-        )?;
+        for (id, caption, rect, look) in &l.buttons {
+            let button = create_control(
+                hwnd,
+                "BUTTON",
+                caption,
+                button_style(*look),
+                *id,
+                *rect,
+                self.hinstance,
+                ui::font(600, (14.0 * s) as i32),
+            )?;
+            unsafe {
+                let _ = SetWindowSubclass(button, Some(button_subclass), 1, 0);
+            }
+        }
         self.status_window = Some(hwnd);
         self.status_output = Some(output);
         unsafe {
@@ -714,6 +709,7 @@ impl TrayApp {
     }
 
     fn window_destroyed(&mut self, kind: Kind, hwnd: HWND) {
+        ui::forget(hwnd);
         match kind {
             Kind::Onboarding => {
                 if self.onboarding == Some(hwnd) {
@@ -755,12 +751,12 @@ fn create_window_for(
     let style = if kind == Kind::Tray {
         WS_OVERLAPPED
     } else {
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU
+        WS_POPUP | WS_SYSMENU | WS_CLIPCHILDREN
     };
     let exstyle = if kind == Kind::Tray {
         WINDOW_EX_STYLE(0)
     } else {
-        WS_EX_DLGMODALFRAME
+        WS_EX_TOOLWINDOW | WS_EX_DLGMODALFRAME
     };
     let hwnd = unsafe {
         CreateWindowExW(
@@ -778,10 +774,20 @@ fn create_window_for(
             Some(ptr as *const c_void),
         )
     };
-    match hwnd {
-        Ok(h) => Ok(h),
-        Err(e) => Err(format!("cannot create the {title} window: {e}")),
+    let hwnd = match hwnd {
+        Ok(h) => h,
+        Err(e) => return Err(format!("cannot create the {title} window: {e}")),
+    };
+    if kind != Kind::Tray {
+        // Rounded glass corners (also on Windows 10, where DWM does not round).
+        let s = (width as f32 / 800.0).max(0.5);
+        let r = (36.0 * s) as i32;
+        let region = unsafe { CreateRoundRectRgn(0, 0, width + 1, height + 1, r, r) };
+        unsafe {
+            let _ = SetWindowRgn(hwnd, Some(region), true);
+        }
     }
+    Ok(hwnd)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -791,11 +797,9 @@ fn create_control(
     text: &str,
     style: u32,
     id: u32,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
+    rect: RECT,
     hinstance: HINSTANCE,
+    font: HFONT,
 ) -> Result<HWND, String> {
     let class_w = wide(class);
     let text_w = wide(text);
@@ -805,10 +809,10 @@ fn create_control(
             pcwstr(&class_w),
             pcwstr(&text_w),
             WINDOW_STYLE(style),
-            x,
-            y,
-            w,
-            h,
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
             Some(parent),
             Some(HMENU(id as isize as *mut c_void)),
             Some(hinstance),
@@ -816,46 +820,52 @@ fn create_control(
         )
     }
     .map_err(|e| format!("cannot create the {class} control: {e}"))?;
-    let font = unsafe { GetStockObject(DEFAULT_GUI_FONT) };
     unsafe {
-        SendMessageW(
-            hwnd,
-            WM_SETFONT,
-            Some(WPARAM(font.0 as usize)),
-            Some(LPARAM(1)),
-        );
+        SendMessageW(hwnd, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
     }
     Ok(hwnd)
 }
 
-fn static_style() -> u32 {
-    WS_CHILD.0 | WS_VISIBLE.0
-}
-
 fn input_style() -> u32 {
-    WS_CHILD.0 | WS_VISIBLE.0 | WS_BORDER.0 | WS_TABSTOP.0 | ES_AUTOHSCROLL
+    WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0 | ES_AUTOHSCROLL
 }
 
 fn edit_multiline_style() -> u32 {
-    WS_CHILD.0
-        | WS_VISIBLE.0
-        | WS_BORDER.0
-        | WS_VSCROLL.0
-        | WS_TABSTOP.0
-        | ES_MULTILINE
-        | ES_READONLY
-        | ES_AUTOVSCROLL
+    WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0 | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL
 }
 
-fn button_style(default: bool) -> u32 {
-    WS_CHILD.0
-        | WS_VISIBLE.0
-        | WS_TABSTOP.0
-        | if default {
-            BS_DEFPUSHBUTTON
-        } else {
-            BS_PUSHBUTTON
+fn button_style(_look: Look) -> u32 {
+    WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0 | BS_OWNERDRAW
+}
+
+/// Hover for the owner-drawn buttons: animate the fill at 60 fps and skip the
+/// erase (the button paints every pixel of its own rect).
+unsafe extern "system" fn button_subclass(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_MOUSEMOVE => {
+                ui::hover(hwnd, true);
+                let mut track = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                let _ = TrackMouseEvent(&mut track);
+            }
+            MY_MOUSELEAVE => ui::hover(hwnd, false),
+            WM_ERASEBKGND => return LRESULT(1),
+            _ => {}
         }
+        DefSubclassProc(hwnd, msg, wparam, lparam)
+    }
 }
 
 fn set_text(hwnd: HWND, text: &str) {
@@ -906,9 +916,54 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
     let app = st.app.clone();
     let kind = st.kind;
 
+    // The dialogs: glass controls, custom paint, drag by the header.
+    if kind != Kind::Tray {
+        if msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORSTATIC {
+            if let Ok(a) = app.try_borrow() {
+                let p = ui::palette();
+                let hdc = HDC(wparam.0 as *mut c_void);
+                let edit = msg == WM_CTLCOLOREDIT;
+                let bg = if edit { p.field } else { p.card };
+                let ink = if edit && a.placeholder { p.ink2 } else { p.ink };
+                unsafe {
+                    SetTextColor(hdc, ui::colorref(ink));
+                    SetBkColor(hdc, ui::colorref(bg));
+                }
+                return LRESULT(ui::brush(bg).0 as isize);
+            }
+        }
+        if msg == WM_NCHITTEST {
+            let x = (lparam.0 & 0xFFFF) as u16 as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
+            let mut pt = POINT { x, y };
+            let _ = unsafe { ScreenToClient(hwnd, &mut pt) };
+            let mut rc = RECT::default();
+            let _ = unsafe { GetClientRect(hwnd, &mut rc) };
+            let s = (rc.right as f32 / 800.0).max(0.5);
+            let limit = if kind == Kind::Onboarding { 210.0 } else { 84.0 };
+            if pt.y < (limit * s) as i32 {
+                return LRESULT(2); // HTCAPTION
+            }
+        }
+        if msg == WM_PAINT {
+            let status = app.try_borrow().ok().map(|a| a.status.clone());
+            ui::paint(hwnd, kind, status.as_ref());
+            return LRESULT(0);
+        }
+        if msg == WM_DRAWITEM {
+            let dis = unsafe { &*(lparam.0 as *const DRAWITEMSTRUCT) };
+            ui::draw_button(hwnd, kind, dis);
+            return LRESULT(1);
+        }
+    }
+
     match kind {
         Kind::Tray => {
             if msg == WM_TIMER {
+                if wparam.0 == ui::TIMER_ANIM {
+                    ui::tick();
+                    return LRESULT(0);
+                }
                 if let Ok(mut a) = app.try_borrow_mut() {
                     a.poll();
                 }
@@ -1029,6 +1084,24 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         }
                         _ => {}
                     }
+                } else if id == ASK_INPUT && (code == 0x0100 || code == 0x0200) {
+                    // EN_SETFOCUS clears the placeholder; EN_KILLFOCUS puts it
+                    // back when the field is empty.
+                    if let Ok(mut a) = app.try_borrow_mut()
+                        && let Some(input) = a.ask_input
+                    {
+                        if code == 0x0100 {
+                            if a.placeholder {
+                                a.placeholder = false;
+                                set_text(input, "");
+                                let _ = unsafe { InvalidateRect(Some(input), None, false) };
+                            }
+                        } else if get_text(input).trim().is_empty() {
+                            a.placeholder = true;
+                            set_text(input, ASK_PLACEHOLDER);
+                            let _ = unsafe { InvalidateRect(Some(input), None, false) };
+                        }
+                    }
                 }
                 return LRESULT(0);
             }
@@ -1039,6 +1112,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             if msg == WM_DESTROY {
                 if let Ok(mut a) = app.try_borrow_mut() {
                     a.window_destroyed(kind, hwnd);
+                    a.placeholder = false;
                 }
                 return LRESULT(0);
             }
@@ -1108,7 +1182,7 @@ fn submit_ask(app: &Rc<RefCell<TrayApp>>) {
         let Some(input) = a.ask_input else { return };
         (input, get_text(input))
     };
-    if text.trim().is_empty() {
+    if text.trim().is_empty() || text == ASK_PLACEHOLDER {
         return;
     }
     {
@@ -1116,6 +1190,7 @@ fn submit_ask(app: &Rc<RefCell<TrayApp>>) {
             Ok(a) => a,
             Err(_) => return,
         };
+        a.placeholder = false;
         if a.status.phase == Phase::Running {
             a.status.line = "A task is running. Press Stop first.".into();
             a.refresh_windows();
@@ -1257,7 +1332,8 @@ mod tests {
         assert_ne!(edit_multiline_style() & WS_CHILD.0, 0);
         assert_ne!(edit_multiline_style() & ES_READONLY, 0);
         assert_ne!(input_style() & WS_TABSTOP.0, 0);
-        assert_ne!(button_style(true) & BS_DEFPUSHBUTTON, 0);
-        assert_eq!(button_style(false) & BS_DEFPUSHBUTTON, 0);
+        assert_ne!(button_style(Look::Primary) & BS_OWNERDRAW, 0);
+        assert_ne!(button_style(Look::Glass) & BS_OWNERDRAW, 0);
+        assert_ne!(button_style(Look::Ghost) & WS_TABSTOP.0, 0);
     }
 }
