@@ -48,28 +48,28 @@ CLI and `--fake` keep their existing behaviour.
 
 ## Look
 
-The tray windows are native Win32 windows with a dark or light Liquid Glass
-look after the kit at github.com/bilalgursen/liquid-glass, following the
-Windows app theme (`FREEFALL_UI_THEME=dark|light` overrides it for one run).
-The typeface is Inter (SIL OFL), bundled in `bin\fonts\`; when it is missing,
-the installed Inter or Segoe UI is used.
+The tray dialogs (first run, Ask and Status) are WebView2 windows hosting a
+React 19 page from `clients/windows/ui`, built with Vite and Tailwind CSS v4
+into `bin\ui\` and served from the `freefall://` custom protocol (WebView2
+loads it as `http://freefall.localhost`). The typeface is Inter (SIL OFL),
+bundled in `bin\fonts\`. The look is the Liquid Glass kit at
+github.com/bilalgursen/liquid-glass, its WebGL2 engine copied verbatim: a
+scene of a deep wall, four colour discs and a scrim; clear glass pills and
+buttons that bend it; frosted panes for the first-run text and the summary;
+and a status pill in the window header. The Windows app theme picks dark or
+light (`FREEFALL_UI_THEME=dark|light` overrides it for one run).
 
-Each window is painted over a scene of a deep wall, four colour discs and a
-scrim, so its clear glass has colour to bend. The provider pills, the "First
-run" badge and the status pill are clear glass: they pull the scene towards
-their rim and add a rim light. The buttons are clear glass (tinted glass for
-the main action) with a rim light, a shadow and a hover swell; the focus ring
-is the kit's blue. The first-run card, the Ask input and the answer cards are
-frosted panes: their rim bends and frosts the scene, then fades into the
-frosted colour the native EDIT child sits on, so the card stays readable.
-The buttons are owner-drawn, focusable and keyboard driven (Tab, Enter, Esc);
-the header drags the window.
+The page and the tray app talk in JSON. The page posts `ready`, `ask`,
+`demo`, `continue`, `quit`, `close` and `drag`; the tray app posts the
+status and the first-run text. Esc and Enter are handled in the page (Esc
+quits the first run and closes Ask or Status; Enter continues the first run
+and sends the Ask request), and dragging the header moves the window. The
+windows are per-monitor DPI aware and rounded.
 
-Painting is cached: each window's glass is rendered once into a 32-bit DIB,
-so a repaint blits only the invalid part; the cached pane is repainted when
-the status line or phase changes. Hover transitions and the working pulse
-run at 60 fps (a 16 ms timer) and the timer stops when nothing animates; a
-hovered or pressed button draws itself into a small DIB.
+WebView2 is the Evergreen runtime: present on Windows 11, and installed on
+Windows 10 by Microsoft Edge updates. The page makes no network requests;
+the tray app passes `--disable-background-networking` and the other WebView2
+switches that keep background traffic off.
 
 Dry-run is the default. Full screen is the default capture scope; `--private
 APP` (the executable name, e.g. `notepad`) binds the session to the topmost
@@ -145,10 +145,14 @@ make test-clients      # plus the real brain: tests/brain_platform.rs checks ctr
 
 `packaging/check-msi-tray.ps1` is the clean-install proof on an interactive
 Windows 10 22H2 or Windows 11 x64 desktop. It installs the MSI, checks the
-Start menu shortcut, launches it, reads the first-run explanation, runs the
-offline Demo, proves one tray instance, typed Ask, Status, Stop, Retry and
-Quit, checks Demo makes only loopback connections, starts a separate brain to
-prove it is used but never owned, runs the installed CLI, and uninstalls:
+Start menu shortcut and the staged page, launches it, reads the first-run
+explanation, runs the offline Demo, proves one tray instance, typed Ask,
+Status, Stop, Retry and Quit, checks Demo makes only loopback connections,
+starts a separate brain to prove it is used but never owned, runs the
+installed CLI, and uninstalls. The dialogs are driven over the WebView2
+DevTools protocol on a loopback port (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`
+adds `--remote-debugging-port=9222` to the app's own switches for that run):
+the script reads the page text and clicks and types in its controls.
 
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File clients/windows/packaging/check-msi-tray.ps1 `
@@ -193,9 +197,10 @@ tested on any OS.
 ## Packaging
 
 `packaging/build-msi.ps1` builds `Freefall-<version>-x64.msi` (WiX 5, pinned):
-the release CLI and tray app in `bin\` (added to PATH), the Inter typeface in
-`bin\fonts\` with its OFL licence, a Start menu shortcut
-to `freefall-tray.exe`, a standalone CPython in
+the release CLI and tray app in `bin\` (added to PATH), the tray dialogs'
+page in `bin\ui\` (Node.js builds `clients/windows/ui` with `npm ci` and
+`vite build`), the Inter typeface in `bin\fonts\` with its OFL licence, a
+Start menu shortcut to `freefall-tray.exe`, a standalone CPython in
 `brain\python\` checked against the SHA-256 you pass, the brain installed into
 it from this checkout with its exactly pinned dependencies (wheels only), and
 `freefall-brain.cmd` to start it on loopback. No path of the build machine

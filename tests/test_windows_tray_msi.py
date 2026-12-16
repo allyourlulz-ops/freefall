@@ -1,5 +1,6 @@
 """The Windows MSI installs the tray app, its Start menu shortcut and the CLI."""
 
+import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +28,34 @@ def test_the_msi_builds_and_stages_both_binaries():
     assert 'Copy-Item -LiteralPath (Join-Path $Root "clients\\target\\release\\freefall-tray.exe")' in text
 
 
+def test_the_msi_builds_the_tray_ui_with_node_and_stages_it():
+    build = BUILD.read_text(encoding="utf-8")
+    assert "npm.cmd ci --no-audit --no-fund" in build
+    assert "npm.cmd run build" in build
+    assert '$Ui = Join-Path $Root "clients\\windows\\ui"' in build
+    assert 'Join-Path $Stage "bin\\ui"' in build
+    assert (ROOT / "clients/windows/ui/package-lock.json").is_file()
+    package = json.loads((ROOT / "clients/windows/ui/package.json").read_text(encoding="utf-8"))
+    assert package["dependencies"]["react"] == "19.3.1"
+    assert package["devDependencies"]["tailwindcss"] == "4.3.5"
+    assert package["dependencies"]["@ui-sdk/react"] == "0.1.0-beta.13"
+    assert "node_modules/" in (ROOT / ".gitignore").read_text(encoding="utf-8")
+
+
+def test_the_tray_dialogs_are_webview2_windows_hosting_the_page():
+    cargo = (ROOT / "clients/windows/Cargo.toml").read_text(encoding="utf-8")
+    assert 'wry = "=0.58.2"' in cargo
+    assert 'raw-window-handle = "=0.6.2"' in cargo
+    web = (ROOT / "clients/windows/src/win/web.rs").read_text(encoding="utf-8")
+    assert '"freefall".to_string()' in web
+    assert "with_ipc_handler(handler)" in web
+    assert "with_theme(" in web
+    assert "--disable-background-networking" in web
+    readme = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
+    assert "WebView2" in readme and "React 19" in readme
+    assert "clients/windows/ui" in readme and "bin\\ui" in readme
+
+
 def test_ci_proves_the_clean_x64_msi_install():
     ci = CI.read_text(encoding="utf-8")
     assert "clients/windows/packaging/check-msi-tray.ps1" in ci
@@ -48,6 +77,15 @@ def test_ci_proves_the_clean_x64_msi_install():
     assert "already running (not managed by Freefall)" in check
     assert "--fake --text" in check
     assert "ok=true" in check
+    # The dialogs are WebView2 pages: the proof drives them over the loopback
+    # DevTools protocol instead of Win32 edit and button controls.
+    assert "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS" in check
+    assert "--remote-debugging-port=9222" in check
+    assert "Runtime.evaluate" in check
+    assert "Invoke-PageClick" in check
+    assert "Set-AskText" in check
+    assert "EditControl" not in check
+    assert "BM_CLICK" not in check
 
 
 def test_the_msi_bundles_inter_for_the_tray_look():
