@@ -46,6 +46,31 @@ Esc twice and the tray's **Stop** stop the current task; **Retry** resends the
 last request; **Quit** removes the tray icon and stops our brain child. The
 CLI and `--fake` keep their existing behaviour.
 
+### Models, keys and sharing
+
+`settings.ini` holds `onboarded=1`, `demo=1`, the picked `provider`, `model`,
+`decider`, `stt`, `voice` (spoken replies, off by default), `accepted` (who
+the user agreed to) and the MCP `tunnel` address. Unknown values are ignored.
+The tunnel token is never written there.
+
+API keys are never in `settings.ini`: each is one generic credential in the
+Windows Credential Manager, target `Freefall|<KEY>`, e.g. `Freefall|OPENAI_API_KEY`
+(`credentials.rs`). The app hands saved keys only to the brain child it starts,
+in that child's environment, with their names in `FREEFALL_APP_KEYS`. A brain
+someone else started gets none of them, and the status summary says so.
+
+The brain is started with `--provider` (the picked provider and model),
+`--decider` (the picked safety checker: `local`, `openai:gpt-6-luna`,
+`structured:<provider spec>` or `jev:...`) and `--stt` when one was picked;
+Demo keeps `fake:demo`, `fake` and `fake:` and gets no key.
+
+The first run sends the page the first-run text plus the setup catalog
+(`firstRun` and `onboarding`: providers, decider choices, saved key names and
+the settings so far). The page can post `saveKey` and `forgetKey`; the app
+answers `keySaved`, never a key value. `freefall setup --json` (brain side,
+`src/freefall/setup.py`) reports the same catalog with who receives data, the
+disclosure text, agent CLI categories and the tunnel check, using names only.
+
 ## Look
 
 The tray dialogs (first run, Ask and Status) are WebView2 windows hosting a
@@ -60,8 +85,9 @@ and a status pill in the window header. The Windows app theme picks dark or
 light (`FREEFALL_UI_THEME=dark|light` overrides it for one run).
 
 The page and the tray app talk in JSON. The page posts `ready`, `ask`,
-`demo`, `continue`, `quit`, `close` and `drag`; the tray app posts the
-status and the first-run text. Esc and Enter are handled in the page (Esc
+`demo`, `continue`, `saveKey`, `forgetKey`, `quit`, `close` and `drag`; the
+tray app posts the status, the first-run text with the setup catalog
+(`onboarding`) and the answer to a key (`keySaved`). Esc and Enter are handled in the page (Esc
 quits the first run and closes Ask or Status; Enter continues the first run
 and sends the Ask request), and dragging the header moves the window. The
 windows are per-monitor DPI aware and rounded.

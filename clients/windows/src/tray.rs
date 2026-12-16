@@ -109,7 +109,11 @@ impl Settings {
     /// Who receives data with these settings: the planner's company (with
     /// the model's company when a router forwards it), the Local model's
     /// server when it is not on this PC, and OpenAI when its key is saved.
+    /// Demo is scripted (fake planner, decider and speech): nobody.
     pub fn recipients(&self) -> Vec<String> {
+        if self.demo {
+            return Vec::new();
+        }
         sharing::recipients(
             &self.provider,
             Some(&self.model),
@@ -377,6 +381,10 @@ mod tests {
         );
         // A line that looks like a secret is never read into settings.
         assert!(!render_settings(&parse_settings("token=not-a-key\nkey=sk-1\n")).contains("sk-1"));
+        // Demo is scripted, so nobody receives data and nothing is accepted.
+        assert!(Settings { demo: true, ..Settings::default() }.recipients().is_empty());
+        let s = Settings { provider: "Local".into(), ..Settings::default() };
+        assert!(s.recipients().iter().all(|r| r != "OpenRouter" && r != "OpenAI"));
     }
 
     #[test]
