@@ -175,6 +175,14 @@ impl<T: Transport> Client<T> {
         self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
     }
 
+    /// Ask the brain to stop the task with this id (`task.finish`). The tray's
+    /// Stop keeps the session open when it knows the active task, so the next
+    /// request reuses the same backends; a task that has not become active yet
+    /// is stopped by closing the session instead.
+    pub fn finish_task(&mut self, task_id: &str) -> Result<(), String> {
+        self.send(ev::TASK_FINISH, &json!({ "task_id": task_id }))
+    }
+
     /// Capture and send one frame if the scope allows it, then the target's
     /// element table (Private mode). Returns whether a frame was sent.
     pub fn capture_once(&mut self) -> Result<bool, String> {

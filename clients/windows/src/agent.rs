@@ -1,0 +1,953 @@
+//! The long-lived session behind the Windows tray app.
+//!
+//! One worker thread starts the brain only when it needs one, owns the client
+//! session and its real or fake backends, and stops either the task (Stop) or
+//! the brain it started (Quit). The tray UI only sends commands and draws the
+//! latest [`Status`], so its message loop never blocks on capture or a model.
+
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use freefall_client_core::backend::Backends;
+use freefall_client_core::protocol::BrainEvent;
+use freefall_client_core::safety::UserEvent;
+use freefall_client_core::transport::WsTransport;
+use freefall_client_core::{Client, ClientConfig};
+
+use crate::CLIENT_NAME;
+use crate::tray::{self, BRAIN_PORT, BrainCommand, Settings};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Onboarding,
+    Starting,
+    Ready,
+    Running,
+    Stopped,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BrainState {
+    #[default]
+    NotStarted,
+    Starting,
+    Owned,
+    External,
+    Stopped,
+}
+
+impl BrainState {
+    pub fn label(self) -> &'static str {
+        match self {
+            BrainState::NotStarted => "not started",
+            BrainState::Starting => "starting",
+            BrainState::Owned => "started by Freefall",
+            BrainState::External => "already running (not managed by Freefall)",
+            BrainState::Stopped => "stopped",
+        }
+    }
+}
+
+/// Everything the tray menu, Ask window and status window show.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Status {
+    pub phase: Phase,
+    pub demo: bool,
+    pub brain: BrainState,
+    /// One line for the tray tip and the menu (`Ready`, `Thinking`, ...).
+    pub line: String,
+    /// The current or latest task title.
+    pub task: String,
+    /// The latest `say` lines from the brain.
+    pub answer: String,
+    pub error: Option<String>,
+    pub last_request: Option<String>,
+}
+
+impl Status {
+    pub fn initial(settings: Settings) -> Self {
+        if settings.onboarded {
+            Status {
+                phase: Phase::Starting,
+                demo: settings.demo,
+                brain: BrainState::NotStarted,
+                line: if settings.demo {
+                    "Starting Demo".into()
+                } else {
+                    "Starting".into()
+                },
+                task: String::new(),
+                answer: String::new(),
+                error: None,
+                last_request: None,
+            }
+        } else {
+            Status {
+                phase: Phase::Onboarding,
+                demo: false,
+                brain: BrainState::NotStarted,
+                line: "First launch: choose Try Demo or Continue".into(),
+                task: String::new(),
+                answer: String::new(),
+                error: None,
+                last_request: None,
+            }
+        }
+    }
+
+    pub fn can_ask(&self) -> bool {
+        !matches!(
+            self.phase,
+            Phase::Onboarding | Phase::Starting | Phase::Running
+        )
+    }
+
+    pub fn can_retry(&self) -> bool {
+        (self.last_request.is_some() || matches!(self.phase, Phase::Error | Phase::Stopped))
+            && !matches!(
+                self.phase,
+                Phase::Onboarding | Phase::Starting | Phase::Running
+            )
+    }
+
+    pub fn can_stop(&self) -> bool {
+        matches!(self.phase, Phase::Starting | Phase::Running)
+    }
+
+    pub fn menu_status(&self) -> String {
+        format!("Status: {}", one_line(&self.line, 80))
+    }
+
+    pub fn tray_tip(&self) -> String {
+        format!("Freefall — {}", one_line(&self.line, 100))
+    }
+
+    /// The status window and the Ask window's result area.
+    pub fn summary(&self) -> String {
+        let mut out = format!(
+            "Status: {}\nMode: {}\nBrain: {}\n",
+            one_line(&self.line, 200),
+            if self.demo {
+                "Demo (no key, no network; dry run)"
+            } else {
+                "Dry run"
+            },
+            self.brain.label(),
+        );
+        if let Some(request) = &self.last_request {
+            out.push_str(&format!("Last request: {}\n", one_line(request, 400)));
+        }
+        if !self.task.is_empty() && self.last_request.as_deref() != Some(self.task.as_str()) {
+            out.push_str(&format!("Task: {}\n", one_line(&self.task, 400)));
+        }
+        if !self.answer.is_empty() {
+            out.push_str("Answer:\n");
+            let answer = self.answer.trim();
+            let mut end = answer.len().min(1200);
+            while !answer.is_char_boundary(end) {
+                end -= 1;
+            }
+            out.push_str(&answer[..end]);
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+        }
+        if let Some(error) = &self.error {
+            out.push_str(&format!("Error: {}\n", one_line(error, 600)));
+        }
+        out
+    }
+}
+
+fn one_line(text: &str, max_chars: usize) -> String {
+    let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut end = flat.len().min(max_chars);
+    while !flat.is_char_boundary(end) {
+        end -= 1;
+    }
+    if flat.len() > end {
+        format!("{}…", &flat[..end.saturating_sub(1)])
+    } else {
+        flat
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    Start {
+        demo: bool,
+        initial: Option<String>,
+    },
+    Ask(String),
+    Retry,
+    Stop,
+    Quit,
+}
+
+pub type BackendsFactory = fn(bool) -> Result<Backends, String>;
+pub type BrainLauncher = fn(&BrainCommand) -> Result<Child, String>;
+/// Returns the user-input monitor's `drain` closure. It is created on the
+/// worker thread and moves into the session, which owns it.
+pub type MonitorFactory = fn() -> Result<Box<dyn FnMut() -> Vec<UserEvent>>, String>;
+
+/// The tray app's handle to the worker thread.
+pub struct Worker {
+    tx: Sender<Command>,
+    rx: Receiver<Status>,
+    stop: Arc<AtomicBool>,
+    quit: Arc<AtomicBool>,
+    join: Option<JoinHandle<()>>,
+}
+
+impl Worker {
+    pub fn start(
+        initial: Status,
+        exe: PathBuf,
+        log: PathBuf,
+        backends: BackendsFactory,
+        launch: BrainLauncher,
+        monitor: Option<MonitorFactory>,
+    ) -> Worker {
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let (status_tx, status_rx) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let quit = Arc::new(AtomicBool::new(false));
+        let thread_stop = stop.clone();
+        let thread_quit = quit.clone();
+        let join = thread::Builder::new()
+            .name("freefall-tray-session".into())
+            .spawn(move || {
+                let demo = initial.demo;
+                let mut w = Session {
+                    tx: status_tx,
+                    rx: cmd_rx,
+                    stop: thread_stop,
+                    quit: thread_quit,
+                    exe,
+                    log,
+                    backends,
+                    launch,
+                    monitor,
+                    demo,
+                    status: initial,
+                    task: TaskRunner::default(),
+                    client: None,
+                    current: None,
+                    awaiting: false,
+                    published: None,
+                };
+                w.run();
+            })
+            .ok();
+        Worker {
+            tx: cmd_tx,
+            rx: status_rx,
+            stop,
+            quit,
+            join,
+        }
+    }
+
+    pub fn statuses(&self) -> &Receiver<Status> {
+        &self.rx
+    }
+
+    pub fn start_session(&self, demo: bool, initial: Option<String>) {
+        let _ = self.tx.send(Command::Start { demo, initial });
+    }
+
+    pub fn ask(&self, text: &str) {
+        let text = text.trim();
+        if !text.is_empty() {
+            let _ = self.tx.send(Command::Ask(text.to_string()));
+        }
+    }
+
+    pub fn retry(&self) {
+        let _ = self.tx.send(Command::Retry);
+    }
+
+    pub fn stop_task(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let _ = self.tx.send(Command::Stop);
+    }
+
+    /// Stop the worker and the brain it started; safe to call from the UI on
+    /// Quit. A brain someone else started is never touched.
+    pub fn quit(&mut self) {
+        if self.join.is_none() {
+            return;
+        }
+        self.quit.store(true, Ordering::SeqCst);
+        self.stop.store(true, Ordering::SeqCst);
+        let _ = self.tx.send(Command::Quit);
+        if let Some(j) = self.join.take() {
+            let _ = j.join();
+        }
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.quit();
+    }
+}
+
+#[derive(Default)]
+struct TaskRunner {
+    child: Option<Child>,
+    stdin: Option<ChildStdin>,
+    url: Option<String>,
+    state: BrainState,
+}
+
+impl TaskRunner {
+    fn owned(&self) -> bool {
+        self.child.is_some()
+    }
+
+    fn stop_child(&mut self) {
+        if let Some(stdin) = self.stdin.take() {
+            drop(stdin); // the brain's exit-with-app watch sees EOF
+        }
+        if let Some(mut child) = self.child.take() {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => break,
+                    Ok(None) if Instant::now() < deadline => {
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                    _ => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break;
+                    }
+                }
+            }
+        }
+        if self.state == BrainState::Owned {
+            self.state = BrainState::Stopped;
+        }
+        self.url = None;
+    }
+
+    /// A child we started that has exited is an error the next Retry restarts.
+    fn child_alive(&mut self) -> bool {
+        let exited = match self.child.as_mut() {
+            Some(child) => matches!(child.try_wait(), Ok(Some(_))),
+            None => false,
+        };
+        if exited {
+            self.child = None;
+            self.stdin = None;
+            self.state = BrainState::Stopped;
+            self.url = None;
+            return false;
+        }
+        true
+    }
+}
+
+struct Session {
+    tx: Sender<Status>,
+    rx: Receiver<Command>,
+    stop: Arc<AtomicBool>,
+    quit: Arc<AtomicBool>,
+    exe: PathBuf,
+    log: PathBuf,
+    backends: BackendsFactory,
+    launch: BrainLauncher,
+    monitor: Option<MonitorFactory>,
+    demo: bool,
+    status: Status,
+    task: TaskRunner,
+    client: Option<Client<WsTransport>>,
+    current: Option<String>,
+    awaiting: bool,
+    published: Option<Status>,
+}
+
+impl Session {
+    fn run(&mut self) {
+        loop {
+            if self.quit.load(Ordering::SeqCst) {
+                break;
+            }
+            if self.stop.load(Ordering::SeqCst) {
+                self.stop_task();
+            }
+            while let Ok(cmd) = self.rx.try_recv() {
+                if !self.command(cmd) {
+                    self.shutdown();
+                    return;
+                }
+            }
+            if self.client.is_some() {
+                self.step_connected();
+            } else {
+                match self.rx.recv_timeout(Duration::from_millis(100)) {
+                    Ok(cmd) => {
+                        if !self.command(cmd) {
+                            self.shutdown();
+                            return;
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            }
+            self.publish();
+        }
+        self.shutdown();
+    }
+
+    fn shutdown(&mut self) {
+        self.client = None;
+        self.task.stop_child();
+        self.task.state = BrainState::Stopped;
+        self.status.brain = BrainState::Stopped;
+        self.publish();
+    }
+
+    fn publish(&mut self) {
+        if self.published.as_ref() != Some(&self.status) {
+            let _ = self.tx.send(self.status.clone());
+            self.published = Some(self.status.clone());
+        }
+    }
+
+    fn set_error(&mut self, line: &str, error: String) {
+        self.status.phase = Phase::Error;
+        self.status.line = line.into();
+        self.status.error = Some(error);
+        self.client = None;
+        self.current = None;
+        self.awaiting = false;
+    }
+
+    /// Returns false on Quit.
+    fn command(&mut self, cmd: Command) -> bool {
+        match cmd {
+            Command::Start { demo, initial } => {
+                if self.client.is_some() && initial.is_none() {
+                    return true;
+                }
+                self.demo = demo;
+                self.status.demo = demo;
+                self.status.error = None;
+                self.status.answer.clear();
+                self.status.task.clear();
+                self.status.last_request = initial.clone();
+                self.current = None;
+                self.awaiting = false;
+                self.begin(initial);
+                true
+            }
+            Command::Ask(text) => {
+                if self.client.is_some() && matches!(self.status.phase, Phase::Running) {
+                    self.status.line = "A task is running. Press Stop first.".into();
+                    return true;
+                }
+                // A stopped/failed session reconnects on the next Ask.
+                self.status.error = None;
+                self.status.answer.clear();
+                self.status.task = text.clone();
+                self.status.last_request = Some(text.clone());
+                self.current = None;
+                self.awaiting = false;
+                self.begin(Some(text));
+                true
+            }
+            Command::Retry => {
+                if matches!(self.status.phase, Phase::Running | Phase::Starting) {
+                    return true;
+                }
+                let request = self.status.last_request.clone();
+                self.status.error = None;
+                self.status.answer.clear();
+                self.current = None;
+                self.awaiting = false;
+                if let Some(text) = &request {
+                    self.status.task = text.clone();
+                }
+                self.begin(request);
+                true
+            }
+            Command::Stop => {
+                // The UI sets the flag too; clear it after handling so the
+                // next Ask or Retry is not stopped before it starts.
+                self.stop_task();
+                true
+            }
+            Command::Quit => false,
+        }
+    }
+
+    fn stop_task(&mut self) {
+        self.stop.store(false, Ordering::SeqCst);
+        if self.status.phase == Phase::Stopped && self.current.is_none() {
+            return; // the flag and the Stop command name the same press
+        }
+        let finish = if self.status.phase == Phase::Running {
+            self.current.clone()
+        } else {
+            None
+        };
+        if let Some(id) = finish {
+            let sent = match self.client.as_mut() {
+                Some(client) => client.finish_task(&id).is_ok(),
+                None => false,
+            };
+            if !sent {
+                self.client = None; // closing the session cancels the brain's job
+            }
+        } else {
+            self.client = None; // no active task id: closing cancels pending work
+        }
+        self.current = None;
+        self.awaiting = false;
+        self.status.phase = Phase::Stopped;
+        self.status.line = "Stopped".into();
+        self.status.error = None;
+        self.status.answer.clear();
+        self.status.brain = self.task.state;
+    }
+
+    fn begin(&mut self, request: Option<String>) {
+        self.status.phase = Phase::Starting;
+        self.status.line = if request.is_some() {
+            "Connecting".into()
+        } else {
+            "Starting the brain".into()
+        };
+        self.status.brain = self.task.state;
+        self.publish();
+        if !self.ensure_connected() {
+            return;
+        }
+        if self.stop.load(Ordering::SeqCst) || self.quit.load(Ordering::SeqCst) {
+            self.stop_task();
+            return;
+        }
+        match request {
+            None => {
+                self.status.phase = Phase::Ready;
+                self.status.line = "Ready".into();
+                self.publish();
+            }
+            Some(request) => self.send_request(request),
+        }
+    }
+
+    fn ensure_connected(&mut self) -> bool {
+        if self.client.is_some() {
+            return true;
+        }
+        if !self.ensure_brain() {
+            return false;
+        }
+        let Some(url) = self.task.url.clone() else {
+            self.set_error("No brain address", "the brain started without a loopback address".into());
+            return false;
+        };
+        if self.stop.load(Ordering::SeqCst) || self.quit.load(Ordering::SeqCst) {
+            return false;
+        }
+        let transport = match WsTransport::connect(&url, Duration::from_secs(5)) {
+            Ok(t) => t,
+            Err(e) => {
+                self.set_error("Brain connection failed", format!("{e}"));
+                return false;
+            }
+        };
+        if self.stop.load(Ordering::SeqCst) || self.quit.load(Ordering::SeqCst) {
+            return false;
+        }
+        let backends = match (self.backends)(self.demo) {
+            Ok(b) => b,
+            Err(e) => {
+                self.set_error("Freefall could not start its backends", e);
+                return false;
+            }
+        };
+        let cfg = ClientConfig::new(CLIENT_NAME);
+        let mut client = Client::new(cfg, transport, backends);
+        if !self.demo
+            && let Some(factory) = self.monitor
+        {
+            // The real client watches for Esc twice and user takeover. The
+            // Demo's fake backends post nothing, so it needs no input hooks.
+            match factory() {
+                Ok(drain) => client.set_user_monitor(drain),
+                Err(e) => {
+                    self.set_error("Freefall could not watch for Esc twice", e);
+                    return false;
+                }
+            }
+        }
+        if let Err(e) = client.start(Duration::from_secs(5)) {
+            self.set_error("Brain did not answer", e);
+            return false;
+        }
+        if self.stop.load(Ordering::SeqCst) || self.quit.load(Ordering::SeqCst) {
+            return false;
+        }
+        self.client = Some(client);
+        true
+    }
+
+    fn ensure_brain(&mut self) -> bool {
+        if self.task.owned() && self.task.child_alive() {
+            self.status.brain = BrainState::Owned;
+            return true;
+        }
+        if self.demo {
+            // Demo always has its own child on a private loopback port: it
+            // never borrows a brain someone else started.
+            return self.spawn_brain(true);
+        }
+        if tray::listening(BRAIN_PORT) {
+            self.task.state = BrainState::External;
+            self.task.url = Some(brain_url(BRAIN_PORT));
+            self.status.brain = BrainState::External;
+            return true;
+        }
+        self.spawn_brain(false)
+    }
+
+    fn spawn_brain(&mut self, demo: bool) -> bool {
+        self.status.phase = Phase::Starting;
+        self.status.line = "Starting the brain".into();
+        self.status.brain = BrainState::Starting;
+        self.publish();
+        let port = if demo {
+            match tray::free_port() {
+                Ok(p) => p,
+                Err(e) => {
+                    self.set_error("Cannot pick a port for Demo", e);
+                    return false;
+                }
+            }
+        } else {
+            BRAIN_PORT
+        };
+        let fallback = std::env::var_os("FREEFALL_WINDOWS_PYTHON")
+            .or_else(|| std::env::var_os("FREEFALL_PYTHON"))
+            .map(PathBuf::from);
+        let cmd = match tray::brain_command(&self.exe, demo, port, fallback, self.log.clone()) {
+            Ok(c) => c,
+            Err(e) => {
+                self.set_error("The bundled brain is missing", e);
+                return false;
+            }
+        };
+        let mut child = match (self.launch)(&cmd) {
+            Ok(c) => c,
+            Err(e) => {
+                self.set_error("Could not start the brain", e);
+                return false;
+            }
+        };
+        let stdin = child.stdin.take();
+        self.task.child = Some(child);
+        self.task.stdin = stdin;
+        self.task.state = BrainState::Owned;
+        self.task.url = Some(brain_url(port));
+        self.status.brain = BrainState::Owned;
+        let deadline = Instant::now() + Duration::from_secs(25);
+        loop {
+            if self.stop.load(Ordering::SeqCst) || self.quit.load(Ordering::SeqCst) {
+                // Stopping a half-started brain is cleanup, not a task stop.
+                self.task.stop_child();
+                self.status.brain = self.task.state;
+                return false;
+            }
+            if tray::listening(port) {
+                return true;
+            }
+            if !self.task.child_alive() {
+                self.set_error(
+                    "The brain stopped before it was ready",
+                    format!("see {}", self.log.display()),
+                );
+                return false;
+            }
+            if Instant::now() >= deadline {
+                self.task.stop_child();
+                self.set_error(
+                    "The brain did not start in time",
+                    format!("see {}", self.log.display()),
+                );
+                return false;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn send_request(&mut self, request: String) {
+        self.status.error = None;
+        self.status.answer.clear();
+        self.status.task = request.clone();
+        self.status.last_request = Some(request.clone());
+        self.status.phase = Phase::Running;
+        self.status.line = "Thinking".into();
+        self.status.brain = self.task.state;
+        self.current = None;
+        self.awaiting = true;
+        self.publish();
+        let Some(client) = self.client.as_mut() else {
+            self.set_error("No brain session", "the session closed before the request was sent".into());
+            return;
+        };
+        // A fresh frame before every request: the brain needs one to plan on,
+        // and the first request after Continue has not sent one yet.
+        match client.capture_once() {
+            Ok(true) => {}
+            Ok(false) => {
+                self.set_error("No screen frame", "nothing was captured for this request".into());
+                return;
+            }
+            Err(e) => {
+                self.set_error("Screen capture failed", e);
+                return;
+            }
+        }
+        if let Err(e) = client.send_text(&request) {
+            self.set_error("Could not send the request", e);
+        }
+    }
+
+    fn step_connected(&mut self) {
+        if self.status.phase != Phase::Running {
+            // Idle: wait for the next command, but notice a closed brain or
+            // one of our own children exiting.
+            if self.task.owned() && !self.task.child_alive() {
+                self.set_error(
+                    "The brain stopped",
+                    format!("see {}", self.log.display()),
+                );
+                return;
+            }
+            let Some(client) = self.client.as_mut() else {
+                return;
+            };
+            match client.pump(Duration::from_millis(50)) {
+                Ok(Some(event)) => self.event(event),
+                Ok(None) => {}
+                Err(e) => {
+                    self.set_error("Brain connection lost", e);
+                    return;
+                }
+            }
+            self.refresh_answer();
+            return;
+        }
+        if self.task.owned() && !self.task.child_alive() {
+            self.set_error(
+                "The brain stopped",
+                format!("see {}", self.log.display()),
+            );
+            return;
+        }
+        let Some(client) = self.client.as_mut() else {
+            return;
+        };
+        if let Err(e) = client.poll_user() {
+            self.set_error("Could not read your input", e);
+            return;
+        }
+        if client.stopped() {
+            self.client = None;
+            self.current = None;
+            self.awaiting = false;
+            self.status.phase = Phase::Stopped;
+            self.status.line = "Stopped (Esc twice)".into();
+            self.status.error = None;
+            self.status.answer.clear();
+            self.status.brain = self.task.state;
+            return;
+        }
+        match client.pump(Duration::from_millis(50)) {
+            Ok(Some(event)) => self.event(event),
+            Ok(None) => {}
+            Err(e) => {
+                self.set_error("Brain connection lost", e);
+                return;
+            }
+        }
+        if self.status.phase == Phase::Running {
+            self.refresh_answer();
+        }
+    }
+
+    fn event(&mut self, event: BrainEvent) {
+        match event {
+            BrainEvent::SessionCreated(c) => {
+                if self.status.phase == Phase::Starting {
+                    self.status.line = format!("Connected to {}", c.brain);
+                }
+            }
+            BrainEvent::Label(l) => {
+                if self.status.phase == Phase::Running && !l.label.is_empty() {
+                    self.status.line = l.label;
+                }
+            }
+            BrainEvent::Say(s) => {
+                if !s.text.trim().is_empty() {
+                    self.refresh_answer();
+                }
+            }
+            BrainEvent::Error(e) => {
+                self.status.error = Some(e.message.clone());
+                self.status.line = format!("Error: {}", one_line(&e.message, 120));
+            }
+            BrainEvent::TaskUpdated(t) => {
+                let id = t.task_id.to_string();
+                match t.state.as_str() {
+                    "active" => {
+                        self.current = Some(id);
+                        self.awaiting = false;
+                        self.status.phase = Phase::Running;
+                        self.status.line = if t.title.is_empty() {
+                            "Working".into()
+                        } else {
+                            one_line(&t.title, 120)
+                        };
+                        if !t.title.is_empty() {
+                            self.status.task = t.title;
+                        }
+                        self.status.error = None;
+                    }
+                    "done" | "stopped" => {
+                        let is_current = self.current.as_deref() == Some(id.as_str());
+                        if !self.awaiting && self.current.is_none() {
+                            // A repeated or old task update while idle.
+                            return;
+                        }
+                        if self.awaiting || (self.current.is_some() && !is_current) {
+                            // Old tasks are published before the new active
+                            // task; do not mistake one for the new request.
+                            return;
+                        }
+                        self.current = None;
+                        self.awaiting = false;
+                        self.refresh_answer();
+                        if !t.title.is_empty() {
+                            self.status.task = t.title;
+                        }
+                        if self.status.error.is_some() {
+                            self.status.phase = Phase::Error;
+                            if let Some(error) = self.status.error.clone() {
+                                self.status.line = format!("Error: {}", one_line(&error, 120));
+                            }
+                        } else if t.state == "done" {
+                            self.status.phase = Phase::Ready;
+                            self.status.line = "Done".into();
+                        } else {
+                            self.status.phase = Phase::Stopped;
+                            self.status.line = "Task stopped".into();
+                        }
+                        self.status.brain = self.task.state;
+                    }
+                    _ => {}
+                }
+            }
+            BrainEvent::Commands(_)
+            | BrainEvent::ConfirmRequest(_)
+            | BrainEvent::AxQuery(_)
+            | BrainEvent::Other(_) => {}
+        }
+    }
+
+    fn refresh_answer(&mut self) {
+        let Some(client) = self.client.as_ref() else {
+            return;
+        };
+        if !client.said.is_empty() {
+            let start = client.said.len().saturating_sub(3);
+            self.status.answer = client.said[start..].join("\n");
+        }
+    }
+}
+
+fn brain_url(port: u16) -> String {
+    format!("ws://127.0.0.1:{port}/v1/session")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tray::{DEMO_REQUEST, FIRST_RUN_TEXT};
+
+    #[test]
+    fn onboarding_cannot_ask_until_the_user_chooses() {
+        let s = Status::initial(Settings::default());
+        assert_eq!(s.phase, Phase::Onboarding);
+        assert!(!s.can_ask() && !s.can_retry() && !s.can_stop());
+        assert!(s.summary().contains("First launch"));
+        assert!(FIRST_RUN_TEXT.contains("Try Demo"));
+    }
+
+    #[test]
+    fn menu_controls_follow_the_phase() {
+        let mut s = Status::initial(Settings {
+            onboarded: true,
+            demo: true,
+        });
+        assert_eq!(s.phase, Phase::Starting);
+        assert!(s.can_stop() && !s.can_ask() && !s.can_retry());
+
+        s.phase = Phase::Ready;
+        s.last_request = Some(DEMO_REQUEST.into());
+        assert!(s.can_ask() && s.can_retry() && !s.can_stop());
+
+        s.phase = Phase::Running;
+        assert!(!s.can_ask() && !s.can_retry() && s.can_stop());
+
+        s.phase = Phase::Stopped;
+        assert!(s.can_ask() && s.can_retry() && !s.can_stop());
+        s.line = "Stopped".into();
+        assert_eq!(s.menu_status(), "Status: Stopped");
+        assert!(s.tray_tip().starts_with("Freefall — "));
+
+        s.phase = Phase::Error;
+        s.last_request = None;
+        assert!(s.can_retry(), "Retry reconnects even before a request");
+    }
+
+    #[test]
+    fn the_status_says_what_demo_shares_and_that_it_is_dry() {
+        let mut s = Status::initial(Settings {
+            onboarded: true,
+            demo: true,
+        });
+        s.phase = Phase::Ready;
+        s.brain = BrainState::Owned;
+        s.last_request = Some(DEMO_REQUEST.into());
+        s.answer = "This is a dry run. It posts nothing.".into();
+        let text = s.summary();
+        assert!(text.contains("Demo (no key, no network; dry run)"), "{text}");
+        assert!(text.contains("Brain: started by Freefall"), "{text}");
+        assert!(text.contains("Last request:"), "{text}");
+        assert!(text.contains("This is a dry run"), "{text}");
+    }
+
+    #[test]
+    fn summary_never_turns_a_request_into_a_second_line() {
+        let mut s = Status::initial(Settings {
+            onboarded: true,
+            demo: true,
+        });
+        s.last_request = Some("first line\nsecond line".into());
+        let text = s.summary();
+        assert!(text.contains("Last request: first line second line"), "{text}");
+        assert_eq!(text.lines().filter(|l| l.starts_with("Last request:")).count(), 1);
+    }
+}

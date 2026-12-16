@@ -1,17 +1,18 @@
 <#
 .SYNOPSIS
-  Build the Freefall MSI for Windows x64: the client and the bundled brain.
+  Build the Freefall MSI for Windows x64: the CLI, tray app and bundled brain.
 
 .DESCRIPTION
-  1. cargo build --locked --release of freefall-windows.
+  1. cargo build --locked --release of freefall-windows and freefall-tray.
   2. A standalone CPython (python-build-standalone "install_only" archive for
      x86_64-pc-windows-msvc), checked against the SHA-256 you pass.
   3. The brain installed into it from this checkout with its exactly pinned
      dependencies, wheels only (pip --only-binary=:all:).
-  4. WiX Toolset 5 (pinned) builds out\Freefall-<version>-x64.msi.
+  4. WiX Toolset 5 (pinned) builds out\Freefall-<version>-x64.msi, with the
+     Start menu shortcut that launches the native tray app.
 
   It builds a file. It does not sign, upload or publish anything.
-  Not run on a real machine yet (see ..\README.md).
+  packaging\check-msi-tray.ps1 installs and proves it on a clean desktop.
 
 .EXAMPLE
   pwsh clients/windows/packaging/build-msi.ps1 -PythonUrl <archive URL> -PythonSha256 <hex>
@@ -34,19 +35,20 @@ $Stage = Join-Path $Out "stage"
 if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path (Join-Path $Stage "bin"), (Join-Path $Stage "brain") | Out-Null
 
-Write-Host "1/4 client (release)"
+Write-Host "1/4 client and tray app (release)"
 # No build-machine paths in the binary: panic locations name the checkout
 # and the cargo registry (which holds the user name); map both to neutral names.
 $CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME ".cargo" }
 $PreviousRustFlags = $env:RUSTFLAGS
 try {
   $env:RUSTFLAGS = "--remap-path-prefix=$Root=freefall --remap-path-prefix=$CargoHome=cargo"
-  cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p freefall-windows --bin freefall-windows
+  cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p freefall-windows --bin freefall-windows --bin freefall-tray
   if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 } finally {
   $env:RUSTFLAGS = $PreviousRustFlags
 }
 Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\freefall-windows.exe") -Destination (Join-Path $Stage "bin")
+Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\freefall-tray.exe") -Destination (Join-Path $Stage "bin")
 
 Write-Host "2/4 standalone Python, checked"
 $Archive = Join-Path $Out "python.tar.gz"

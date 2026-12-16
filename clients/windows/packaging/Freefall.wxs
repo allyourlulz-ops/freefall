@@ -1,10 +1,10 @@
 <!--
-  Freefall for Windows: the client binary and the bundled brain (a standalone
-  CPython with the brain and its pinned dependencies). WiX Toolset 5, built by
-  build-msi.ps1, which stages the files and passes the two variables below.
-  Per-machine install into Program Files; bin\ goes on PATH.
-
-  Not built or installed on a real machine yet (see ../README.md).
+  Freefall for Windows: the CLI, the tray app and the bundled brain (a
+  standalone CPython with the brain and its pinned dependencies). WiX Toolset 5,
+  built by build-msi.ps1, which stages the files and passes the variables below.
+  Per-machine install into Program Files; bin\ goes on PATH; Start menu
+  launches the tray app (freefall-tray.exe), while freefall-windows.exe stays
+  the headless CLI.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package
@@ -30,9 +30,23 @@
       <Environment Id="FreefallPath" Name="PATH" Value="[INSTALLFOLDER]bin" Permanent="no" Part="last" Action="set" System="yes" />
     </Component>
 
+    <!-- One Start menu entry: native tray, one instance per signed-in
+         user, typed Ask, Status, Retry, Stop and Quit. -->
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcut" Guid="9A3B6D1E-5C2F-4E8A-B7D4-2F1C0E9A8B73">
+        <Shortcut Id="FreefallStartMenu" Name="Freefall"
+                  Description="Launch Freefall from the Windows tray"
+                  Target="[INSTALLFOLDER]bin\freefall-tray.exe"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKLM" Key="Software\Freefall" Name="StartMenuShortcut"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
     <Feature Id="Main" Title="Freefall" Level="1">
       <ComponentGroupRef Id="Staged" />
       <ComponentRef Id="PathEntry" />
+      <ComponentRef Id="StartMenuShortcut" />
     </Feature>
   </Package>
 </Wix>

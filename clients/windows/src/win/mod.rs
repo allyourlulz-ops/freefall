@@ -2,11 +2,15 @@
 //! make lives in the OS-neutral modules next to this one, tested on any OS.
 
 pub mod ax;
+#[rustfmt::skip]
+pub mod brain;
 pub mod capture;
 pub mod input;
 pub mod jpeg;
 pub mod monitor;
 pub mod probe;
+#[rustfmt::skip]
+pub mod tray;
 
 use freefall_client_core::backend::Backends;
 use freefall_client_core::privacy::TargetBinding;

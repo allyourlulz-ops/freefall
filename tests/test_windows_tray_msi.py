@@ -1,0 +1,59 @@
+"""The Windows MSI installs the tray app, its Start menu shortcut and the CLI."""
+
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+WXS = ROOT / "clients/windows/packaging/Freefall.wxs"
+BUILD = ROOT / "clients/windows/packaging/build-msi.ps1"
+CHECK = ROOT / "clients/windows/packaging/check-msi-tray.ps1"
+CI = ROOT / ".github/workflows/ci.yml"
+
+
+def test_the_start_menu_shortcut_launches_the_tray_not_the_cli():
+    text = WXS.read_text(encoding="utf-8")
+    assert 'Id="ProgramMenuFolder"' in text
+    assert 'Id="StartMenuShortcut"' in text
+    assert 'Name="Freefall"' in text
+    assert "freefall-tray.exe" in text
+    assert "freefall-windows.exe" not in text.split("<!-- One Start menu entry")[1]
+    assert 'Description="Launch Freefall from the Windows tray"' in text
+    assert '<ComponentRef Id="StartMenuShortcut" />' in text
+
+
+def test_the_msi_builds_and_stages_both_binaries():
+    text = BUILD.read_text(encoding="utf-8")
+    assert "--bin freefall-windows --bin freefall-tray" in text
+    assert "freefall-tray.exe" in text
+    assert 'Copy-Item -LiteralPath (Join-Path $Root "clients\\target\\release\\freefall-tray.exe")' in text
+
+
+def test_ci_proves_the_clean_x64_msi_install():
+    ci = CI.read_text(encoding="utf-8")
+    assert "clients/windows/packaging/check-msi-tray.ps1" in ci
+    check = CHECK.read_text(encoding="utf-8")
+    for step in [
+        "clean x64 MSI install",
+        "Start menu launches",
+        "Demo needs no key or network",
+        "one instance per user",
+        "Stop, Retry",
+        "Quit stops only the child brain",
+        "separately started brain",
+        "clean uninstall",
+    ]:
+        assert step in check, step
+    assert "msiexec.exe" in check
+    assert "Get-NetTCPConnection" in check
+    assert "fake:demo" in check
+    assert "already running (not managed by Freefall)" in check
+    assert "--fake --text" in check
+    assert "ok=true" in check
+
+
+def test_the_readme_names_the_tray_lifecycle():
+    text = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
+    assert "freefall-tray" in text
+    assert "Try Demo" in text
+    assert "no API key" in text and "no network" in text
+    assert "instance runs per signed-in user" in text
+    assert "stops only the brain child it started" in text

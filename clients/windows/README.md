@@ -1,14 +1,50 @@
 # Freefall for Windows
 
 The Windows client: the shared Rust core (`../core`) plus real Windows
-backends. One binary, `freefall-windows`, talks to the brain over the loopback
-WebSocket like the macOS app does.
+backends. The installed app has two binaries:
+
+- `freefall-windows` — the headless CLI, unchanged. It talks to the brain over
+  the loopback WebSocket like the macOS app does.
+- `freefall-tray` — the native tray app. The Start menu shortcut launches it;
+  it runs the long-lived session and the same CLI stays available in `bin\`.
 
 ```
 freefall-windows [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
                  [--mode dry-run|background|guide] [--private APP] [--seconds N]
 freefall-windows --fake ...      # fake backends, any OS: nothing captured or touched
 ```
+
+## Tray app and first run
+
+One tray instance runs per signed-in user (a per-user mutex in the session
+namespace). Starting Freefall again from Start opens the running instance's
+Ask window; it does not start a second brain. The tray menu has typed **Ask…**,
+**Status…**, **Retry**, **Stop** and **Quit Freefall**.
+
+On first launch, before any brain starts, Freefall explains what it shares:
+screen frames and typed requests go to the brain on this PC, and with a real
+model the brain sends them to the configured model provider or local model.
+The first-run window offers:
+
+- **Try Demo**: a scripted model on this PC with a simulated screen. It needs
+  no API key, makes no network connection and dry-runs one request without
+  posting input to any app. The Demo brain always runs as its own loopback
+  child; it never borrows a separately started brain.
+- **Continue**: starts the normal dry-run session. The CLI's `--mode drive`
+  refusal is unchanged; this tray milestone does not enable Drive.
+- **Quit**: exits without starting a brain.
+
+Freefall stops only the brain child it started itself. That child exits when
+the tray app quits or goes away (its stdin closes and
+`FREEFALL_EXIT_WITH_APP=1` is set). A brain someone started separately on
+127.0.0.1:8765 is used as is, is shown as "already running (not managed by
+Freefall)", and keeps running when Freefall quits. The tray never kills or
+restarts a brain it did not start. The user's settings and `brain.log` live
+under `%LOCALAPPDATA%\Freefall`.
+
+Esc twice and the tray's **Stop** stop the current task; **Retry** resends the
+last request; **Quit** removes the tray icon and stops our brain child. The
+CLI and `--fake` keep their existing behaviour.
 
 Dry-run is the default. Full screen is the default capture scope; `--private
 APP` (the executable name, e.g. `notepad`) binds the session to the topmost
@@ -82,6 +118,21 @@ make check-windows     # the real backends type-check for x86_64-pc-windows-msvc
 make test-clients      # plus the real brain: tests/brain_platform.rs checks ctrl is planned for this client
 ```
 
+`packaging/check-msi-tray.ps1` is the clean-install proof on an interactive
+Windows 10 22H2 or Windows 11 x64 desktop. It installs the MSI, checks the
+Start menu shortcut, launches it, reads the first-run explanation, runs the
+offline Demo, proves one tray instance, typed Ask, Status, Stop, Retry and
+Quit, checks Demo makes only loopback connections, starts a separate brain to
+prove it is used but never owned, runs the installed CLI, and uninstalls:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File clients/windows/packaging/check-msi-tray.ps1 `
+  -Msi clients/windows/packaging/out/Freefall-0.2.0-x64.msi
+```
+
+The `msi` CI job runs it after building the MSI. It needs the interactive
+runner desktop (the same one the Rust Windows E2E tests use).
+
 `tests/e2e_windows.rs` runs on a real Windows desktop only (the
 `windows-latest` CI job sets `FREEFALL_WINDOWS_E2E=1`): it starts the brain
 with a scripted fake model and the fixture app (`src/bin/fixture.rs`: a Name
@@ -106,7 +157,8 @@ above are fully tested on macOS.
 ## Packaging
 
 `packaging/build-msi.ps1` builds `Freefall-<version>-x64.msi` (WiX 5, pinned):
-the release client in `bin\` (added to PATH), a standalone CPython in
+the release CLI and tray app in `bin\` (added to PATH), a Start menu shortcut
+to `freefall-tray.exe`, a standalone CPython in
 `brain\python\` checked against the SHA-256 you pass, the brain installed into
 it from this checkout with its exactly pinned dependencies (wheels only), and
 `freefall-brain.cmd` to start it on loopback. No path of the build machine
@@ -116,8 +168,9 @@ the cargo home, pip installs with `--no-compile`, `direct_url.json` and the
 `python -B -m compileall -f -s <stage> -p brain\python --invalidation-mode unchecked-hash`,
 the brain runs with `-B`, and the build fails if any staged file still names
 the checkout, the stage folder or the cargo home. It builds a file; it does
-not sign, upload or publish. The `windows-msi` CI job runs it when the
-`FREEFALL_PY_URL` and `FREEFALL_PY_SHA256` repository variables are set.
+not sign, upload or publish. The `msi` CI job runs it and then
+`packaging/check-msi-tray.ps1` when the `FREEFALL_PY_URL` and
+`FREEFALL_PY_SHA256` repository variables are set.
 
 ```
 pwsh clients/windows/packaging/build-msi.ps1 -PythonUrl <install_only archive URL> -PythonSha256 <hex>

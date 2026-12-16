@@ -20,10 +20,14 @@
 //! The `win` module only calls the Windows APIs and is compiled on Windows
 //! (checked from a Mac with `make check-windows`).
 
+#[rustfmt::skip]
+pub mod agent;
 pub mod background;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
+#[rustfmt::skip]
+pub mod tray;
 pub mod uia;
 pub mod winlist;
 
