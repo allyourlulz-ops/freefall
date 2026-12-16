@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { StrictMode, useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
 
 import { GlassButton } from './components/liquid-glass/glass-button'
 import { GlassInput } from './components/liquid-glass/glass-input'
@@ -6,11 +7,12 @@ import { GlassStyles } from './components/liquid-glass/glass-layer'
 import { drag, Droplet, GlassPill, QuietButton, Scene, Stage, type Tone } from './glass'
 
 type Status = { phase: string; line: string; summary: string }
+type Received = { status?: Status; firstRun?: string }
 
 declare global {
   interface Window {
     ipc?: { postMessage: (message: string) => void }
-    freefall?: { receive: (message: { status?: Status; firstRun?: string }) => void }
+    freefall?: { receive: (message: Received) => void }
   }
 }
 
@@ -21,6 +23,38 @@ document.documentElement.classList.toggle('dark', tone === 'dark')
 
 function post(message: Record<string, unknown>) {
   window.ipc?.postMessage(JSON.stringify(message))
+}
+
+// The first state from the host (the first-run text or the current status):
+// the page asks for it before React renders, so the first paint has it while
+// the glass engine is still taking its moment to draw its first frame.
+const received: Received = {}
+const listeners = new Set<(message: Received) => void>()
+let started = false
+
+function start() {
+  if (started) return
+  started = true
+  createRoot(document.getElementById('root') as HTMLElement).render(
+    <StrictMode>
+      <App initial={received} />
+    </StrictMode>,
+  )
+}
+
+/** Register the host's channel, ask for the page's state, render the page. */
+export function mount() {
+  window.freefall = {
+    receive: (message) => {
+      if (message.status) received.status = message.status
+      if (message.firstRun !== undefined) received.firstRun = message.firstRun
+      for (const listener of listeners) listener(message)
+      start()
+    },
+  }
+  post({ type: 'ready' })
+  // Never leave the window empty if the host's answer is late.
+  window.setTimeout(start, 1000)
 }
 
 /** The dot of the status pill: amber while starting or running, green when done. */
@@ -248,21 +282,20 @@ function StatusWindow({ status }: { status?: Status }) {
   )
 }
 
-export function App() {
-  const [status, setStatus] = useState<Status>()
-  const [firstRun, setFirstRun] = useState('')
+export function App({ initial }: { initial: Received }) {
+  const [status, setStatus] = useState<Status | undefined>(initial.status)
+  const [firstRun, setFirstRun] = useState(initial.firstRun ?? '')
   useEffect(() => {
-    window.freefall = {
-      receive: (message) => {
-        if (message.status) setStatus(message.status)
-        if (message.firstRun !== undefined) setFirstRun(message.firstRun)
-      },
+    const onMessage = (message: Received) => {
+      if (message.status) setStatus(message.status)
+      if (message.firstRun !== undefined) setFirstRun(message.firstRun)
     }
-    post({ type: 'ready' })
+    listeners.add(onMessage)
+    onMessage(initial)
     return () => {
-      delete window.freefall
+      listeners.delete(onMessage)
     }
-  }, [])
+  }, [initial])
   if (kind === 'onboarding') return <Onboarding firstRun={firstRun} />
   if (kind === 'status') return <StatusWindow status={status} />
   return <Ask status={status} />
