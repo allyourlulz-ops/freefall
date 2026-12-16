@@ -184,9 +184,11 @@ in `tests/e2e_windows.rs` skip until `FREEFALL_WINDOWS_E2E=1` is set.
 install, Start menu shortcut, first-run explanation, no-key Demo, one tray
 instance, typed Ask and Status, Stop, Retry, Quit stopping only its own
 brain child, a separate brain used but never owned, the installed CLI and
-uninstall. The proof drives the tray windows with Win32 messages
-(`FindWindow`, `BM_CLICK`, `WM_GETTEXT`) and reads the installed CLI's
-output, so it does not need the .NET UI Automation client-side providers.
+uninstall. The proof drives the WebView2 pages over the WebView2 DevTools
+protocol on a loopback port the tray app adds for that run
+(`FREEFALL_UI_BROWSER_ARGS`), and reads the installed CLI's output, so it
+does not need the .NET UI Automation client-side providers. The machine
+needs the WebView2 Evergreen runtime (here 159.0.4402.55).
 
 Still first tested on a real desktop by `FREEFALL_WINDOWS_E2E=1` (the
 `windows-latest` CI job): capture (monitor and per-window, the first-frame
@@ -199,8 +201,8 @@ tested on any OS.
 
 `packaging/build-msi.ps1` builds `Freefall-<version>-x64.msi` (WiX 5, pinned):
 the release CLI and tray app in `bin\` (added to PATH), the tray dialogs'
-page in `bin\ui\` (Node.js builds `clients/windows/ui` with `npm ci` and
-`vite build`), the Inter typeface in `bin\fonts\` with its OFL licence, a
+page in `bin\ui\` (Node.js builds `clients/windows/ui` with `npm ci`,
+`npm run typecheck` and `vite build`), the Inter typeface in `bin\fonts\` with its OFL licence, a
 Start menu shortcut to `freefall-tray.exe`, a standalone CPython in
 `brain\python\` checked against the SHA-256 you pass, the brain installed into
 it from this checkout with its exactly pinned dependencies (wheels only), and

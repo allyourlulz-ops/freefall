@@ -53,6 +53,9 @@ def test_the_tray_dialogs_are_webview2_windows_hosting_the_page():
     assert "with_theme(" in web
     assert "--disable-background-networking" in web
     assert "FREEFALL_UI_BROWSER_ARGS" in web
+    lock = (ROOT / "clients/Cargo.lock").read_text(encoding="utf-8")
+    assert 'name = "wry"\nversion = "0.58.2"' in lock
+    assert 'name = "raw-window-handle"\nversion = "0.6.2"' in lock
     readme = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
     assert "WebView2" in readme and "React 19" in readme
     assert "clients/windows/ui" in readme and "bin\\ui" in readme
