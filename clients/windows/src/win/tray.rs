@@ -100,6 +100,11 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// A multiline EDIT needs CRLF line endings; LF alone joins every line.
+fn crlf(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\n', "\r\n")
+}
+
 fn class_name() -> PCWSTR {
     PCWSTR(CLASS.get_or_init(|| wide(CLASS_NAME)).as_ptr())
 }
@@ -149,10 +154,9 @@ pub fn run() -> i32 {
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        if existing.0 != null_mut() {
+        if !existing.0.is_null() {
             let _ = unsafe { PostMessageW(Some(existing), WM_SHOW, WPARAM(0), LPARAM(0)) };
-        }
-        let _ = unsafe { CloseHandle(mutex) };
+        }        let _ = unsafe { CloseHandle(mutex) };
         return 0;
     }
 
@@ -493,7 +497,7 @@ impl TrayApp {
     }
 
     fn refresh_windows(&self) {
-        let text = self.status.summary();
+        let text = crlf(&self.status.summary());
         if let Some(h) = self.ask_output {
             set_text(h, &text);
         }
@@ -537,6 +541,7 @@ impl TrayApp {
             self.hinstance,
             ui::font(400, (13.0 * s) as i32),
         )?;
+        let mut default = None;
         for (id, text, rect, look) in &l.buttons {
             let button = create_control(
                 hwnd,
@@ -551,11 +556,17 @@ impl TrayApp {
             unsafe {
                 let _ = SetWindowSubclass(button, Some(button_subclass), 1, 0);
             }
+            if *id == IDOK {
+                default = Some(button);
+            }
         }
         self.onboarding = Some(hwnd);
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
             let _ = SetForegroundWindow(hwnd);
+            if let Some(b) = default {
+                let _ = SetFocus(Some(b));
+            }
         }
         Ok(())
     }
@@ -632,7 +643,7 @@ impl TrayApp {
         self.ask = Some(hwnd);
         self.ask_input = Some(input);
         self.ask_output = Some(output);
-        set_text(output, &self.status.summary());
+        set_text(output, &crlf(&self.status.summary()));
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
             let _ = SetForegroundWindow(hwnd);
@@ -645,7 +656,7 @@ impl TrayApp {
         let text = self.status.summary();
         if let Some(h) = self.status_window {
             if let Some(out) = self.status_output {
-                set_text(out, &text);
+                set_text(out, &crlf(&text));
             }
             unsafe {
                 let _ = ShowWindow(h, SW_SHOWNORMAL);
@@ -677,6 +688,7 @@ impl TrayApp {
             self.hinstance,
             ui::font(400, (13.0 * s) as i32),
         )?;
+        let mut close = None;
         for (id, caption, rect, look) in &l.buttons {
             let button = create_control(
                 hwnd,
@@ -691,12 +703,18 @@ impl TrayApp {
             unsafe {
                 let _ = SetWindowSubclass(button, Some(button_subclass), 1, 0);
             }
+            if *id == IDCANCEL {
+                close = Some(button);
+            }
         }
         self.status_window = Some(hwnd);
         self.status_output = Some(output);
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
             let _ = SetForegroundWindow(hwnd);
+            if let Some(b) = close {
+                let _ = SetFocus(Some(b));
+            }
         }
         Ok(())
     }
@@ -802,7 +820,12 @@ fn create_control(
     font: HFONT,
 ) -> Result<HWND, String> {
     let class_w = wide(class);
-    let text_w = wide(text);
+    let shown = if class.eq_ignore_ascii_case("EDIT") && style & ES_MULTILINE != 0 {
+        crlf(text)
+    } else {
+        text.to_string()
+    };
+    let text_w = wide(&shown);
     let hwnd = unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),

@@ -398,7 +398,9 @@ impl Gfx {
         let p1 = PointF { x: x1, y: y1 };
         let p2 = PointF { x: x2, y: y2 };
         let mut b: Gp = null_mut();
-        let s = unsafe { GdipCreateLineBrush(&p1, &p2, c1, c2, 0, &mut b) };
+        // WrapModeClamp: outside the gradient line the end colours hold, so a
+        // sheen never repeats (or brightens) the part of a card below it.
+        let s = unsafe { GdipCreateLineBrush(&p1, &p2, c1, c2, 4, &mut b) };
         if s == 0 && !b.is_null() { Some(b) } else { None }
     }
 
@@ -449,6 +451,7 @@ impl Gfx {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn round(&self, x: f32, y: f32, w: f32, h: f32, r: f32, fill: Option<u32>, line: Option<(u32, f32)>) {
         let Some(path) = self.round_path(x, y, w, h, r) else { return };
         if let Some(c) = fill {
@@ -462,6 +465,7 @@ impl Gfx {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn round_grad(
         &self,
         x: f32,
@@ -578,7 +582,7 @@ impl Gfx {
         self.fill(path, fill);
         let sheen = argb(0xFFFFFF, if p.dark { 0.07 } else { 0.55 });
         if let Some(b) =
-            self.line_brush(x + w * 0.5, y, x + w * 0.5, y + h * 0.5, sheen, argb(0xFFFFFF, 0.0))
+            self.line_brush(x + w * 0.5, y, x + w * 0.5, y + h * 0.5, sheen, 0x0000_0000)
         {
             unsafe {
                 let _ = GdipFillPath(self.0, b, path);
@@ -922,7 +926,7 @@ fn paint_static(hdc: HDC, kind: Kind, w: i32, h: i32, s: f32, p: &Palette, statu
             draw_text(hdc, "What Freefall shares", scaled(40.0, 286.0, 720.0, 42.0, s), (30.0 * s) as i32, 600, p.ink, 0);
             draw_text(hdc, "Nothing leaves your PC until you choose.", scaled(40.0, 334.0, 720.0, 24.0, s), (15.0 * s) as i32, 400, p.ink2, 0);
             g.card(40.0 * s, 360.0 * s, 720.0 * s, 300.0 * s, 16.0 * s, argb(p.card, 1.0), p);
-            draw_text(hdc, "Esc quits · Enter continues", scaled(40.0, 704.0, 400.0, 24.0, s), (12.0 * s) as i32, 400, p.ink3, 0);
+            draw_text(hdc, "Esc quits · Enter continues", scaled(152.0, 704.0, 400.0, 24.0, s), (12.0 * s) as i32, 400, p.ink3, 0);
         }
         Kind::Ask | Kind::Status => {
             g.fill_rect_grad(0.0, 0.0, wf, hf, argb(p.bg_top, 1.0), argb(p.bg_bot, 1.0));
