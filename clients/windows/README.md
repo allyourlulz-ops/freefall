@@ -49,19 +49,27 @@ CLI and `--fake` keep their existing behaviour.
 ## Look
 
 The tray windows are native Win32 windows with a dark or light Liquid Glass
-surface that follows the Windows app theme (`FREEFALL_UI_THEME=dark|light`
-overrides it for one run). The typeface is Inter (SIL OFL), bundled in
-`bin\fonts\`; when it is missing, the installed Inter or Segoe UI is used.
-Onboarding shows the Freefall sky: the droplet, the provider pills and one
-glass card for what Freefall shares. Ask and Status show the wordmark, a
-status pill, the frosted input and answer cards. The buttons are
-owner-drawn, focusable and keyboard driven (Tab, Enter, Esc); the header
-drags the window.
+look after the kit at github.com/bilalgursen/liquid-glass, following the
+Windows app theme (`FREEFALL_UI_THEME=dark|light` overrides it for one run).
+The typeface is Inter (SIL OFL), bundled in `bin\fonts\`; when it is missing,
+the installed Inter or Segoe UI is used.
+
+Each window is painted over a scene of a deep wall, four colour discs and a
+scrim, so its clear glass has colour to bend. The provider pills, the "First
+run" badge and the status pill are clear glass: they pull the scene towards
+their rim and add a rim light. The buttons are clear glass (tinted glass for
+the main action) with a rim light, a shadow and a hover swell; the focus ring
+is the kit's blue. The first-run card, the Ask input and the answer cards are
+frosted panes: their rim bends and frosts the scene, then fades into the
+frosted colour the native EDIT child sits on, so the card stays readable.
+The buttons are owner-drawn, focusable and keyboard driven (Tab, Enter, Esc);
+the header drags the window.
 
 Painting is cached: each window's glass is rendered once into a 32-bit DIB,
-so a repaint blits only the invalid part. Hover transitions and the working
-pulse run at 60 fps (a 16 ms timer) and the timer stops when nothing
-animates.
+so a repaint blits only the invalid part; the cached pane is repainted when
+the status line or phase changes. Hover transitions and the working pulse
+run at 60 fps (a 16 ms timer) and the timer stops when nothing animates; a
+hovered or pressed button draws itself into a small DIB.
 
 Dry-run is the default. Full screen is the default capture scope; `--private
 APP` (the executable name, e.g. `notepad`) binds the session to the topmost

@@ -1,7 +1,15 @@
-//! The Freefall look: Inter, a dark/light Liquid Glass surface, GDI+ shapes and
-//! GDI text. The static glass of a window is painted once into a cached 32-bit
-//! DIB; a repaint only blits the invalid part, so 60 fps hover transitions and
-//! the working pulse never repaint the whole window.
+//! The Freefall look: Inter, Liquid Glass over a scene of colour lights, and
+//! GDI text. The look follows the kit at
+//! <https://github.com/bilalgursen/liquid-glass>: clear glass bends the scene
+//! behind it, frosted panes (cards, the input) tint what lies behind them and
+//! pull it towards their rim, and every glass body carries a rim light, a
+//! soft shadow and its own hover state.
+//!
+//! The static glass of a window is painted once into a cached 32-bit DIB: the
+//! scene, the shadows, the frosted panes, the clear pills, the droplets and
+//! the text. A repaint only blits the invalid part, so the 60 fps hover
+//! transitions and the working pulse never repaint the whole window; a button
+//! draws itself into a small DIB on the frames it animates.
 //!
 //! Only the tray thread (the UI thread) touches this module.
 
@@ -14,17 +22,18 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{COLORREF, HWND, RECT};
+use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     AddFontResourceExW, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BitBlt, CreateCompatibleDC,
     CreateDIBSection, CreateFontW, CreateSolidBrush, DIB_RGB_COLORS, DRAW_TEXT_FORMAT, DeleteDC,
     DeleteObject, DrawTextW, FONT_CHARSET, FONT_CLIP_PRECISION, FONT_OUTPUT_PRECISION,
     FONT_QUALITY, FR_PRIVATE, GetDC, GetTextFaceW, HBRUSH, HBITMAP, HDC, HFONT, HGDIOBJ,
-    InvalidateRect, ReleaseDC, SRCCOPY, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    InvalidateRect, ReleaseDC, SRCCOPY, ScreenToClient, SelectObject, SetBkMode, SetTextColor,
+    TRANSPARENT,
 };
 use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetWindowTextW, IsChild, KillTimer, SetTimer,
+    GetClientRect, GetWindowRect, GetWindowTextW, IsChild, KillTimer, SetTimer,
 };
 
 use crate::agent::{Phase, Status};
@@ -58,7 +67,6 @@ unsafe extern "system" {
     fn GdipCreatePath(mode: i32, path: *mut Gp) -> i32;
     fn GdipDeletePath(path: Gp) -> i32;
     fn GdipAddPathArc(path: Gp, x: f32, y: f32, w: f32, h: f32, start: f32, sweep: f32) -> i32;
-    fn GdipAddPathLine(path: Gp, x1: f32, y1: f32, x2: f32, y2: f32) -> i32;
     fn GdipAddPathEllipse(path: Gp, x: f32, y: f32, w: f32, h: f32) -> i32;
     fn GdipAddPathBezier(
         path: Gp,
@@ -74,7 +82,6 @@ unsafe extern "system" {
     fn GdipClosePathFigure(path: Gp) -> i32;
     fn GdipFillPath(graphics: Gp, brush: Gp, path: Gp) -> i32;
     fn GdipDrawPath(graphics: Gp, pen: Gp, path: Gp) -> i32;
-    fn GdipFillRectangle(graphics: Gp, brush: Gp, x: f32, y: f32, w: f32, h: f32) -> i32;
     fn GdipCreateSolidFill(color: u32, brush: *mut Gp) -> i32;
     fn GdipDeleteBrush(brush: Gp) -> i32;
     fn GdipCreatePen1(color: u32, width: f32, unit: i32, pen: *mut Gp) -> i32;
@@ -94,8 +101,13 @@ unsafe extern "system" {
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
     pub dark: bool,
-    pub bg_top: u32,
-    pub bg_bot: u32,
+    /// The scene behind the glass: a deep wall and four colour lights.
+    pub base: u32,
+    pub scene: [u32; 4],
+    /// Frosted glass: the tint colour and how much of the scene it hides
+    /// (85% white on light, 62% of dark grey on dark, as the kit's cards).
+    pub frost: u32,
+    pub frost_tint: f32,
     pub ink: u32,
     pub ink2: u32,
     pub ink3: u32,
@@ -105,48 +117,48 @@ pub struct Palette {
     pub ok: u32,
     pub warn: u32,
     pub bad: u32,
+    /// The frosted colour a native EDIT child sits on: the frosted glass
+    /// averaged over the pane, so the pane's rim fades into the EDIT.
     pub card: u32,
     pub field: u32,
-    pub line: u32,
-    pub sky: [u32; 4],
 }
 
 const LIGHT: Palette = Palette {
     dark: false,
-    bg_top: 0xF4F6FA,
-    bg_bot: 0xE6E9F0,
-    ink: 0x15171C,
-    ink2: 0x50555F,
-    ink3: 0x878C98,
+    base: 0xE9EEF9,
+    scene: [0x7CB8FF, 0xB79CFF, 0xFFC48C, 0xFF9DC2],
+    frost: 0xFFFFFF,
+    frost_tint: 0.85,
+    ink: 0x0E1118,
+    ink2: 0x485062,
+    ink3: 0x6C7385,
     accent: 0xFF6233,
     accent_hi: 0xFF8F61,
     accent_lo: 0xE34A1C,
-    ok: 0x1FA971,
-    warn: 0xF2A600,
+    ok: 0x16A36A,
+    warn: 0xE09600,
     bad: 0xE3365A,
-    card: 0xFFFFFF,
-    field: 0xFFFFFF,
-    line: 0xD8DBE2,
-    sky: [0xA9C6F2, 0xD3DCEF, 0xF8D9C2, 0xF6BE9E],
+    card: 0xFDF7F8,
+    field: 0xF3F7FF,
 };
 
 const DARK: Palette = Palette {
     dark: true,
-    bg_top: 0x20242F,
-    bg_bot: 0x12141A,
-    ink: 0xF3F4F7,
-    ink2: 0xB4B9C4,
-    ink3: 0x767C8A,
+    base: 0x060912,
+    scene: [0x2DD4F0, 0x8B5CF6, 0xEC4899, 0x2563EB],
+    frost: 0x282828,
+    frost_tint: 0.62,
+    ink: 0xF5F7FB,
+    ink2: 0xB9C1D2,
+    ink3: 0x97A0B4,
     accent: 0xFF6233,
     accent_hi: 0xFF9C73,
     accent_lo: 0xF0582B,
-    ok: 0x38C98B,
+    ok: 0x34D399,
     warn: 0xFFBB2E,
     bad: 0xFF5577,
-    card: 0x1A1D25,
-    field: 0x242833,
-    line: 0x3A3F4C,
-    sky: [0x121A33, 0x1E2747, 0x3B2E4A, 0x5A3542],
+    card: 0x362F53,
+    field: 0x284360,
 };
 
 pub fn argb(hex: u32, alpha: f32) -> u32 {
@@ -357,6 +369,362 @@ fn measure(hdc: HDC, text: &str, px: i32, weight: u16) -> i32 {
     rc.right - rc.left
 }
 
+// ---- Pixels ---------------------------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+struct Rgb {
+    r: f32,
+    g: f32,
+    b: f32,
+}
+
+const WHITE: Rgb = Rgb { r: 255.0, g: 255.0, b: 255.0 };
+const BLACK: Rgb = Rgb { r: 0.0, g: 0.0, b: 0.0 };
+
+impl Rgb {
+    fn of(hex: u32) -> Rgb {
+        Rgb {
+            r: ((hex >> 16) & 0xFF) as f32,
+            g: ((hex >> 8) & 0xFF) as f32,
+            b: (hex & 0xFF) as f32,
+        }
+    }
+
+    fn mix(self, other: Rgb, t: f32) -> Rgb {
+        let t = t.clamp(0.0, 1.0);
+        Rgb {
+            r: self.r + (other.r - self.r) * t,
+            g: self.g + (other.g - self.g) * t,
+            b: self.b + (other.b - self.b) * t,
+        }
+    }
+
+    fn saturate(self, k: f32) -> Rgb {
+        let l = 0.2126 * self.r + 0.7152 * self.g + 0.0722 * self.b;
+        Rgb {
+            r: (l + (self.r - l) * k).clamp(0.0, 255.0),
+            g: (l + (self.g - l) * k).clamp(0.0, 255.0),
+            b: (l + (self.b - l) * k).clamp(0.0, 255.0),
+        }
+    }
+}
+
+/// A 32-bit top-down DIB (BGRA in memory) we write pixel by pixel.
+struct Pixels {
+    bits: *mut u8,
+    w: i32,
+    h: i32,
+}
+
+impl Pixels {
+    /// SAFETY: `bits` points at `w` × `h` 32-bit pixels, 4 bytes apart.
+    unsafe fn new(bits: *mut c_void, w: i32, h: i32) -> Pixels {
+        Pixels { bits: bits as *mut u8, w: w.max(0), h: h.max(0) }
+    }
+
+    #[inline]
+    fn put(&mut self, x: i32, y: i32, c: Rgb) {
+        if x < 0 || y < 0 || x >= self.w || y >= self.h {
+            return;
+        }
+        let i = ((y * self.w + x) * 4) as usize;
+        unsafe {
+            *self.bits.add(i) = c.b.round().clamp(0.0, 255.0) as u8;
+            *self.bits.add(i + 1) = c.g.round().clamp(0.0, 255.0) as u8;
+            *self.bits.add(i + 2) = c.r.round().clamp(0.0, 255.0) as u8;
+            *self.bits.add(i + 3) = 0;
+        }
+    }
+
+    #[inline]
+    fn get(&self, x: i32, y: i32) -> Rgb {
+        if x < 0 || y < 0 || x >= self.w || y >= self.h {
+            return BLACK;
+        }
+        let i = ((y * self.w + x) * 4) as usize;
+        unsafe {
+            Rgb {
+                r: *self.bits.add(i + 2) as f32,
+                g: *self.bits.add(i + 1) as f32,
+                b: *self.bits.add(i) as f32,
+            }
+        }
+    }
+}
+
+/// A 32-bit top-down DIB selected into a memory DC; dropping frees it.
+struct Dib {
+    w: i32,
+    h: i32,
+    mem: HDC,
+    bmp: HBITMAP,
+    old: HGDIOBJ,
+    bits: *mut c_void,
+}
+
+impl Dib {
+    fn new(w: i32, h: i32) -> Option<Dib> {
+        if w < 1 || h < 1 {
+            return None;
+        }
+        unsafe {
+            let mem = CreateCompatibleDC(None);
+            if mem.0.is_null() {
+                return None;
+            }
+            let bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    biSizeImage: 0,
+                    biXPelsPerMeter: 0,
+                    biYPelsPerMeter: 0,
+                    biClrUsed: 0,
+                    biClrImportant: 0,
+                },
+                bmiColors: [windows::Win32::Graphics::Gdi::RGBQUAD::default()],
+            };
+            let mut bits: *mut c_void = null_mut();
+            let bmp = match CreateDIBSection(Some(mem), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
+                Ok(b) => b,
+                Err(_) => {
+                    let _ = DeleteDC(mem);
+                    return None;
+                }
+            };
+            let old = SelectObject(mem, HGDIOBJ(bmp.0));
+            Some(Dib { w, h, mem, bmp, old, bits })
+        }
+    }
+}
+
+impl Drop for Dib {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = SelectObject(self.mem, self.old);
+            let _ = DeleteObject(HGDIOBJ(self.bmp.0));
+            let _ = DeleteDC(self.mem);
+        }
+    }
+}
+
+// ---- The scene and the glass ------------------------------------------------------------------
+
+/// The four colour lights of the scene: centre x (of the width), centre y
+/// (of the height) and radius (of the width).
+const LIGHTS: [(f32, f32, f32); 4] = [
+    (0.175, 0.092, 0.3625),
+    (0.825, 0.079, 0.3375),
+    (0.875, 0.737, 0.375),
+    (0.2125, 0.803, 0.375),
+];
+
+/// The scene behind the glass at pixel (x, y) of a `w` × `h` window: a deep
+/// wall, four hard colour discs (the kit's wallpaper: colour the clear glass
+/// can bend) and a 35% scrim over them that keeps the text readable.
+fn scene(x: f32, y: f32, w: f32, h: f32, p: &Palette) -> Rgb {
+    let mut c = Rgb::of(p.base);
+    for (i, (fx, fy, fr)) in LIGHTS.iter().enumerate() {
+        let cx = fx * w;
+        let cy = fy * h;
+        let rad = fr * w;
+        let dx = x - cx;
+        let dy = y - cy;
+        let d2 = dx * dx + dy * dy;
+        let outer = rad + 0.5;
+        if d2 >= outer * outer {
+            continue;
+        }
+        let inner = (rad - 0.5).max(0.0);
+        let t = if d2 <= inner * inner { 1.0 } else { outer - d2.sqrt() };
+        c = c.mix(Rgb::of(p.scene[i]), t);
+    }
+    c.mix(if p.dark { BLACK } else { WHITE }, 0.35)
+}
+
+/// The scene as a frosted card sees it: 1.5 times as vivid, under the
+/// frost tint (white at 85% on light, dark grey at 62% on dark).
+fn frosted(x: f32, y: f32, w: f32, h: f32, p: &Palette) -> Rgb {
+    scene(x, y, w, h, p).saturate(1.5).mix(Rgb::of(p.frost), p.frost_tint)
+}
+
+/// Signed distance to a rounded rect (negative inside) and the outward
+/// normal of the nearest edge.
+fn sd_round(px: f32, py: f32, x: f32, y: f32, w: f32, h: f32, r: f32) -> (f32, f32, f32) {
+    let r = r.clamp(0.0, w.min(h) * 0.5);
+    let cx = x + w * 0.5;
+    let cy = y + h * 0.5;
+    let dx = (px - cx).abs() - (w * 0.5 - r);
+    let dy = (py - cy).abs() - (h * 0.5 - r);
+    let qx = dx.max(0.0);
+    let qy = dy.max(0.0);
+    let q = (qx * qx + qy * qy).sqrt();
+    let d = q + dx.max(dy).min(0.0) - r;
+    let sx = if px >= cx { 1.0 } else { -1.0 };
+    let sy = if py >= cy { 1.0 } else { -1.0 };
+    let (nx, ny) = if q > 0.0 {
+        (sx * qx / q, sy * qy / q)
+    } else if dx > dy {
+        (sx, 0.0)
+    } else {
+        (0.0, sy)
+    };
+    (d, nx, ny)
+}
+
+/// A soft shadow under a rounded pane: the pane shifted down by `dy`,
+/// darkening the scene over `blur` px.
+fn shadow_round(px: &mut Pixels, rect: RECT, radius: f32, dy: f32, blur: f32, alpha: f32) {
+    let x0 = rect.left as f32;
+    let y0 = rect.top as f32 + dy;
+    let w = (rect.right - rect.left) as f32;
+    let h = (rect.bottom - rect.top) as f32;
+    let from_x = ((x0 - blur).floor() as i32).max(0);
+    let from_y = ((y0 - blur).floor() as i32).max(0);
+    let to_x = ((x0 + w + blur).ceil() as i32).min(px.w);
+    let to_y = ((y0 + h + blur).ceil() as i32).min(px.h);
+    for y in from_y..to_y {
+        for x in from_x..to_x {
+            let (d, _, _) = sd_round(x as f32 + 0.5, y as f32 + 0.5, x0, y0, w, h, radius);
+            if d >= blur {
+                continue;
+            }
+            let t = 1.0 - (d.max(0.0) / blur);
+            let a = alpha * t * t;
+            let c = px.get(x, y);
+            px.put(x, y, c.mix(BLACK, a));
+        }
+    }
+}
+
+/// Which rim line a frosted pane draws: a card draws the kit's white line
+/// inside its rim on dark glass only; the input has a hairline on its edge.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rim {
+    Card,
+    Field,
+}
+
+/// A frosted pane (a glass card, the input): the scene, pulled towards its
+/// centre at the rim and frosted, fading into `flat` inside, where a native
+/// EDIT child (which paints that same colour) sits in step with the pane.
+/// `band` is where the frost ends, inside the EDIT's inset.
+#[allow(clippy::too_many_arguments)]
+fn frosted_pane(
+    px: &mut Pixels,
+    rect: RECT,
+    radius: f32,
+    band: f32,
+    flat: u32,
+    rim: Rim,
+    win: (i32, i32),
+    p: &Palette,
+    s: f32,
+) {
+    let x0 = rect.left as f32;
+    let y0 = rect.top as f32;
+    let w = (rect.right - rect.left) as f32;
+    let h = (rect.bottom - rect.top) as f32;
+    let (ww, wh) = (win.0 as f32, win.1 as f32);
+    let flat = Rgb::of(flat);
+    // The kit's card pulls what is behind it towards its centre by 6.5% of
+    // the viewport, fading fast close to the edge.
+    let bend = 0.065 * ww.min(wh);
+    let from_x = ((x0 - 1.0).floor() as i32).max(0);
+    let from_y = ((y0 - 1.0).floor() as i32).max(0);
+    let to_x = ((x0 + w + 1.0).ceil() as i32).min(px.w);
+    let to_y = ((y0 + h + 1.0).ceil() as i32).min(px.h);
+    for y in from_y..to_y {
+        for x in from_x..to_x {
+            let (d, nx, ny) = sd_round(x as f32 + 0.5, y as f32 + 0.5, x0, y0, w, h, radius);
+            if d > 0.5 {
+                continue;
+            }
+            let cov = (0.5 - d).clamp(0.0, 1.0);
+            let inside = (-d).max(0.0);
+            let t = (1.0 - inside / band).clamp(0.0, 1.0);
+            let mut c = flat;
+            if t > 0.0 {
+                let pull = bend * t.powi(6);
+                let fr = frosted(
+                    x as f32 + 0.5 + nx * pull,
+                    y as f32 + 0.5 + ny * pull,
+                    ww,
+                    wh,
+                    p,
+                );
+                c = c.mix(fr, t * t);
+            }
+            if p.dark {
+                // Dark glass: a white line at 45%, 0.95 px wide, just inside the rim.
+                let a = 0.45 * (1.0 - ((inside - 0.6 * s).abs() / (1.1 * s))).clamp(0.0, 1.0);
+                c = c.mix(WHITE, a);
+            } else if rim == Rim::Field {
+                // Light glass has no line on a card; an input has a dark hairline on its edge.
+                let a = 0.10 * (1.0 - (inside / (1.2 * s))).clamp(0.0, 1.0);
+                c = c.mix(BLACK, a);
+            }
+            if cov < 1.0 {
+                let bg = scene(x as f32 + 0.5, y as f32 + 0.5, ww, wh, p);
+                c = bg.mix(c, cov);
+            }
+            px.put(x, y, c);
+        }
+    }
+}
+
+/// A clear glass pill (the provider pills, the "First run" badge, the status
+/// pill): it bends the scene behind it at its rim, lets it through with a
+/// light tint, and adds the rim light and the shadow along the bottom.
+fn clear_pill(px: &mut Pixels, rect: RECT, win: (i32, i32), p: &Palette, s: f32) {
+    let x0 = rect.left as f32;
+    let y0 = rect.top as f32;
+    let w = (rect.right - rect.left) as f32;
+    let h = (rect.bottom - rect.top) as f32;
+    let (ww, wh) = (win.0 as f32, win.1 as f32);
+    let tint = if p.dark { 0.12 } else { 0.55 };
+    let from_x = ((x0 - 1.0).floor() as i32).max(0);
+    let from_y = ((y0 - 1.0).floor() as i32).max(0);
+    let to_x = ((x0 + w + 1.0).ceil() as i32).min(px.w);
+    let to_y = ((y0 + h + 1.0).ceil() as i32).min(px.h);
+    for y in from_y..to_y {
+        for x in from_x..to_x {
+            let (d, nx, ny) = sd_round(x as f32 + 0.5, y as f32 + 0.5, x0, y0, w, h, h * 0.5);
+            if d > 0.5 {
+                continue;
+            }
+            let cov = (0.5 - d).clamp(0.0, 1.0);
+            let inside = (-d).max(0.0);
+            let k = (1.0 - inside / (h * 0.5)).clamp(0.0, 1.0);
+            let shift = 7.0 * s * k * k * k;
+            let sc = scene(
+                x as f32 + 0.5 + nx * shift,
+                y as f32 + 0.5 + ny * shift,
+                ww,
+                wh,
+                p,
+            );
+            let mut c = sc.mix(WHITE, tint);
+            let lip = (1.0 - ((inside - 0.7 * s).abs() / (1.1 * s))).clamp(0.0, 1.0)
+                * (-ny).clamp(0.0, 1.0);
+            c = c.mix(WHITE, lip * (if p.dark { 0.55 } else { 0.85 }));
+            let shade = (1.0 - (inside / (7.0 * s))).clamp(0.0, 1.0) * ny.max(0.0);
+            c = c.mix(BLACK, shade * (if p.dark { 0.22 } else { 0.10 }));
+            let line = (1.0 - (inside / (1.2 * s))).clamp(0.0, 1.0);
+            c = c.mix(if p.dark { WHITE } else { BLACK }, line * (if p.dark { 0.20 } else { 0.10 }));
+            if cov < 1.0 {
+                let bg = scene(x as f32 + 0.5, y as f32 + 0.5, ww, wh, p);
+                c = bg.mix(c, cov);
+            }
+            px.put(x, y, c);
+        }
+    }
+}
+
 // ---- GDI+ shapes ----------------------------------------------------------------------------
 
 struct Gfx(Gp);
@@ -373,74 +741,6 @@ impl Gfx {
         Some(Gfx(g))
     }
 
-    fn fill_rect(&self, x: f32, y: f32, w: f32, h: f32, color: u32) {
-        unsafe {
-            let mut b: Gp = null_mut();
-            if GdipCreateSolidFill(color, &mut b) != 0 {
-                return;
-            }
-            let _ = GdipFillRectangle(self.0, b, x, y, w, h);
-            let _ = GdipDeleteBrush(b);
-        }
-    }
-
-    fn fill_rect_grad(&self, x: f32, y: f32, w: f32, h: f32, top: u32, bottom: u32) {
-        let Some(b) = self.line_brush(x + w * 0.5, y, x + w * 0.5, y + h, top, bottom) else {
-            return;
-        };
-        unsafe {
-            let _ = GdipFillRectangle(self.0, b, x, y, w, h);
-            let _ = GdipDeleteBrush(b);
-        }
-    }
-
-    fn line_brush(&self, x1: f32, y1: f32, x2: f32, y2: f32, c1: u32, c2: u32) -> Option<Gp> {
-        let p1 = PointF { x: x1, y: y1 };
-        let p2 = PointF { x: x2, y: y2 };
-        let mut b: Gp = null_mut();
-        // WrapModeTile extends the gradient along the line; every caller spans
-        // it exactly over the rect it fills.
-        let s = unsafe { GdipCreateLineBrush(&p1, &p2, c1, c2, 0, &mut b) };
-        if s == 0 && !b.is_null() { Some(b) } else { None }
-    }
-
-    fn round_path(&self, x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Gp> {
-        unsafe {
-            let mut p: Gp = null_mut();
-            if GdipCreatePath(0, &mut p) != 0 {
-                return None;
-            }
-            let r = r.min(w * 0.5).min(h * 0.5).max(0.0);
-            if r <= 0.5 {
-                GdipAddPathLine(p, x, y, x + w, y);
-                GdipAddPathLine(p, x + w, y, x + w, y + h);
-                GdipAddPathLine(p, x + w, y + h, x, y + h);
-                GdipClosePathFigure(p);
-                return Some(p);
-            }
-            let (x2, y2) = (x + w, y + h);
-            GdipAddPathArc(p, x, y, 2.0 * r, 2.0 * r, 180.0, 90.0);
-            GdipAddPathLine(p, x + r, y, x2 - r, y);
-            GdipAddPathArc(p, x2 - 2.0 * r, y, 2.0 * r, 2.0 * r, 270.0, 90.0);
-            GdipAddPathLine(p, x2, y + r, x2, y2 - r);
-            GdipAddPathArc(p, x2 - 2.0 * r, y2 - 2.0 * r, 2.0 * r, 2.0 * r, 0.0, 90.0);
-            GdipAddPathLine(p, x2 - r, y2, x + r, y2);
-            GdipAddPathArc(p, x, y2 - 2.0 * r, 2.0 * r, 2.0 * r, 90.0, 90.0);
-            GdipClosePathFigure(p);
-            Some(p)
-        }
-    }
-
-    fn stroke(&self, path: Gp, color: u32, width: f32) {
-        unsafe {
-            let mut pen: Gp = null_mut();
-            if GdipCreatePen1(color, width, 0, &mut pen) == 0 {
-                let _ = GdipDrawPath(self.0, pen, path);
-                let _ = GdipDeletePen(pen);
-            }
-        }
-    }
-
     fn fill(&self, path: Gp, color: u32) {
         unsafe {
             let mut b: Gp = null_mut();
@@ -451,44 +751,13 @@ impl Gfx {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn round(&self, x: f32, y: f32, w: f32, h: f32, r: f32, fill: Option<u32>, line: Option<(u32, f32)>) {
-        let Some(path) = self.round_path(x, y, w, h, r) else { return };
-        if let Some(c) = fill {
-            self.fill(path, c);
-        }
-        if let Some((c, width)) = line {
-            self.stroke(path, c, width);
-        }
+    fn stroke(&self, path: Gp, color: u32, width: f32) {
         unsafe {
-            let _ = GdipDeletePath(path);
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn round_grad(
-        &self,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        r: f32,
-        top: u32,
-        bottom: u32,
-        line: Option<(u32, f32)>,
-    ) {
-        let Some(path) = self.round_path(x, y, w, h, r) else { return };
-        if let Some(b) = self.line_brush(x + w * 0.5, y, x + w * 0.5, y + h, top, bottom) {
-            unsafe {
-                let _ = GdipFillPath(self.0, b, path);
-                let _ = GdipDeleteBrush(b);
+            let mut pen: Gp = null_mut();
+            if GdipCreatePen1(color, width, 0, &mut pen) == 0 {
+                let _ = GdipDrawPath(self.0, pen, path);
+                let _ = GdipDeletePen(pen);
             }
-        }
-        if let Some((c, width)) = line {
-            self.stroke(path, c, width);
-        }
-        unsafe {
-            let _ = GdipDeletePath(path);
         }
     }
 
@@ -516,16 +785,8 @@ impl Gfx {
         }
     }
 
-    /// A soft light behind the header: stacked translucent circles.
-    fn glow(&self, cx: f32, cy: f32, radius: f32, color: u32, strength: f32) {
-        let steps = 10;
-        for i in (1..=steps).rev() {
-            let t = i as f32 / steps as f32;
-            self.circle(cx, cy, radius * t, argb(color, strength * (1.0 - t) * 0.9 + strength * 0.12));
-        }
-    }
-
-    /// The Freefall droplet: orange liquid glass with a small highlight.
+    /// The Freefall droplet: orange liquid glass, with a shade at the belly,
+    /// a light rim and a specular highlight.
     fn droplet(&self, cx: f32, cy: f32, size: f32, p: &Palette) {
         let r = size * 0.34;
         let belly = cy + size * 0.10;
@@ -559,40 +820,32 @@ impl Gfx {
                 tip,
             );
             GdipClosePathFigure(path);
-            if let Some(b) = self.line_brush(
-                cx,
-                tip,
-                cx,
-                belly + r,
+            let top = PointF { x: cx, y: tip };
+            let bottom = PointF { x: cx, y: belly + r };
+            let mut b: Gp = null_mut();
+            if GdipCreateLineBrush(
+                &top,
+                &bottom,
                 argb(p.accent_hi, 1.0),
                 argb(p.accent_lo, 1.0),
-            ) {
+                0,
+                &mut b,
+            ) == 0
+            {
                 let _ = GdipFillPath(self.0, b, path);
                 let _ = GdipDeleteBrush(b);
             }
-            let _ = GdipDeletePath(path);
-        }
-        self.circle(cx - r * 0.34, belly - r * 0.30, r * 0.24, argb(0xFFFFFF, 0.42));
-    }
-
-    /// A frosted card. Its solid fill matches the Edit child inside it; a top
-    /// highlight and a hairline give the glass edge.
-    #[allow(clippy::too_many_arguments)]
-    fn card(&self, x: f32, y: f32, w: f32, h: f32, r: f32, fill: u32, p: &Palette) {
-        let Some(path) = self.round_path(x, y, w, h, r) else { return };
-        self.fill(path, fill);
-        let line = argb(if p.dark { 0xFFFFFF } else { 0x101318 }, if p.dark { 0.16 } else { 0.10 });
-        self.stroke(path, line, 1.0);
-        unsafe {
-            let _ = GdipDeletePath(path);
-            // A light inner edge along the top: the glass highlight.
-            let mut top: Gp = null_mut();
-            if GdipCreatePath(0, &mut top) == 0 {
-                GdipAddPathLine(top, x + r, y + 1.0, x + w - r, y + 1.0);
-                self.stroke(top, argb(0xFFFFFF, if p.dark { 0.22 } else { 0.85 }), 1.0);
-                let _ = GdipDeletePath(top);
+            let mut shade: Gp = null_mut();
+            if GdipCreatePath(0, &mut shade) == 0 {
+                GdipAddPathEllipse(shade, cx - r * 0.72, belly - r * 0.1, r * 1.44, r * 1.04);
+                self.fill(shade, argb(0x000000, 0.10));
+                let _ = GdipDeletePath(shade);
             }
+            self.stroke(path, argb(0xFFFFFF, 0.42), (1.1 * size / 60.0).max(1.0));
+            let _ = GdipDeletePath(path);
         }
+        self.circle(cx - r * 0.32, belly - r * 0.34, r * 0.26, argb(0xFFFFFF, 0.55));
+        self.circle(cx - r * 0.42, belly - r * 0.46, r * 0.11, argb(0xFFFFFF, 0.8));
     }
 }
 
@@ -636,19 +889,9 @@ struct Surface {
     w: i32,
     h: i32,
     dark: bool,
-    mem: HDC,
-    bmp: HBITMAP,
-    old: HGDIOBJ,
-}
-
-impl Drop for Surface {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = SelectObject(self.mem, self.old);
-            let _ = DeleteObject(HGDIOBJ(self.bmp.0));
-            let _ = DeleteDC(self.mem);
-        }
-    }
+    /// The status line the surface was painted with (the pill text).
+    status: Option<(Phase, String)>,
+    dib: Dib,
 }
 
 struct UiState {
@@ -844,47 +1087,73 @@ fn scaled(x: f32, y: f32, w: f32, h: f32, s: f32) -> RECT {
     }
 }
 
+fn inset(rect: RECT, by: i32) -> RECT {
+    RECT {
+        left: rect.left + by,
+        top: rect.top + by,
+        right: rect.right - by,
+        bottom: rect.bottom - by,
+    }
+}
+
+/// The frosted card of a dialog (logical units, scaled to the window).
+fn card_rect(kind: Kind, s: f32) -> Option<RECT> {
+    match kind {
+        Kind::Onboarding => Some(scaled(40.0, 364.0, 720.0, 312.0, s)),
+        Kind::Ask => Some(scaled(40.0, 160.0, 720.0, 364.0, s)),
+        Kind::Status => Some(scaled(40.0, 104.0, 720.0, 420.0, s)),
+        Kind::Tray => None,
+    }
+}
+
+/// The frosted input pill of the Ask window (logical units, scaled).
+fn input_pill(kind: Kind, s: f32) -> Option<RECT> {
+    if kind == Kind::Ask {
+        Some(scaled(40.0, 96.0, 600.0, 48.0, s))
+    } else {
+        None
+    }
+}
+
+/// The inset of the native EDIT child inside its frosted card: wider than
+/// the frost band, so the EDIT sits on the flat part of the pane.
+fn card_inset(s: f32) -> i32 {
+    (24.0 * s).round() as i32
+}
+
 /// The geometry of a dialog in logical units (96 dpi), scaled to the window.
 pub(crate) fn layout(kind: Kind, w: i32, _h: i32) -> Layout {
     let s = (w as f32 / 800.0).max(0.5);
+    let card = card_rect(kind, s);
+    let edit = card.map(|c| inset(c, card_inset(s))).unwrap_or_default();
     match kind {
         Kind::Onboarding => Layout {
             s,
-            edit: scaled(56.0, 376.0, 688.0, 268.0, s),
+            edit,
             input: None,
             buttons: vec![
-                (ONBOARD_QUIT, "Quit", scaled(40.0, 690.0, 88.0, 42.0, s), Look::Ghost),
-                (IDOK, "Continue", scaled(480.0, 690.0, 120.0, 42.0, s), Look::Glass),
-                (ONBOARD_DEMO, "Try Demo", scaled(612.0, 690.0, 148.0, 42.0, s), Look::Primary),
+                (ONBOARD_QUIT, "Quit", scaled(40.0, 688.0, 88.0, 48.0, s), Look::Ghost),
+                (IDOK, "Continue", scaled(468.0, 688.0, 128.0, 48.0, s), Look::Glass),
+                (ONBOARD_DEMO, "Try Demo", scaled(604.0, 688.0, 156.0, 48.0, s), Look::Primary),
             ],
         },
         Kind::Ask => Layout {
             s,
-            edit: scaled(56.0, 214.0, 688.0, 302.0, s),
-            input: Some(scaled(92.0, 110.0, 544.0, 32.0, s)),
+            edit,
+            input: Some(scaled(136.0, 104.0, 476.0, 32.0, s)),
             buttons: vec![
                 (IDCANCEL, "Close", scaled(664.0, 548.0, 96.0, 40.0, s), Look::Glass),
-                (IDOK, "Ask", scaled(652.0, 104.0, 96.0, 44.0, s), Look::Primary),
+                (IDOK, "Ask", scaled(648.0, 96.0, 112.0, 48.0, s), Look::Primary),
             ],
         },
         Kind::Status => Layout {
             s,
-            edit: scaled(56.0, 118.0, 688.0, 392.0, s),
+            edit,
             input: None,
             buttons: vec![(IDCANCEL, "Close", scaled(664.0, 548.0, 96.0, 40.0, s), Look::Glass)],
         },
         Kind::Tray => Layout { s, edit: RECT::default(), input: None, buttons: Vec::new() },
     }
-}
-
-fn body_top(kind: Kind, s: f32) -> f32 {
-    if kind == Kind::Onboarding { 210.0 * s } else { 0.0 }
-}
-
-fn bg_at(kind: Kind, s: f32, h: f32, y: f32, p: &Palette) -> u32 {
-    let top = body_top(kind, s);
-    let t = ((y - top) / (h - top).max(1.0)).clamp(0.0, 1.0);
-    lerp(argb(p.bg_top, 1.0), argb(p.bg_bot, 1.0), t)
 }
 
 fn phase_color(phase: Phase, p: &Palette) -> u32 {
@@ -896,88 +1165,22 @@ fn phase_color(phase: Phase, p: &Palette) -> u32 {
     }
 }
 
+fn status_line(st: &Status) -> &str {
+    if st.line.is_empty() { "Starting" } else { &st.line }
+}
+
 fn status_pill(w: i32, s: f32, hdc: HDC, text: &str, px: i32) -> (f32, RECT) {
     let tw = measure(hdc, text, px, 500) as f32;
     let pill_w = tw + 42.0 * s;
     let x = w as f32 - 40.0 * s - pill_w;
     let dot_x = x + 16.0 * s;
-    let rect = scaled(x / s, 30.0, pill_w / s, 28.0, s);
+    let rect = scaled(x / s, 29.0, pill_w / s, 30.0, s);
     (dot_x, rect)
 }
 
-/// Paint the static background into a fresh surface.
-fn paint_static(hdc: HDC, kind: Kind, w: i32, h: i32, s: f32, p: &Palette, status: Option<&Status>) {
-    let Some(g) = Gfx::new(hdc) else { return };
-    let (wf, hf) = (w as f32, h as f32);
-    g.fill_rect(0.0, 0.0, wf, hf, argb(p.bg_bot, 1.0));
-    match kind {
-        Kind::Onboarding => {
-            let hb = 210.0 * s;
-            g.fill_rect_grad(0.0, 0.0, wf, hb * 0.45, argb(p.sky[0], 1.0), argb(p.sky[1], 1.0));
-            g.fill_rect_grad(0.0, hb * 0.45, wf, hb * 0.35, argb(p.sky[1], 1.0), argb(p.sky[2], 1.0));
-            g.fill_rect_grad(0.0, hb * 0.80, wf, hb * 0.20, argb(p.sky[2], 1.0), argb(p.sky[3], 1.0));
-            g.fill_rect_grad(0.0, hb, wf, hf - hb, argb(p.bg_top, 1.0), argb(p.bg_bot, 1.0));
-            g.droplet(wf * 0.5, 142.0 * s, 62.0 * s, p);
-            hero_pills(&g, hdc, s, p);
-            g.droplet(56.0 * s, 250.0 * s, 23.0 * s, p);
-            draw_text(hdc, "Freefall", scaled(76.0, 236.0, 200.0, 28.0, s), (20.0 * s) as i32, 600, p.ink, 0);
-            let pw = measure(hdc, "First run", (12.0 * s) as i32, 500) as f32 + 26.0 * s;
-            let pr = scaled(760.0 - pw / s, 238.0, pw / s, 26.0, s);
-            g.round(
-                pr.left as f32,
-                pr.top as f32,
-                (pr.right - pr.left) as f32,
-                (pr.bottom - pr.top) as f32,
-                13.0 * s,
-                Some(argb(0xFFFFFF, if p.dark { 0.08 } else { 0.7 })),
-                Some((argb(if p.dark { 0xFFFFFF } else { 0x101318 }, if p.dark { 0.14 } else { 0.10 }), 1.0)),
-            );
-            draw_text(hdc, "First run", pr, (12.0 * s) as i32, 500, p.ink, DT_CENTER);
-            draw_text(hdc, "What Freefall shares", scaled(40.0, 286.0, 720.0, 42.0, s), (30.0 * s) as i32, 600, p.ink, 0);
-            draw_text(hdc, "Nothing leaves your PC until you choose.", scaled(40.0, 334.0, 720.0, 24.0, s), (15.0 * s) as i32, 400, p.ink2, 0);
-            g.card(40.0 * s, 360.0 * s, 720.0 * s, 300.0 * s, 16.0 * s, argb(p.card, 1.0), p);
-            draw_text(hdc, "Esc quits · Enter continues", scaled(152.0, 704.0, 400.0, 24.0, s), (12.0 * s) as i32, 400, p.ink3, 0);
-        }
-        Kind::Ask | Kind::Status => {
-            g.fill_rect_grad(0.0, 0.0, wf, hf, argb(p.bg_top, 1.0), argb(p.bg_bot, 1.0));
-            g.glow(80.0 * s, 20.0 * s, 320.0 * s, p.accent, if p.dark { 0.028 } else { 0.032 });
-            g.droplet(56.0 * s, 46.0 * s, 32.0 * s, p);
-            draw_text(hdc, "Freefall", scaled(78.0, 30.0, 240.0, 32.0, s), (21.0 * s) as i32, 600, p.ink, 0);
-            if let Some(st) = status {
-                let line = if st.line.is_empty() { "Starting".to_string() } else { st.line.clone() };
-                let px = (12.5 * s) as i32;
-                let (dot_x, pr) = status_pill(w, s, hdc, &line, px);
-                g.round(
-                    pr.left as f32,
-                    pr.top as f32,
-                    (pr.right - pr.left) as f32,
-                    (pr.bottom - pr.top) as f32,
-                    14.0 * s,
-                    Some(argb(0xFFFFFF, if p.dark { 0.07 } else { 0.72 })),
-                    Some((argb(if p.dark { 0xFFFFFF } else { 0x101318 }, if p.dark { 0.12 } else { 0.10 }), 1.0)),
-                );
-                g.circle(dot_x, 44.0 * s, 4.0 * s, argb(phase_color(st.phase, p), 1.0));
-                let text_rect = RECT { left: (dot_x + 12.0 * s) as i32, ..pr };
-                draw_text(hdc, &line, text_rect, px, 500, p.ink, 0);
-            }
-            if kind == Kind::Ask {
-                g.card(40.0 * s, 96.0 * s, 720.0 * s, 60.0 * s, 18.0 * s, argb(p.field, 1.0), p);
-                g.droplet(70.0 * s, 126.0 * s, 20.0 * s, p);
-                draw_text(hdc, "NOW", scaled(44.0, 176.0, 300.0, 20.0, s), (11.0 * s) as i32, 600, p.ink3, 0);
-                g.card(40.0 * s, 200.0 * s, 720.0 * s, 330.0 * s, 16.0 * s, argb(p.card, 1.0), p);
-                draw_text(hdc, "Esc closes · Enter asks", scaled(44.0, 566.0, 400.0, 24.0, s), (12.0 * s) as i32, 400, p.ink3, 0);
-            } else {
-                g.card(40.0 * s, 104.0 * s, 720.0 * s, 420.0 * s, 16.0 * s, argb(p.card, 1.0), p);
-                draw_text(hdc, "Esc closes", scaled(44.0, 566.0, 400.0, 24.0, s), (12.0 * s) as i32, 400, p.ink3, 0);
-            }
-        }
-        Kind::Tray => {}
-    }
-}
-
-fn hero_pills(g: &Gfx, hdc: HDC, s: f32, p: &Palette) {
-    let ink = if p.dark { 0xF3F4F7 } else { 0x15171C };
-    // Center x and y of each provider pill (logical): the first-run sky art.
+/// The provider pills of the first-run hero (centre x and y in logical
+/// units): clear glass over the scene.
+fn hero_pills(hdc: HDC, s: f32) -> Vec<(&'static str, RECT)> {
     let pills = [
         ("Local", 400.0, 34.0),
         ("OpenRouter", 168.0, 82.0),
@@ -986,30 +1189,130 @@ fn hero_pills(g: &Gfx, hdc: HDC, s: f32, p: &Palette) {
         ("Gemini", 600.0, 142.0),
     ];
     let px = (13.0 * s) as i32;
-    for (name, cx, cy) in pills {
-        let tw = measure(hdc, name, px, 600) as f32;
-        let w = tw + 30.0 * s;
-        let h = 30.0 * s;
-        let x = cx * s - w * 0.5;
-        let y = cy * s - h * 0.5;
-        g.round(
-            x,
-            y,
-            w,
-            h,
-            h * 0.5,
-            Some(argb(0xFFFFFF, if p.dark { 0.13 } else { 0.58 })),
-            Some((argb(0xFFFFFF, if p.dark { 0.10 } else { 0.5 }), 1.0)),
-        );
-        draw_text(
-            hdc,
-            name,
-            RECT { left: x as i32, top: y as i32, right: (x + w) as i32, bottom: (y + h) as i32 },
-            px,
-            600,
-            ink,
-            DT_CENTER,
-        );
+    pills
+        .into_iter()
+        .map(|(name, cx, cy)| {
+            let tw = measure(hdc, name, px, 600) as f32 / s;
+            let w = tw + 32.0;
+            let h = 32.0;
+            (name, scaled(cx - w * 0.5, cy - h * 0.5, w, h, s))
+        })
+        .collect()
+}
+
+/// The "First run" glass badge of the first-run wordmark row.
+fn first_run_pill(hdc: HDC, s: f32) -> RECT {
+    let tw = measure(hdc, "First run", (12.0 * s) as i32, 500) as f32 / s;
+    let w = tw + 28.0;
+    scaled(760.0 - w, 233.0, w, 26.0, s)
+}
+
+/// Paint the static glass of a window into a fresh surface: the scene, the
+/// shadows, the frosted panes, the clear pills, the droplets, then the text.
+#[allow(clippy::too_many_arguments)]
+fn paint_static(
+    dib: &Dib,
+    kind: Kind,
+    w: i32,
+    h: i32,
+    s: f32,
+    p: &Palette,
+    status: Option<&Status>,
+) {
+    let hdc = dib.mem;
+    let win = (w, h);
+    let (wf, hf) = (w as f32, h as f32);
+    let mut px = unsafe { Pixels::new(dib.bits, w, h) };
+    for y in 0..h {
+        for x in 0..w {
+            px.put(x, y, scene(x as f32 + 0.5, y as f32 + 0.5, wf, hf, p));
+        }
+    }
+    let deep = if p.dark { 0.30 } else { 0.12 };
+    let far = if p.dark { 0.26 } else { 0.10 };
+    match kind {
+        Kind::Onboarding => {
+            let card = card_rect(kind, s).unwrap_or_default();
+            let pills = hero_pills(hdc, s);
+            let badge = first_run_pill(hdc, s);
+            let l = layout(kind, w, h);
+            shadow_round(&mut px, card, 28.0 * s, 8.0 * s, 18.0 * s, deep);
+            shadow_round(&mut px, card, 28.0 * s, 18.0 * s, 40.0 * s, far);
+            shadow_round(&mut px, badge, 13.0 * s, 2.0 * s, 9.0 * s, deep);
+            for (_, r) in &pills {
+                shadow_round(&mut px, *r, 16.0 * s, 3.0 * s, 11.0 * s, deep);
+            }
+            for (_, _, r, look) in &l.buttons {
+                if *look != Look::Ghost {
+                    let radius = (r.bottom - r.top) as f32 * 0.5;
+                    shadow_round(&mut px, *r, radius, 4.0 * s, 14.0 * s, deep);
+                    shadow_round(&mut px, *r, radius, 9.0 * s, 28.0 * s, far);
+                }
+            }
+            for (_, r) in &pills {
+                clear_pill(&mut px, *r, win, p, s);
+            }
+            clear_pill(&mut px, badge, win, p, s);
+            frosted_pane(&mut px, card, 28.0 * s, 20.0 * s, p.card, Rim::Card, win, p, s);
+            if let Some(g) = Gfx::new(hdc) {
+                g.droplet(wf * 0.5, 138.0 * s, 60.0 * s, p);
+                g.droplet(56.0 * s, 246.0 * s, 24.0 * s, p);
+            }
+            for (name, r) in &pills {
+                draw_text(hdc, name, *r, (13.0 * s) as i32, 600, p.ink, DT_CENTER);
+            }
+            draw_text(hdc, "First run", badge, (12.0 * s) as i32, 500, p.ink, DT_CENTER);
+            draw_text(hdc, "Freefall", scaled(76.0, 232.0, 200.0, 28.0, s), (20.0 * s) as i32, 600, p.ink, 0);
+            draw_text(hdc, "What Freefall shares", scaled(40.0, 280.0, 720.0, 42.0, s), (30.0 * s) as i32, 600, p.ink, 0);
+            draw_text(hdc, "Nothing leaves your PC until you choose.", scaled(40.0, 326.0, 720.0, 24.0, s), (15.0 * s) as i32, 400, p.ink2, 0);
+            draw_text(hdc, "Esc quits · Enter continues", scaled(152.0, 700.0, 300.0, 24.0, s), (12.0 * s) as i32, 400, p.ink3, 0);
+        }
+        Kind::Ask | Kind::Status => {
+            let line = status.map(status_line).unwrap_or("Starting");
+            let px_small = (12.5 * s) as i32;
+            let (dot_x, pill) = status_pill(w, s, hdc, line, px_small);
+            let input = input_pill(kind, s);
+            let card = card_rect(kind, s).unwrap_or_default();
+            let l = layout(kind, w, h);
+            shadow_round(&mut px, card, 28.0 * s, 8.0 * s, 18.0 * s, deep);
+            shadow_round(&mut px, card, 28.0 * s, 18.0 * s, 40.0 * s, far);
+            shadow_round(&mut px, pill, 15.0 * s, 2.0 * s, 9.0 * s, deep);
+            if let Some(r) = input {
+                shadow_round(&mut px, r, 24.0 * s, 5.0 * s, 16.0 * s, deep);
+                shadow_round(&mut px, r, 24.0 * s, 12.0 * s, 32.0 * s, far);
+            }
+            for (_, _, r, look) in &l.buttons {
+                if *look != Look::Ghost {
+                    let radius = (r.bottom - r.top) as f32 * 0.5;
+                    shadow_round(&mut px, *r, radius, 4.0 * s, 14.0 * s, deep);
+                    shadow_round(&mut px, *r, radius, 9.0 * s, 28.0 * s, far);
+                }
+            }
+            clear_pill(&mut px, pill, win, p, s);
+            if let Some(r) = input {
+                frosted_pane(&mut px, r, 24.0 * s, 8.0 * s, p.field, Rim::Field, win, p, s);
+            }
+            frosted_pane(&mut px, card, 28.0 * s, 20.0 * s, p.card, Rim::Card, win, p, s);
+            if let Some(g) = Gfx::new(hdc) {
+                g.droplet(54.0 * s, 44.0 * s, 34.0 * s, p);
+                if let Some(st) = status {
+                    g.circle(dot_x, 44.0 * s, 4.0 * s, argb(phase_color(st.phase, p), 1.0));
+                }
+                if input.is_some() {
+                    g.droplet(62.0 * s, 120.0 * s, 22.0 * s, p);
+                }
+            }
+            draw_text(hdc, "Freefall", scaled(76.0, 26.0, 240.0, 36.0, s), (21.0 * s) as i32, 600, p.ink, 0);
+            let text_rect = RECT { left: (dot_x + 12.0 * s) as i32, ..pill };
+            draw_text(hdc, line, text_rect, px_small, 500, p.ink, 0);
+            if input.is_some() {
+                draw_text(hdc, "NOW", scaled(82.0, 108.0, 46.0, 24.0, s), (11.0 * s) as i32, 600, p.ink3, 0);
+                draw_text(hdc, "Esc closes · Enter asks", scaled(44.0, 556.0, 400.0, 24.0, s), (12.0 * s) as i32, 400, p.ink3, 0);
+            } else {
+                draw_text(hdc, "Esc closes", scaled(44.0, 556.0, 400.0, 24.0, s), (12.0 * s) as i32, 400, p.ink3, 0);
+            }
+        }
+        Kind::Tray => {}
     }
 }
 
@@ -1030,74 +1333,55 @@ pub(crate) fn paint(hwnd: HWND, kind: Kind, status: Option<&Status>) {
         let (w, h) = (rc.right - rc.left, rc.bottom - rc.top);
         let l = layout(kind, w, h);
         let s = l.s;
-        let need = UI.with(|u| {
+        let line = status.map(|st| (st.phase, status_line(st).to_string()));
+        let stale = UI.with(|u| {
             let u = u.borrow();
-            let key = hwnd.0 as isize;
-            let stale = match u.surfaces.get(&key) {
-                Some(sf) => sf.w != w || sf.h != h || sf.dark != p.dark,
+            match u.surfaces.get(&(hwnd.0 as isize)) {
+                Some(sf) => sf.w != w || sf.h != h || sf.dark != p.dark || sf.status != line,
                 None => true,
-            };
-            if !stale {
-                return None;
             }
-            if !u.started {
-                return Some(None);
-            }
-            let mem = CreateCompatibleDC(None);
-            let bmi = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: w,
-                    biHeight: -h,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    biSizeImage: 0,
-                    biXPelsPerMeter: 0,
-                    biYPelsPerMeter: 0,
-                    biClrUsed: 0,
-                    biClrImportant: 0,
-                },
-                bmiColors: [windows::Win32::Graphics::Gdi::RGBQUAD::default()],
-            };
-            let mut bits: *mut c_void = null_mut();
-            let bmp = match CreateDIBSection(Some(mem), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
-                Ok(b) => b,
-                Err(_) => {
-                    let _ = DeleteDC(mem);
-                    return Some(None);
-                }
-            };
-            let old = SelectObject(mem, HGDIOBJ(bmp.0));
-            Some(Some((mem, bmp, old)))
         });
-        if let Some(Some((mem, bmp, old))) = need {
-            paint_static(mem, kind, w, h, s, &p, status);
-            UI.with(|u| {
-                let mut u = u.borrow_mut();
-                u.surfaces.insert(hwnd.0 as isize, Surface { w, h, dark: p.dark, mem, bmp, old });
-            });
+        let mut fresh = false;
+        if stale {
+            let started = UI.with(|u| u.borrow().started);
+            if started {
+                if let Some(dib) = Dib::new(w, h) {
+                    paint_static(&dib, kind, w, h, s, &p, status);
+                    UI.with(|u| {
+                        let mut u = u.borrow_mut();
+                        u.surfaces.insert(
+                            hwnd.0 as isize,
+                            Surface { w, h, dark: p.dark, status: line, dib },
+                        );
+                    });
+                    fresh = true;
+                }
+            }
         }
         let blit = UI.with(|u| {
             let u = u.borrow();
-            u.surfaces.get(&(hwnd.0 as isize)).map(|sf| sf.mem)
+            u.surfaces.get(&(hwnd.0 as isize)).map(|sf| sf.dib.mem)
         });
         if let Some(mem) = blit {
-            let x = ps.rcPaint.left.max(0);
-            let y = ps.rcPaint.top.max(0);
-            let cw = (ps.rcPaint.right - x).min(w - x);
-            let ch = (ps.rcPaint.bottom - y).min(h - y);
-            if cw > 0 && ch > 0 {
-                let _ = BitBlt(hdc, x, y, cw, ch, Some(mem), x, y, SRCCOPY);
+            if fresh {
+                let _ = BitBlt(hdc, 0, 0, w, h, Some(mem), 0, 0, SRCCOPY);
+            } else {
+                let x = ps.rcPaint.left.max(0);
+                let y = ps.rcPaint.top.max(0);
+                let cw = (ps.rcPaint.right - x).min(w - x);
+                let ch = (ps.rcPaint.bottom - y).min(h - y);
+                if cw > 0 && ch > 0 {
+                    let _ = BitBlt(hdc, x, y, cw, ch, Some(mem), x, y, SRCCOPY);
+                }
             }
         }
         // The working pulse: only this small dot area repaints at 60 fps.
         if kind == Kind::Ask {
             if let Some(st) = status {
                 let active = matches!(st.phase, Phase::Starting | Phase::Running);
-                let line = if st.line.is_empty() { "Starting".to_string() } else { st.line.clone() };
+                let line = status_line(st);
                 let px = (12.5 * s) as i32;
-                let (dot_x, _) = status_pill(w, s, hdc, &line, px);
+                let (dot_x, _) = status_pill(w, s, hdc, line, px);
                 let cy = 44.0 * s;
                 let r = 14.0 * s;
                 let rect = RECT {
@@ -1131,17 +1415,142 @@ fn zero() -> Instant {
 const ODS_SELECTED: u32 = 1;
 const ODS_DISABLED: u32 = 4;
 const ODS_FOCUS: u32 = 0x10;
+/// The kit's focus ring (`#3291FF`).
+const FOCUS_RING: u32 = 0x3291FF;
 
-/// WM_DRAWITEM for one of the dialog's buttons. The glass behind the button is
-/// redrawn first (the window's own gradient), so a hover animation never
-/// shows a rectangle around the rounded pill.
+/// One glass button drawn per pixel over the scene: clear glass bends the
+/// scene behind it and tints it (white at 60% on light, 10% on dark), tinted
+/// glass takes the accent colour and adds light and shadow, and a ghost
+/// button is its label alone. Hover brightens and swells the pill, a press
+/// sinks it, and focus draws the kit's blue ring.
+#[allow(clippy::too_many_arguments)]
+fn button_glass(
+    px: &mut Pixels,
+    at: (f32, f32),
+    w: f32,
+    h: f32,
+    look: Look,
+    hover: f32,
+    pressed: bool,
+    disabled: bool,
+    focused: bool,
+    win: (i32, i32),
+    p: &Palette,
+    s: f32,
+) {
+    let (ax, ay) = at;
+    let (ww, wh) = (win.0 as f32, win.1 as f32);
+    // The pill sits 2 px inside its rect at rest and swells out on hover.
+    let grow = ((2.0 - 1.5 * hover) * s).max(0.0);
+    let x0 = ax + grow;
+    let y0 = ay + grow;
+    let pw = w - grow * 2.0;
+    let ph = h - grow * 2.0;
+    let radius = ph * 0.5;
+    for ly in 0..px.h {
+        for lx in 0..px.w {
+            let gx = ax + lx as f32 + 0.5;
+            let gy = ay + ly as f32 + 0.5;
+            let bg = scene(gx, gy, ww, wh, p);
+            let (d, nx, ny) = sd_round(gx, gy, x0, y0, pw, ph, radius);
+            if d > 0.5 {
+                px.put(lx, ly, bg);
+                continue;
+            }
+            let cov = (0.5 - d).clamp(0.0, 1.0);
+            let inside = (-d).max(0.0);
+            let mut c = match look {
+                Look::Ghost => {
+                    let a = (if p.dark { 0.09 } else { 0.08 }) * hover
+                        + if pressed { 0.05 } else { 0.0 };
+                    bg.mix(if p.dark { WHITE } else { BLACK }, a.min(0.2))
+                }
+                Look::Glass => {
+                    let k = (1.0 - inside / (ph * 0.5)).clamp(0.0, 1.0);
+                    let shift = 7.0 * s * k * k * k;
+                    let sc = scene(gx + nx * shift, gy + ny * shift, ww, wh, p);
+                    let tint = if p.dark { 0.10 + 0.05 * hover } else { 0.60 + 0.05 * hover };
+                    let mut g = sc.mix(WHITE, tint);
+                    if pressed {
+                        g = g.mix(BLACK, if p.dark { 0.10 } else { 0.06 });
+                    }
+                    let lip = (1.0 - ((inside - 0.75 * s).abs() / (1.15 * s))).clamp(0.0, 1.0)
+                        * (-ny).clamp(0.0, 1.0);
+                    g = g.mix(WHITE, lip * (if p.dark { 0.50 } else { 0.80 }));
+                    let ex = (gx - (x0 + pw * 0.5)) / (pw * 0.42);
+                    let ey = (gy - (y0 + ph * 0.20)) / (ph * 0.30);
+                    let sp = (1.0 - (ex * ex + ey * ey)).clamp(0.0, 1.0);
+                    g = g.mix(WHITE, sp * sp * (if p.dark { 0.10 } else { 0.16 }) * (1.0 + 0.6 * hover));
+                    let shade = (1.0 - (inside / (8.0 * s))).clamp(0.0, 1.0) * ny.max(0.0);
+                    g = g.mix(BLACK, shade * (if p.dark { 0.28 } else { 0.12 }));
+                    let line = (1.0 - (inside / (1.2 * s))).clamp(0.0, 1.0);
+                    g = g.mix(if p.dark { WHITE } else { BLACK }, line * (if p.dark { 0.16 } else { 0.10 }));
+                    g
+                }
+                Look::Primary => {
+                    let top = Rgb::of(p.accent_hi);
+                    let bottom = Rgb::of(p.accent_lo);
+                    let u = ((gy - y0) / ph).clamp(0.0, 1.0);
+                    let u = if pressed { (u + 0.35).min(1.0) } else { u };
+                    let mut g = top.mix(bottom, u);
+                    if hover > 0.0 && !pressed {
+                        g = g.mix(WHITE, 0.07 * hover);
+                    }
+                    let ex = (gx - (x0 + pw * 0.5)) / (pw * 0.40);
+                    let ey = (gy - (y0 + ph * 0.16)) / (ph * 0.34);
+                    let sp = (1.0 - (ex * ex + ey * ey)).clamp(0.0, 1.0);
+                    g = g.mix(WHITE, sp * sp * (0.18 + 0.10 * hover));
+                    let lip = (1.0 - ((inside - 0.75 * s).abs() / (1.15 * s))).clamp(0.0, 1.0)
+                        * (-ny).clamp(0.0, 1.0);
+                    g = g.mix(WHITE, lip * 0.45);
+                    let shade = (1.0 - (inside / (10.0 * s))).clamp(0.0, 1.0) * ny.max(0.0);
+                    g = g.mix(BLACK, shade * 0.24);
+                    // Tinted glass keeps a little of the scene behind it.
+                    g.mix(bg, 0.05)
+                }
+            };
+            if focused {
+                let ring = (1.0 - ((inside - 3.0 * s).abs() / (1.0 * s))).clamp(0.0, 1.0);
+                c = c.mix(Rgb::of(FOCUS_RING), ring);
+            }
+            if disabled {
+                c = bg.mix(c, 0.4);
+            }
+            if cov < 1.0 {
+                c = bg.mix(c, cov);
+            }
+            px.put(lx, ly, c);
+        }
+    }
+}
+
+fn look_of(kind: Kind, caption: &str) -> Look {
+    match kind {
+        Kind::Onboarding => match caption {
+            "Try Demo" => Look::Primary,
+            "Quit" => Look::Ghost,
+            _ => Look::Glass,
+        },
+        Kind::Ask => match caption {
+            "Ask" => Look::Primary,
+            _ => Look::Glass,
+        },
+        _ => Look::Glass,
+    }
+}
+
+/// WM_DRAWITEM for one of the dialog's buttons: the scene and the glass
+/// pill behind the button are painted into a small DIB, blitted to the
+/// item's DC, and the caption is drawn over them.
 pub(crate) fn draw_button(dialog: HWND, kind: Kind, dis: &DRAWITEMSTRUCT) {
     let hwnd = dis.hwndItem;
     let hdc = dis.hDC;
     let p = palette();
     let rc = dis.rcItem;
-    let (x, y) = (rc.left as f32, rc.top as f32);
     let (w, h) = ((rc.right - rc.left) as f32, (rc.bottom - rc.top) as f32);
+    if w < 1.0 || h < 1.0 {
+        return;
+    }
     let mut wr = RECT::default();
     let _ = unsafe { GetClientRect(dialog, &mut wr) };
     let s = ((wr.right as f32) / 800.0).max(0.5);
@@ -1150,105 +1559,44 @@ pub(crate) fn draw_button(dialog: HWND, kind: Kind, dis: &DRAWITEMSTRUCT) {
     let disabled = (dis.itemState.0 & ODS_DISABLED) != 0;
     let focused = (dis.itemState.0 & ODS_FOCUS) != 0;
     let caption = caption_of(hwnd);
-    let look = match kind {
-        Kind::Onboarding => match caption.as_str() {
-            "Try Demo" => Look::Primary,
-            "Quit" => Look::Ghost,
-            _ => Look::Glass,
-        },
-        Kind::Ask => match caption.as_str() {
-            "Ask" => Look::Primary,
-            _ => Look::Glass,
-        },
-        _ => Look::Glass,
+    let look = look_of(kind, &caption);
+    // Where the button sits in the dialog's client area, whichever
+    // coordinates the item's DC uses on this Windows build.
+    let mut br = RECT::default();
+    let _ = unsafe { GetWindowRect(hwnd, &mut br) };
+    let mut at = POINT { x: br.left, y: br.top };
+    let _ = unsafe { ScreenToClient(dialog, &mut at) };
+    let Some(dib) = Dib::new(w as i32, h as i32) else { return };
+    let mut px = unsafe { Pixels::new(dib.bits, dib.w, dib.h) };
+    button_glass(
+        &mut px,
+        (at.x as f32, at.y as f32),
+        w,
+        h,
+        look,
+        hover,
+        pressed,
+        disabled,
+        focused,
+        (wr.right, wr.bottom),
+        &p,
+        s,
+    );
+    unsafe {
+        let _ = BitBlt(hdc, rc.left, rc.top, dib.w, dib.h, Some(dib.mem), 0, 0, SRCCOPY);
+    }
+    let px_font = if h / s >= 46.0 { (15.0 * s) as i32 } else { (14.0 * s) as i32 };
+    let ink = match look {
+        Look::Primary => 0xFFFFFF,
+        Look::Glass => p.ink,
+        Look::Ghost => lerp(p.ink2, p.ink, hover),
     };
-    let alpha = if disabled { 0.45 } else { 1.0 };
-    let radius = 12.0 * s;
-    let Some(g) = Gfx::new(hdc) else { return };
-    // Erase the button rect with the dialog's gradient behind it.
-    let bg1 = bg_at(kind, s, wr.bottom as f32, y, &p);
-    let bg2 = bg_at(kind, s, wr.bottom as f32, y + h, &p);
-    g.fill_rect_grad(x, y, w, h, bg1, bg2);
-    let px = ((h / s / 3.1).clamp(12.0, 15.0) * s) as i32;
-    match look {
-        Look::Primary => {
-            let hi = if p.dark { lerp(p.accent_hi, 0xFFFFFF, 0.08 * hover) } else { p.accent_hi };
-            let lo = if p.dark { lerp(p.accent_lo, 0x000000, 0.08 * hover) } else { p.accent_lo };
-            let top = argb(hi, alpha);
-            let bottom = argb(if pressed { lerp(hi, lo, 0.55) } else { lo }, alpha);
-            g.round(x, y + 1.5 * s, w, h, radius, Some(argb(0x000000, 0.18 * alpha)), None);
-            g.round_grad(x, y, w, h, radius, top, bottom, Some((argb(0xFFFFFF, 0.28 * alpha), 1.0 * s)));
-            if hover > 0.01 && !pressed {
-                g.round(
-                    x + 1.5 * s,
-                    y + 1.5 * s,
-                    w - 3.0 * s,
-                    h - 3.0 * s,
-                    radius - 1.5 * s,
-                    Some(argb(0xFFFFFF, 0.08 * hover * alpha)),
-                    None,
-                );
-            }
-            if pressed {
-                g.round(
-                    x + 1.5 * s,
-                    y + 1.5 * s,
-                    w - 3.0 * s,
-                    h - 3.0 * s,
-                    radius - 1.5 * s,
-                    Some(argb(0x000000, 0.10 * alpha)),
-                    None,
-                );
-            }
-            draw_text(hdc, &caption, rc, px, 600, argb(0xFFFFFF, alpha), DT_CENTER);
-        }
-        Look::Glass => {
-            let fill = if p.dark {
-                argb(0xFFFFFF, (0.08 + 0.06 * hover) * alpha)
-            } else {
-                argb(0xFFFFFF, 0.88 * alpha)
-            };
-            let line = argb(
-                if p.dark { 0xFFFFFF } else { 0x101318 },
-                (if p.dark { 0.16 } else { 0.12 }) * alpha,
-            );
-            g.round(x, y + 1.0 * s, w, h, radius, Some(argb(0x000000, if p.dark { 0.20 } else { 0.06 } * alpha)), None);
-            g.round(x, y, w, h, radius, Some(fill), Some((line, 1.0 * s)));
-            if pressed {
-                g.round(
-                    x + 1.0 * s,
-                    y + 1.0 * s,
-                    w - 2.0 * s,
-                    h - 2.0 * s,
-                    radius - 1.0 * s,
-                    Some(argb(0x000000, 0.10 * alpha)),
-                    None,
-                );
-            }
-            draw_text(hdc, &caption, rc, px, 600, argb(p.ink, alpha), DT_CENTER);
-        }
-        Look::Ghost => {
-            if hover > 0.01 {
-                g.round(x, y, w, h, radius, Some(argb(if p.dark { 0xFFFFFF } else { 0x000000 }, 0.08 * hover * alpha)), None);
-            }
-            if pressed {
-                g.round(x, y, w, h, radius, Some(argb(0x000000, 0.08 * alpha)), None);
-            }
-            draw_text(hdc, &caption, rc, px, 500, argb(p.ink2, alpha), DT_CENTER);
-        }
-    }
-    if focused && !disabled {
-        let inset = 2.5 * s;
-        g.round(
-            x + inset,
-            y + inset,
-            w - inset * 2.0,
-            h - inset * 2.0,
-            radius - inset,
-            None,
-            Some((argb(p.accent_hi, 0.9), 1.6 * s)),
-        );
-    }
+    let ink = if disabled {
+        lerp(ink, if p.dark { 0x20243A } else { 0xE6E8EF }, 0.55)
+    } else {
+        ink
+    };
+    draw_text(hdc, &caption, rc, px_font, 600, ink, DT_CENTER);
 }
 
 fn caption_of(hwnd: HWND) -> String {
@@ -1296,5 +1644,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_rounded_distance_measures_the_glass_edge() {
+        let (d, _, _) = sd_round(50.0, 24.0, 0.0, 0.0, 100.0, 48.0, 24.0);
+        assert!((d + 24.0).abs() < 0.01, "middle of the pill: {d}");
+        let (d, _, ny) = sd_round(50.0, 47.0, 0.0, 0.0, 100.0, 48.0, 24.0);
+        assert!(d < 0.0 && d > -2.0, "near the bottom edge: {d}");
+        assert!(ny > 0.9, "the normal points out of the bottom: {ny}");
+        let (d, _, _) = sd_round(50.0, -2.0, 0.0, 0.0, 100.0, 48.0, 24.0);
+        assert!(d > 0.0, "outside the pill: {d}");
     }
 }

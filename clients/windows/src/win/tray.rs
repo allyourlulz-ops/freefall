@@ -965,6 +965,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
 
     // The dialogs: glass controls, custom paint, drag by the header.
     if kind != Kind::Tray {
+        // Every pixel of a dialog is painted into its cached glass.
+        if msg == WM_ERASEBKGND {
+            return LRESULT(1);
+        }
         if msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORSTATIC {
             let p = ui::palette();
             let hdc = HDC(wparam.0 as *mut c_void);
