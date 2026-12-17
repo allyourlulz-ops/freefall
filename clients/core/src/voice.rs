@@ -408,7 +408,10 @@ impl SpeechModels {
             return;
         }
         for m in LOCAL_SPEECH_MODELS {
-            if !self.states.contains_key(m.id) {
+            if matches!(
+                self.state(m.id),
+                SpeechModelState::Checking | SpeechModelState::Unavailable
+            ) {
                 self.states.insert(m.id.to_string(), SpeechModelState::Missing);
             }
         }
