@@ -666,6 +666,33 @@ protocol on a loopback port the tray app adds for that run
 does not need the .NET UI Automation client-side providers. The machine
 needs the WebView2 Evergreen runtime (here 159.0.4402.55).
 
+The proof passed again on the MSI with the Live preview (sha256
+`0CF6E6ECBD43A868C407391C4B3715A45DED63CF2936ACF87D3266B5AD27E4A3`): the
+onboarding Voice page showed **Gemini Live** and **OpenAI Realtime** with the
+Live note, and the Demo's Ask page showed the **Live** row with **Sharing:
+Stays on this PC** and **Microphone: off**; clicking the Live switch turned
+it on (**Mic on**, **fixture · 1 fps**, **Live: fixture · 1 fps**,
+**Microphone: on (Live)**), clicking it again turned it off and closed the
+microphone, and clicking it once more reconnected Live before turning it off
+again, through the same eight steps. On that PC the core tests (44 unit tests
+including the voice module, 6 brain, 40 session and 3 spec tests), the 93
+Windows library tests (the Live provider settings, the worker's refusal
+while local-only speech is on and while the disclosure does not cover the
+Live company, the voice settings round trip and the speech-model command
+arguments), clippy with warnings denied, rustfmt, the UI typecheck and ruff
+all passed; pytest on the new Windows and bench tests passed (37 tests; the
+11 proxy tests in `tests/test_live.py` need `python-socks`, which the
+development Python on that PC does not have, while the MSI's brain ships
+python-socks 3.2.2). `freefall bench live` also ran on Windows through the
+Windows fixture and `freefall-windows.exe --stay`, three runs of each mode
+with the scripted models (`--planner fake:fixture --live-provider
+fake:windows-fixture`): 3/3 (100%) verified in both modes, with Live at
+847 ms median speech end to first action (p95 848) and 1668 ms to verified
+(planner 223 and 416 ms), a 947 ms capture to model response (planner 79 ms)
+and 405 ms model response to input posted (planner 166 ms), 41.8 frames to
+the model per minute (planner 37.0), and the frame guard checked 17 Live
+and 9 planner frames with none held or blocked.
+
 Still first tested on a real desktop by `FREEFALL_WINDOWS_E2E=1` (the
 `windows-latest` CI job): capture (monitor and per-window, the first-frame
 wait, resize handling), the WIC JPEG settings, the UIA cache request and
