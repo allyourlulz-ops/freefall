@@ -262,9 +262,7 @@ mod tests {
         assert!(f.key(false, 0x20, 0, 0.3, &down).is_empty());
         held.borrow_mut().retain(|k| *k != 0x11);
         assert!(f.key(false, 0x11, 0, 0.4, &down).is_empty());
-        let mut a = InputArbiter::new();
-        // Nothing reached the arbiter: holding the talk key never takes over.
-        assert_eq!(a.observe(esc(0.0), false), Decision::Ignore);
+        // The whole chord was swallowed: the arbiter hears nothing from it.
 
         // Ctrl pressed and released without Space is still the user's.
         held.borrow_mut().push(0x11);

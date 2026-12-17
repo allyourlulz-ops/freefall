@@ -21,7 +21,7 @@ use freefall_client_core::backend::Speech;
 use freefall_client_core::voice::CLOUD_VOICES;
 use windows::Win32::Foundation::WAIT_OBJECT_0;
 use windows::Win32::Media::Audio::{
-    CALLBACK_NULL, HWAVEOUT, MMSYSERR_NOERROR, WAVEFORMATEX, WAVEHDR, WAVE_FORMAT_PCM, WAVE_MAPPER, WHDR_DONE,
+    CALLBACK_NULL, HWAVEOUT, WAVEFORMATEX, WAVEHDR, WAVE_FORMAT_PCM, WAVE_MAPPER, WHDR_DONE,
     waveOutClose, waveOutOpen, waveOutPrepareHeader, waveOutReset, waveOutUnprepareHeader, waveOutWrite,
 };
 use windows::Win32::Media::Speech::{
@@ -39,6 +39,8 @@ use windows::core::{PCWSTR, PSTR};
 use crate::tray::{Settings, TEST_REPLY_TEXT, VoiceEngine};
 
 const SAMPLE_RATE: u32 = 24_000;
+/// The WinMM success code (mmsyserr.h).
+const MMSYSERR_NOERROR: u32 = 0;
 /// 100 ms of PCM16 at 24 kHz: the pieces the cloud voice streams to the
 /// player (the same as the macOS client).
 const CHUNK_BYTES: usize = 4_800;
@@ -57,9 +59,9 @@ enum Job {
 }
 
 enum CloudMsg {
-    Chunk { gen: u64, pcm: Vec<u8> },
-    Done { gen: u64 },
-    Failed { gen: u64 },
+    Chunk { generation: u64, pcm: Vec<u8> },
+    Done { generation: u64 },
+    Failed { generation: u64 },
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -101,7 +103,7 @@ impl WinSpeech {
                     key: None,
                     sapi: None,
                     sapi_voice: String::new(),
-                    gen: 0,
+                    generation: 0,
                     cloud_cancel: None,
                     cloud_active: false,
                     cloud_played: false,
@@ -205,7 +207,7 @@ struct Worker {
     key: Option<String>,
     sapi: Option<ISpVoice>,
     sapi_voice: String,
-    gen: u64,
+    generation: u64,
     cloud_cancel: Option<Arc<AtomicBool>>,
     cloud_active: bool,
     cloud_played: bool,
@@ -287,7 +289,7 @@ impl Worker {
             } else {
                 "alloy".to_string()
             };
-            let gen = self.gen;
+            let generation = self.generation;
             let cancel = Arc::new(AtomicBool::new(false));
             self.cloud_cancel = Some(Arc::clone(&cancel));
             self.cloud_active = true;
@@ -297,7 +299,7 @@ impl Worker {
             // At most 4000 characters, as the macOS client sends.
             let input: String = text.chars().take(4000).collect();
             let spawned = thread::Builder::new().name("freefall-tts".into()).spawn(move || {
-                cloud_fetch(gen, &tx, &cancel, &key, &voice, &input);
+                cloud_fetch(generation, &tx, &cancel, &key, &voice, &input);
             });
             if spawned.is_err() {
                 self.cloud_active = false;
@@ -314,8 +316,8 @@ impl Worker {
     fn drain_cloud(&mut self) {
         while let Ok(msg) = self.cloud_rx.try_recv() {
             match msg {
-                CloudMsg::Chunk { gen, pcm } => {
-                    if gen != self.gen || !self.cloud_active {
+                CloudMsg::Chunk { generation, pcm } => {
+                    if generation != self.generation || !self.cloud_active {
                         continue;
                     }
                     if self.player.is_none() {
@@ -327,13 +329,13 @@ impl Worker {
                         self.cloud_played = true;
                     }
                 }
-                CloudMsg::Done { gen } => {
-                    if gen == self.gen {
+                CloudMsg::Done { generation } => {
+                    if generation == self.generation {
                         self.cloud_active = false;
                     }
                 }
-                CloudMsg::Failed { gen } => {
-                    if gen == self.gen {
+                CloudMsg::Failed { generation } => {
+                    if generation == self.generation {
                         let played = self.cloud_played;
                         let text = self.cloud_text.clone();
                         self.cloud_active = false;
@@ -389,7 +391,7 @@ impl Worker {
         if let Some(cancel) = self.cloud_cancel.take() {
             cancel.store(true, Ordering::SeqCst);
         }
-        self.gen += 1;
+        self.generation += 1;
         self.cloud_active = false;
         self.cloud_played = false;
         self.cloud_text.clear();
@@ -451,17 +453,17 @@ impl Drop for WinHttpHandle {
     }
 }
 
-fn cloud_fetch(gen: u64, tx: &Sender<CloudMsg>, cancel: &AtomicBool, key: &str, voice: &str, text: &str) {
-    if cloud_stream(tx, gen, cancel, key, voice, text).is_err() && !cancel.load(Ordering::SeqCst) {
-        let _ = tx.send(CloudMsg::Failed { gen });
+fn cloud_fetch(generation: u64, tx: &Sender<CloudMsg>, cancel: &AtomicBool, key: &str, voice: &str, text: &str) {
+    if cloud_stream(tx, generation, cancel, key, voice, text).is_err() && !cancel.load(Ordering::SeqCst) {
+        let _ = tx.send(CloudMsg::Failed { generation });
     } else if !cancel.load(Ordering::SeqCst) {
-        let _ = tx.send(CloudMsg::Done { gen });
+        let _ = tx.send(CloudMsg::Done { generation });
     }
 }
 
 fn cloud_stream(
     tx: &Sender<CloudMsg>,
-    gen: u64,
+    generation: u64,
     cancel: &AtomicBool,
     key: &str,
     voice: &str,
@@ -582,7 +584,7 @@ fn cloud_stream(
                 return Ok(());
             }
             let piece: Vec<u8> = pending.drain(..CHUNK_BYTES).collect();
-            if tx.send(CloudMsg::Chunk { gen, pcm: piece }).is_err() {
+            if tx.send(CloudMsg::Chunk { generation, pcm: piece }).is_err() {
                 return Ok(());
             }
         }
@@ -591,7 +593,7 @@ fn cloud_stream(
     let even = pending.len() - pending.len() % 2;
     if even > 0 && !cancel.load(Ordering::SeqCst) {
         let piece: Vec<u8> = pending[..even].to_vec();
-        let _ = tx.send(CloudMsg::Chunk { gen, pcm: piece });
+        let _ = tx.send(CloudMsg::Chunk { generation, pcm: piece });
     }
     Ok(())
 }

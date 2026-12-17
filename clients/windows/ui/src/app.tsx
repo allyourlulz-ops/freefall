@@ -13,10 +13,33 @@ type Status = {
   summary: string
   mode?: string
   confirm?: { summary: string; remaining_s: number } | null
+  listening?: boolean
+  talk_key?: string
+  voice_note?: string | null
 }
 type ProviderInfo = { name: string; vendor: string; key: string | null; model: string; hint: string }
 type DeciderInfo = { name: string; spec: string; key: string | null; note: string }
 type Disclosure = { recipients: string[]; text: string; unaccepted: string[]; newLine: string | null }
+type SpeechModelInfo = {
+  id: string
+  name: string
+  size: string
+  note: string
+  recommended: boolean
+  state: 'checking' | 'unavailable' | 'missing' | 'ready' | 'downloading' | 'failed'
+  progress?: number
+  error?: string
+  removalError?: string
+}
+type SpeechInfo = {
+  available: boolean
+  needsRuntime: boolean
+  working: string | null
+  removing: string | null
+  models: SpeechModelInfo[]
+}
+type TalkKeyOption = { id: string; label: string }
+type VoiceOption = { id: string; name: string }
 type OnboardingInfo = {
   providers: ProviderInfo[]
   deciders: DeciderInfo[]
@@ -27,6 +50,15 @@ type OnboardingInfo = {
   decider: string
   stt: string
   voice: boolean
+  talk_key?: string
+  talk_keys?: TalkKeyOption[]
+  microphone?: string
+  microphones?: string[]
+  voice_engine?: string
+  voice_name?: string
+  voices?: VoiceOption[]
+  cloud_voices?: string[]
+  speech?: SpeechInfo
   tunnel: string
   tunnelSaved?: boolean
   display?: number
@@ -62,6 +94,8 @@ type Received = {
   checks?: CheckReport
   checksError?: string
   keySaved?: KeySaved
+  speech?: SpeechInfo
+  speechInstalled?: string
   error?: string
 }
 
@@ -216,6 +250,15 @@ function ConfirmBar({ confirm }: { confirm?: Status['confirm'] }) {
 
 const TABS = ['Agent', 'What is sent', 'Permissions', 'Voice']
 const PAGES = ['Agent', 'What is sent', 'Permissions', 'Voice', 'Practice, optional']
+const DEFAULT_TALK_KEYS: TalkKeyOption[] = [
+  { id: 'ctrl+space', label: 'Ctrl+Space' },
+  { id: 'ctrl+shift+space', label: 'Ctrl+Shift+Space' },
+  { id: 'alt+space', label: 'Alt+Space' },
+  { id: 'ctrl+alt+space', label: 'Ctrl+Alt+Space' },
+  { id: 'f8', label: 'F8' },
+  { id: 'f9', label: 'F9' },
+]
+const DEFAULT_CLOUD_VOICES = ['alloy', 'ash', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer']
 
 // The input modes, as on macOS: the demo is always a dry run; Drive moves
 // the real pointer and keyboard, so it stays off until Allow Drive mode is on.
@@ -313,6 +356,11 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
   const [decider, setDecider] = useState(info?.decider ?? 'local')
   const [stt, setStt] = useState(info?.stt ?? '')
   const [voice, setVoice] = useState(info?.voice ?? false)
+  const [talkKey, setTalkKey] = useState(info?.talk_key ?? 'ctrl+space')
+  const [microphone, setMicrophone] = useState(info?.microphone ?? '')
+  const [voiceEngine, setVoiceEngine] = useState(info?.voice_engine ?? 'system')
+  const [voiceName, setVoiceName] = useState(info?.voice_name ?? '')
+  const [speech, setSpeech] = useState<SpeechInfo | undefined>(info?.speech)
   const [tunnel, setTunnel] = useState(info?.tunnel ?? '')
   const [tunnelToken, setTunnelToken] = useState('')
   const [tunnelSaved, setTunnelSaved] = useState(Boolean(info?.tunnelSaved))
@@ -348,6 +396,11 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
     setDecider(info.decider)
     setStt(info.stt)
     setVoice(info.voice)
+    setTalkKey(info.talk_key ?? 'ctrl+space')
+    setMicrophone(info.microphone ?? '')
+    setVoiceEngine(info.voice_engine ?? 'system')
+    setVoiceName(info.voice_name ?? '')
+    setSpeech(info.speech)
     setTunnel(info.tunnel)
     setTunnelSaved(Boolean(info.tunnelSaved))
     setDisplay(info.display ?? 1)
@@ -363,7 +416,7 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
     setKeysSaved(info.keysSaved)
   }, [info])
 
-  const checkKey = `${provider}|${model}|${decider}|${stt}|${voice ? 1 : 0}|${display}|${privateApp}|${mode}|${drive ? 1 : 0}|${confirm ? 1 : 0}|${countdown}|${pointerSpeed}|${drawings ? 1 : 0}|${drawingsVisible ? 1 : 0}`
+  const checkKey = `${provider}|${model}|${decider}|${stt}|${voice ? 1 : 0}|${talkKey}|${microphone}|${voiceEngine}|${voiceName}|${display}|${privateApp}|${mode}|${drive ? 1 : 0}|${confirm ? 1 : 0}|${countdown}|${pointerSpeed}|${drawings ? 1 : 0}|${drawingsVisible ? 1 : 0}`
   const checkKeyRef = useRef(checkKey)
   checkKeyRef.current = checkKey
 
@@ -382,6 +435,10 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
           decider,
           stt,
           voice,
+          talk_key: talkKey,
+          microphone,
+          voice_engine: voiceEngine,
+          voice_name: voiceName,
           display,
           private: privateApp,
           mode,
@@ -426,12 +483,23 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
         }
       }
       if (message.error !== undefined) setError(message.error)
+      if (message.speech) setSpeech(message.speech)
+      if (message.speechInstalled) {
+        // A download that finished ready becomes the model to use.
+        setStt(message.speechInstalled)
+        setTick((n) => n + 1)
+      }
     }
     listeners.add(onMessage)
     return () => {
       listeners.delete(onMessage)
     }
   }, [])
+
+  // Read what speech models are on disk each time the Voice page opens.
+  useEffect(() => {
+    if (page === 3 && info) post({ type: 'speech', action: 'status' })
+  }, [page, info])
 
   const disclosure = checks?.disclosure
   const fresh = !checking && Boolean(disclosure)
@@ -529,6 +597,10 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
       decider,
       stt,
       voice,
+      talk_key: talkKey,
+      microphone,
+      voice_engine: voiceEngine,
+      voice_name: voiceName,
       tunnel,
       display,
       private: privateApp,
@@ -588,6 +660,19 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
     ['OpenAI', 280, 142],
     ['Gemini', 600, 142],
   ]
+
+  const talkKeys = info?.talk_keys?.length ? info.talk_keys : DEFAULT_TALK_KEYS
+  const talkKeyLabel = talkKeys.find((k) => k.id === talkKey)?.label ?? 'Ctrl+Space'
+  const microphones = info?.microphones ?? []
+  const voices = info?.voices ?? []
+  const cloudVoices = info?.cloud_voices?.length ? info.cloud_voices : DEFAULT_CLOUD_VOICES
+  const speechModels = speech?.models ?? []
+  const isLocalStt = stt === 'whisper-local' || speechModels.some((m) => m.id === stt)
+  const cloudSpeech = !isLocalStt
+  const removeSpeechModel = (id: string) => {
+    if (stt === id) setStt('')
+    post({ type: 'speech', action: 'remove', model: id })
+  }
 
   return (
     <Stage height={760}>
@@ -1086,46 +1171,290 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
 
           {page === 3 ? (
             <div className="flex flex-col gap-3">
-              <button
-                type="button"
-                role="switch"
-                aria-checked={voice}
-                onClick={() => setVoice((on) => !on)}
-                className="flex w-full items-center justify-between rounded-xl border border-black/10 bg-white/50 px-4 py-3 text-left dark:border-white/10 dark:bg-white/5"
-              >
-                <span className="flex flex-col">
-                  <span className="text-[13.5px] font-semibold text-(--ink)">Also speak replies</span>
-                  <span className="text-[12px] leading-4 text-(--ink-2)">
-                    Off by default. Answers are always written on screen; this reads them out loud too.
-                  </span>
-                </span>
-                <span
-                  aria-hidden
-                  className={`relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors ${
-                    voice ? 'bg-[#FF6233]' : 'bg-black/20 dark:bg-white/20'
-                  }`}
-                >
-                  <motion.span
-                    animate={{ x: voice ? 16 : 0 }}
-                    transition={reduce ? { duration: 0 } : KNOB}
-                    className="absolute top-[2px] left-[2px] size-[18px] rounded-full bg-white"
-                  />
-                </span>
-              </button>
-              <p className="text-[12.5px] leading-5 text-(--ink-2)">
-                {voice
-                  ? 'Answers are read out loud on this PC when a reply finishes. Spoken replies need no key.'
-                  : 'Answers stay written on screen.'}
-              </p>
-              <div className="flex flex-col gap-1">
+              <div className="flex flex-col gap-1.5">
+                <h2 className="text-[14px] font-semibold text-(--ink)">Hold to talk</h2>
+                <div className="flex flex-wrap gap-1.5">
+                  {talkKeys.map((k) => (
+                    <button key={k.id} type="button" onClick={() => setTalkKey(k.id)} className={pillClass(talkKey === k.id)}>
+                      {k.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11.5px] leading-4 text-(--ink-3)">
+                  Hold {talkKeyLabel} in any app to talk. Releasing sends the pointer for spoken instant commands; Esc
+                  stops spoken replies and clears drawings. Typed Ask stays available alongside it.
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <h2 className="text-[14px] font-semibold text-(--ink)">Microphone</h2>
+                <div className="flex flex-wrap gap-1.5">
+                  <button type="button" onClick={() => setMicrophone('')} className={pillClass(microphone === '')}>
+                    System default
+                  </button>
+                  {microphones.map((m) => (
+                    <button key={m} type="button" onClick={() => setMicrophone(m)} className={pillClass(microphone === m)}>
+                      {m}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11.5px] leading-4 text-(--ink-3)">
+                  {microphone
+                    ? `Uses ${microphone} when it is connected, else the system default.`
+                    : 'Uses the system default microphone.'}{' '}
+                  When access is blocked or no microphone opens, Freefall says why in Ask and typed Ask keeps working.
+                </p>
+                <div>
+                  <GlassButton size="sm" onClick={() => post({ type: 'openMicSettings' })}>
+                    Open microphone settings
+                  </GlassButton>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
                 <h2 className="text-[14px] font-semibold text-(--ink)">Speech to text</h2>
-                <div className="rounded-xl border border-black/10 bg-white/50 px-4 py-2.5 dark:border-white/10 dark:bg-white/5">
-                  <div className="text-[13px] font-semibold text-(--ink)">Push to talk</div>
-                  <div className="text-[12px] leading-4 text-(--ink-2)">
-                    Hold to talk arrives with the Voice milestone; typed Ask works today. Speech to text stays on the
-                    cloud you agreed to ({stt || 'the brain default'}), never to a new company.
+                {speech && !speech.available ? (
+                  <p className="text-[12px] leading-4 text-(--ink-2)">
+                    On-device speech needs Python 3.12 or 3.13 in this brain. You can still use the cloud, or set it up
+                    later.
+                  </p>
+                ) : speech?.needsRuntime ? (
+                  <p className="text-[12px] leading-4 text-(--ink-2)">
+                    On-device speech is not part of this brain. Reinstall Freefall to include it. You can still use the
+                    cloud.
+                  </p>
+                ) : null}
+                <div className="rounded-xl border border-black/10 bg-white/50 px-3 dark:border-white/10 dark:bg-white/5">
+                  {speechModels.map((m) => {
+                    const inUse = stt === m.id && m.state === 'ready'
+                    const busy = speech?.working != null || speech?.removing != null
+                    const disabled = busy || Boolean(speech?.needsRuntime) || speech?.available === false
+                    return (
+                      <div
+                        key={m.id}
+                        className="flex items-center gap-2 border-b border-black/10 py-2 dark:border-white/10"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[13px] font-semibold text-(--ink)">
+                            {m.name}{' '}
+                            <span className="font-normal text-(--ink-2)">
+                              {m.recommended ? `Recommended · ${m.size}` : m.size}
+                            </span>
+                            {inUse ? (
+                              <span className="ml-2 text-[11.5px] font-semibold text-[#0E7A50] dark:text-[#5CE0A8]">
+                                In use
+                              </span>
+                            ) : null}
+                          </div>
+                          {m.state === 'downloading' ? (
+                            <div className="flex items-center gap-2">
+                              <span className="h-[6px] w-[150px] shrink-0 overflow-hidden rounded-full bg-black/10 dark:bg-white/15">
+                                <span
+                                  className="block h-full rounded-full bg-[#FF6233]"
+                                  style={{ width: `${Math.round((m.progress ?? 0) * 100)}%` }}
+                                />
+                              </span>
+                              <span className="text-[12px] text-(--ink-2)">
+                                Downloading {Math.round((m.progress ?? 0) * 100)}%
+                              </span>
+                            </div>
+                          ) : m.state === 'failed' ? (
+                            <div className="text-[12px] leading-4 text-[#E3365A] dark:text-[#FF5577]">
+                              {m.error ?? 'The speech model could not be installed.'}
+                            </div>
+                          ) : (
+                            <div className="text-[12px] leading-4 text-(--ink-2)">{m.note}</div>
+                          )}
+                          {m.removalError ? (
+                            <div className="text-[12px] leading-4 text-[#E3365A] dark:text-[#FF5577]">
+                              {m.removalError}
+                            </div>
+                          ) : null}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {m.state === 'missing' || m.state === 'failed' ? (
+                            <GlassButton
+                              size="sm"
+                              disabled={disabled}
+                              onClick={() => post({ type: 'speech', action: 'install', model: m.id })}
+                            >
+                              {m.state === 'failed' ? 'Try again' : 'Download'}
+                            </GlassButton>
+                          ) : m.state === 'downloading' ? (
+                            <GlassButton size="sm" onClick={() => post({ type: 'speechCancel' })}>
+                              Cancel
+                            </GlassButton>
+                          ) : m.state === 'ready' ? (
+                            <>
+                              {!inUse ? (
+                                <GlassButton size="sm" onClick={() => setStt(m.id)}>
+                                  Use
+                                </GlassButton>
+                              ) : null}
+                              <GlassButton size="sm" disabled={busy} onClick={() => removeSpeechModel(m.id)}>
+                                Remove
+                              </GlassButton>
+                            </>
+                          ) : m.state === 'checking' && speech?.available && !speech?.needsRuntime ? (
+                            <span className="text-[12px] text-(--ink-3)">Checking…</span>
+                          ) : null}
+                        </div>
+                      </div>
+                    )
+                  })}
+                  <div className="flex items-center gap-2 border-b border-black/10 py-2 dark:border-white/10">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] font-semibold text-(--ink)">
+                        Whisper on this PC
+                        {stt === 'whisper-local' ? (
+                          <span className="ml-2 text-[11.5px] font-semibold text-[#0E7A50] dark:text-[#5CE0A8]">
+                            In use
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="text-[12px] leading-4 text-(--ink-2)">
+                        No download. Uses a Whisper server on this PC at 127.0.0.1:8178; your voice stays on this PC.
+                      </div>
+                    </div>
+                    {stt !== 'whisper-local' ? (
+                      <GlassButton size="sm" onClick={() => setStt('whisper-local')}>
+                        Use
+                      </GlassButton>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center gap-2 py-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] font-semibold text-(--ink)">
+                        Cloud
+                        {cloudSpeech ? (
+                          <span className="ml-2 text-[11.5px] font-semibold text-[#0E7A50] dark:text-[#5CE0A8]">
+                            In use
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="text-[12px] leading-4 text-(--ink-2)">
+                        No download. Your voice goes with your request, to the companies you agreed to.
+                      </div>
+                    </div>
+                    {!cloudSpeech ? (
+                      <GlassButton size="sm" onClick={() => setStt('')}>
+                        Use
+                      </GlassButton>
+                    ) : null}
                   </div>
                 </div>
+                <p className="text-[11.5px] leading-4 text-(--ink-3)">
+                  {stt === ''
+                    ? 'Nothing downloads until you pick a model. You can continue without one and pick it later in Set up… > Voice.'
+                    : isLocalStt
+                      ? 'Your voice stays on this PC. The text of what you say still goes to your model.'
+                      : 'Speech to text runs where your cloud choice sends it, never to a new company.'}
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={voice}
+                  onClick={() => setVoice((on) => !on)}
+                  className="flex w-full items-center justify-between rounded-xl border border-black/10 bg-white/50 px-4 py-3 text-left dark:border-white/10 dark:bg-white/5"
+                >
+                  <span className="flex flex-col">
+                    <span className="text-[13.5px] font-semibold text-(--ink)">Also speak replies</span>
+                    <span className="text-[12px] leading-4 text-(--ink-2)">
+                      Off by default. Answers are always written on screen; this reads them out loud too.
+                    </span>
+                  </span>
+                  <span
+                    aria-hidden
+                    className={`relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors ${
+                      voice ? 'bg-[#FF6233]' : 'bg-black/20 dark:bg-white/20'
+                    }`}
+                  >
+                    <motion.span
+                      animate={{ x: voice ? 16 : 0 }}
+                      transition={reduce ? { duration: 0 } : KNOB}
+                      className="absolute top-[2px] left-[2px] size-[18px] rounded-full bg-white"
+                    />
+                  </span>
+                </button>
+                {voice ? (
+                  <>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVoiceEngine('system')
+                          setVoiceName('')
+                        }}
+                        className={pillClass(voiceEngine === 'system')}
+                      >
+                        On this PC
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVoiceEngine('openai')
+                          setVoiceName('')
+                        }}
+                        className={pillClass(voiceEngine === 'openai')}
+                      >
+                        OpenAI
+                      </button>
+                      <GlassButton
+                        size="sm"
+                        onClick={() => post({ type: 'testVoice', voice_engine: voiceEngine, voice_name: voiceName })}
+                      >
+                        Play a test reply
+                      </GlassButton>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {voiceEngine === 'system' ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setVoiceName('')}
+                            className={pillClass(voiceName === '')}
+                          >
+                            System default
+                          </button>
+                          {voices.map((v) => (
+                            <button
+                              key={v.id}
+                              type="button"
+                              onClick={() => setVoiceName(v.id)}
+                              className={pillClass(voiceName === v.id)}
+                            >
+                              {v.name}
+                            </button>
+                          ))}
+                        </>
+                      ) : (
+                        cloudVoices.map((name) => (
+                          <button
+                            key={name}
+                            type="button"
+                            onClick={() => setVoiceName(name)}
+                            className={pillClass((voiceName || 'alloy') === name)}
+                          >
+                            {name[0].toUpperCase() + name.slice(1)}
+                          </button>
+                        ))
+                      )}
+                    </div>
+                    <p className="text-[12px] leading-4 text-(--ink-2)">
+                      {voiceEngine === 'system'
+                        ? 'Spoken on this PC. Nothing leaves it.'
+                        : keysSaved.includes('OPENAI_API_KEY')
+                          ? "Each reply's text goes to OpenAI."
+                          : 'Needs an OpenAI key. Until then it speaks on this PC.'}
+                    </p>
+                  </>
+                ) : null}
+                <p className="text-[11.5px] leading-4 text-(--ink-3)">
+                  The talk key silences a spoken reply at once, and so does Esc. Spoken replies need no key on this PC.
+                </p>
               </div>
             </div>
           ) : null}
@@ -1264,9 +1593,21 @@ function Ask({ status }: { status?: Status }) {
             Ask
           </GlassButton>
         </div>
-        <Summary status={status} className="mx-10 mt-4 flex-1" />
+        <div
+          className={`mt-2 flex h-[18px] shrink-0 items-center px-10 text-[12px] leading-4 ${
+            status?.voice_note ? 'text-[#E3365A] dark:text-[#FF5577]' : 'text-(--ink-3)'
+          }`}
+          role="status"
+        >
+          {status?.voice_note ?? ''}
+        </div>
+        <Summary status={status} className="mx-10 mt-3 flex-1" />
         <footer className="flex h-[72px] shrink-0 items-center justify-between px-10 pb-8">
-          <span className="text-[12px] leading-4 text-(--ink-3)">Esc closes · Enter asks</span>
+          <span className="text-[12px] leading-4 text-(--ink-3)">
+            {status?.listening
+              ? 'Listening… release to send'
+              : `Hold ${status?.talk_key ?? 'Ctrl+Space'} to talk · Esc closes · Enter asks`}
+          </span>
           <GlassButton size="md" className="w-[96px]" onClick={() => post({ type: 'close' })}>
             Close
           </GlassButton>

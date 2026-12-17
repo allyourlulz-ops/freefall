@@ -16,7 +16,7 @@ use freefall_client_core::backend::AudioInput;
 use freefall_client_core::voice::AudioStartError;
 use windows::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
 use windows::Win32::Media::Audio::{
-    CALLBACK_NULL, HWAVEIN, MMSYSERR_NOERROR, WAVEFORMATEX, WAVEHDR, WAVEINCAPSW, WAVE_FORMAT_PCM, WAVE_MAPPER,
+    CALLBACK_NULL, HWAVEIN, WAVEFORMATEX, WAVEHDR, WAVEINCAPSW, WAVE_FORMAT_PCM, WAVE_MAPPER,
     WHDR_DONE, waveInAddBuffer, waveInClose, waveInGetDevCapsW, waveInGetNumDevs, waveInOpen, waveInPrepareHeader,
     waveInReset, waveInStart, waveInStop, waveInUnprepareHeader,
 };
@@ -37,6 +37,8 @@ const BITS: u16 = 16;
 /// 40 ms at 24 kHz mono 16-bit.
 const BUFFER_BYTES: usize = 1920;
 const BUFFERS: usize = 4;
+/// The WinMM success code (mmsyserr.h).
+const MMSYSERR_NOERROR: u32 = 0;
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
@@ -194,7 +196,7 @@ pub fn open_microphone_settings() {
 pub fn talk_held(key: TalkKey) -> bool {
     key.held(|vk| {
         // SAFETY: GetAsyncKeyState only reads key state.
-        unsafe { GetAsyncKeyState(vk as i32) } < 0
+        unsafe { GetAsyncKeyState(vk as i32) < 0 }
     })
 }
 

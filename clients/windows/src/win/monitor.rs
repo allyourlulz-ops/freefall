@@ -57,7 +57,7 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
                 && let Ok(mut filter) = filter.lock()
             {
                 // SAFETY: GetAsyncKeyState only reads key state.
-                let events = filter.key(down, vk, extra, t, &|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0);
+                let events = filter.key(down, vk, extra, t, &|vk| unsafe { GetAsyncKeyState(vk as i32) < 0 });
                 for e in events {
                     forward(Some(e));
                 }
