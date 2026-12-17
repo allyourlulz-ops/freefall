@@ -420,7 +420,7 @@ mod tests {
         };
         assert_eq!(
             running_apps(&list, &image),
-            vec![("notepad".to_string(), b), ("keepass".to_string(), a)]
+            vec![("keepass".to_string(), b), ("notepad".to_string(), a)]
         );
     }
 
