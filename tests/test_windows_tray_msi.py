@@ -406,7 +406,13 @@ def test_windows_voice_push_to_talk_spoken_replies_and_speech_models():
     spec = (ROOT / "protocol/freefall-protocol.v1.json").read_text(encoding="utf-8")
     assert '"InputAudioEnd"' in spec and '"pointer"' in spec
     backend = (ROOT / "clients/core/src/backend.rs").read_text(encoding="utf-8")
-    for needle in ["pub trait Speech", "pub trait AudioInput", "pub struct NoSpeech", "pub struct NoAudio", "pub mic_level"]:
+    for needle in [
+        "pub trait Speech",
+        "pub trait AudioInput",
+        "pub struct NoSpeech",
+        "pub struct NoAudio",
+        "pub mic_level",
+    ]:
         assert needle in backend, needle
     session = (ROOT / "clients/core/src/session.rs").read_text(encoding="utf-8")
     for needle in [
@@ -488,7 +494,14 @@ def test_windows_voice_push_to_talk_spoken_replies_and_speech_models():
     ]:
         assert needle in wtray, needle
     web = (ROOT / "clients/windows/src/win/web.rs").read_text(encoding="utf-8")
-    for needle in ['"listening"', '"talk_key"', '"voice_note"', '"cloud_voices"', "speech.snapshot_json()", "pub(crate) fn speech"]:
+    for needle in [
+        '"listening"',
+        '"talk_key"',
+        '"voice_note"',
+        '"cloud_voices"',
+        "speech.snapshot_json()",
+        "pub(crate) fn speech",
+    ]:
         assert needle in web, needle
     app = (ROOT / "clients/windows/ui/src/app.tsx").read_text(encoding="utf-8")
     for needle in [

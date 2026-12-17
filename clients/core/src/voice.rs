@@ -380,6 +380,9 @@ impl SpeechModels {
     pub fn apply_status_line(&mut self, line: &str) {
         if line == "unavailable" {
             self.available = false;
+            for m in LOCAL_SPEECH_MODELS {
+                self.states.insert(m.id.to_string(), SpeechModelState::Unavailable);
+            }
         } else if line == "needs-runtime" {
             self.needs_runtime = true;
         } else if let Some((id, state)) = speech_model_status(line) {
@@ -788,7 +791,7 @@ mod tests {
         let mut s = SpeechModels::default();
         s.end_status(true, &["unavailable".into()]);
         assert!(!s.available);
-        assert_eq!(s.snapshot_json()["models"][0]["state"], json!("checking"));
+        assert_eq!(s.snapshot_json()["models"][0]["state"], json!("unavailable"));
         // A later status that lists models means on-device speech works.
         s.end_status(true, &["parakeet:v3 missing".into()]);
         assert!(s.available);

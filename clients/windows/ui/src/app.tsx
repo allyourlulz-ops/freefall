@@ -1297,6 +1297,8 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
                             </>
                           ) : m.state === 'checking' && speech?.available && !speech?.needsRuntime ? (
                             <span className="text-[12px] text-(--ink-3)">Checking…</span>
+                          ) : m.state === 'unavailable' ? (
+                            <span className="text-[12px] text-(--ink-3)">Unavailable</span>
                           ) : null}
                         </div>
                       </div>
