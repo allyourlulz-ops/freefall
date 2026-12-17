@@ -53,9 +53,12 @@ try {
 Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\freefall-windows.exe") -Destination (Join-Path $Stage "bin")
 Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\freefall-tray.exe") -Destination (Join-Path $Stage "bin")
 # The tray's Inter typeface (SIL OFL): bin\fonts\Inter-*.otf next to the exe.
+# -LiteralPath and a filter: a checkout whose path holds [ ] would otherwise
+# be read as a wildcard and nothing would be copied.
 $Fonts = Join-Path $Stage "bin\fonts"
 New-Item -ItemType Directory -Force -Path $Fonts | Out-Null
-Copy-Item -Path (Join-Path $Here "fonts\Inter-*.otf") -Destination $Fonts
+Get-ChildItem -LiteralPath (Join-Path $Here "fonts") -Filter "Inter-*.otf" |
+  Copy-Item -Destination $Fonts
 Copy-Item -LiteralPath (Join-Path $Here "fonts\OFL.txt") -Destination $Fonts
 
 Write-Host "2/5 tray UI (React, Tailwind and the Liquid Glass kit)"
@@ -76,7 +79,8 @@ try {
 }
 $UiStage = Join-Path $Stage "bin\ui"
 New-Item -ItemType Directory -Force -Path $UiStage | Out-Null
-Copy-Item -Path (Join-Path $Ui "dist\*") -Destination $UiStage -Recurse -Force
+Get-ChildItem -LiteralPath (Join-Path $Ui "dist") |
+  Copy-Item -Destination $UiStage -Recurse -Force
 if (-not (Test-Path -LiteralPath (Join-Path $UiStage "index.html"))) {
   throw "the tray UI was not built (clients\windows\ui\dist\index.html is missing)"
 }
