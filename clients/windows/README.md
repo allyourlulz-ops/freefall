@@ -593,7 +593,26 @@ again, through the same eight steps. On that PC the core tests (38 unit
 tests including the draw module, 6 brain, 30 session and 3 spec tests), the
 85 Windows library tests (the drawing settings round trip and the
 password-field rect mapping), clippy with warnings denied, rustfmt, the UI
-typecheck and the pytest and ruff checks all passed. The proof
+typecheck and the pytest and ruff checks all passed. The proof passed again
+on the MSI with voice, push to talk and spoken replies (sha256
+`451A0E8A296E75C0E27A3D87FCFA5E879155BB0A6F2254DA89AA81938011B30F`): the
+onboarding Voice page showed **Hold to talk** (**Ctrl+Space**), **Microphone**
+(**System default**) with **Open microphone settings**, **Speech to text**
+with **Parakeet v3**, **Canary 180M Flash**, **Whisper Small**,
+**Whisper Turbo**, **Whisper on this PC** and **Cloud**, the on-device
+models reading their state from the bundled brain's `speech-model status`
+(Download when missing), and **Also speak replies** off by default; turning
+replies on showed **On this PC**, **OpenAI** and **Play a test reply**
+(clicked, one sample line spoken by the on-device voice), choosing **OpenAI**
+listed the cloud voices (**Alloy** … **Shimmer**) with its key note, and
+turning replies off again hid them, through the same eight steps. On that
+PC the core tests (44 unit tests including the voice module, 6 brain, 36
+session and 3 spec tests), the 89 Windows library tests (the voice settings
+round trip, the speech-model command arguments, the talk-key chord filter
+and the status voice note), clippy with warnings denied, rustfmt, the UI
+typecheck and the pytest and ruff checks all passed. The MSI's brain ships
+the `local-stt` extra (onnxruntime 1.23.2, onnx-asr 0.13.0, numpy 2.5.5)
+and the build imports them before packaging. The proof
 drives the WebView2 pages over the WebView2 DevTools
 protocol on a loopback port the tray app adds for that run
 (`FREEFALL_UI_BROWSER_ARGS`), and reads the installed CLI's output, so it
