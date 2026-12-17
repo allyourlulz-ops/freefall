@@ -941,9 +941,16 @@ fn client_state_never_names_another_app() {
 }
 
 /// A session with its own settings; returns the session.create payload.
-fn session_with(cfg: ClientConfig, private: bool) -> (Client<MemTransport>, Brain, FakeHandles, Value) {
+fn session_with(mut cfg: ClientConfig, private: bool) -> (Client<MemTransport>, Brain, FakeHandles, Value) {
     let (client_end, brain_end) = mem_pair();
     let (backends, handles) = fakes::backends(private.then_some(APP));
+    if private {
+        cfg.scope = CaptureScope::Private {
+            display: 1,
+            binding: APP,
+            name: "FixtureApp".into(),
+        };
+    }
     let mut brain = Brain(brain_end);
     brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
     let mut c = Client::new(cfg, client_end, backends);
@@ -1232,7 +1239,6 @@ fn element_drawings_follow_the_bound_app_and_its_password_fields() {
             {"cmd_id": "e1", "line": "box #1 \"Save\" @save", "frame_seq": 1, "element": {"table": "t1", "n": 1}},
             {"cmd_id": "e2", "line": "circle #1", "frame_seq": 1, "element": {"table": "t9", "n": 1}},
             {"cmd_id": "e3", "line": "point #1 \"Here\"", "frame_seq": 1, "element": {"table": "t1", "n": 1}},
-            {"cmd_id": "e4", "line": "erase @save", "frame_seq": 1},
         ]),
     );
     assert_eq!(r[0]["observed"]["via"], json!("overlay"), "{r:?}");
@@ -1242,6 +1248,7 @@ fn element_drawings_follow_the_bound_app_and_its_password_fields() {
     assert!((item.place.rect.w - 80.0 * 816.0 / 1280.0 - 8.0).abs() < 1e-6, "{:?}", item.place.rect);
     assert_eq!(r[1]["error"], json!("stale_target"));
     assert_eq!(r[2]["observed"]["via"], json!("overlay"));
-    assert_eq!(r[3]["observed"]["via"], json!("overlay"));
-    assert_eq!(c.board().items.len(), 0, "erase by name had no @save to erase");
+    let r = command(&mut brain, &mut c, json!([{"cmd_id": "e4", "line": "erase @save", "frame_seq": 1}]));
+    assert_eq!(r[0]["observed"]["via"], json!("overlay"));
+    assert_eq!(c.board().items.len(), 0, "erase @save removed the box");
 }
