@@ -353,7 +353,7 @@ fn the_hooks_see_the_users_escape_twice_and_ignore_the_agents() {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_ESCAPE,
     };
-    let monitor = win::monitor::Monitor::start().unwrap();
+    let monitor = win::monitor::Monitor::start(None).unwrap();
     let esc = |extra: usize| {
         let key = |flags| INPUT {
             r#type: INPUT_KEYBOARD,
