@@ -25,12 +25,22 @@ pub fn grid(bgra: &[u8], width: usize, height: usize, pitch: usize) -> Vec<u8> {
     out
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct FrameGate {
     threshold: i32,
     last: Option<Vec<u8>>,
     /// When the last frame was sent (seconds, in the caller's clock).
     sent: Option<f64>,
+}
+
+impl Default for FrameGate {
+    fn default() -> Self {
+        FrameGate {
+            threshold: THRESHOLD,
+            last: None,
+            sent: None,
+        }
+    }
 }
 
 impl FrameGate {
