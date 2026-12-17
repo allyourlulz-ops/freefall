@@ -554,14 +554,15 @@ mod tests {
         let half = 0x4000i16.to_le_bytes();
         let level = audio_level(&half);
         assert!((level - 0.8796).abs() < 0.001, "{level}");
-        // Full scale is 1, a hair over full clamps to 1, tiny sound is near 0.
-        assert_eq!(audio_level(&i16::MAX.to_le_bytes()), 1.0);
+        // Full scale is 1 (a hair under, since 32767 is not 32768), the
+        // lowest sample clamps to 1, and a tiny sound is near 0.
+        assert!((audio_level(&i16::MAX.to_le_bytes()) - 1.0).abs() < 1e-4);
         assert_eq!(audio_level(&i16::MIN.to_le_bytes()), 1.0);
         assert!(audio_level(&1i16.to_le_bytes()).abs() < 0.001);
         // Odd trailing bytes are ignored; an odd byte alone is silence.
         assert_eq!(audio_level(&[0, 0, 7]), 0.0);
         assert!(rms_dbfs(&[0, 0]).is_none());
-        assert_eq!(rms(&i16::MAX.to_le_bytes()), 1.0);
+        assert!((rms(&i16::MAX.to_le_bytes()) - 1.0).abs() < 1e-4);
     }
 
     #[test]
