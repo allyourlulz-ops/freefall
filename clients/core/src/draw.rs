@@ -1596,7 +1596,7 @@ pub const CARD_HEADER: f64 = 20.0;
 pub const MARK: f64 = 14.0;
 pub const MARK_SPAN: f64 = 18.0;
 
-fn estimate_lines(text: &str, width: f64, char_w: f64, row_h: f64) -> (f64, usize) {
+fn estimate_lines(text: &str, width: f64, char_w: f64, row_h: f64) -> (f64, f64) {
     let per_line = (width / char_w).max(1.0);
     let mut rows = 0usize;
     let mut widest: f64 = 0.0;
