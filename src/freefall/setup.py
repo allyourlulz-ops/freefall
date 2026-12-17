@@ -83,10 +83,7 @@ PROVIDERS: tuple[Provider, ...] = (
 # Env vars the app can save a key under in its own credential store: the
 # providers' keys, then the deciders' and the other backends' (never a value).
 KEY_ACCOUNTS: tuple[str, ...] = tuple(
-    dict.fromkeys(
-        [p.key_account for p in PROVIDERS if p.key_account]
-        + ["TYPESAFE_API_KEY", "DEEPGRAM_API_KEY"]
-    )
+    dict.fromkeys([p.key_account for p in PROVIDERS if p.key_account] + ["TYPESAFE_API_KEY", "DEEPGRAM_API_KEY"])
 )
 
 # A second env var name that holds the same vendor's key (config.DEFAULT_KEY_ENVS).
@@ -489,8 +486,7 @@ def mcp_report(
     return {
         "cloudflared": found,
         "agents": [
-            {"id": a.id, "name": a.name, "how": a.how, "tunnel_found": bool(found)}
-            for a in accounts.MCP_AGENTS
+            {"id": a.id, "name": a.name, "how": a.how, "tunnel_found": bool(found)} for a in accounts.MCP_AGENTS
         ],
         "issue": issue,
     }
@@ -556,10 +552,7 @@ def report(
             }
             for q in PROVIDERS
         ],
-        "deciders": [
-            {"name": d.name, "spec": d.spec, "key": d.key_account, "note": d.note}
-            for d in options
-        ],
+        "deciders": [{"name": d.name, "spec": d.spec, "key": d.key_account, "note": d.note} for d in options],
         "selected": {
             "provider": p.name if p is not None else name,
             "spec": spec,

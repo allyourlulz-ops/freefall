@@ -172,8 +172,15 @@ class McpAgent:
 
 
 MCP_AGENTS = (
-    McpAgent("freemilk", "FreeMilk", "cloudflared", "Works through Freefall's MCP server over a cloudflared tunnel and token."),
-    McpAgent("hark", "Hark Pro", "cloudflared", "Works through Freefall's MCP server over a cloudflared tunnel and token."),
+    McpAgent(
+        "freemilk",
+        "FreeMilk",
+        "cloudflared",
+        "Works through Freefall's MCP server over a cloudflared tunnel and token.",
+    ),
+    McpAgent(
+        "hark", "Hark Pro", "cloudflared", "Works through Freefall's MCP server over a cloudflared tunnel and token."
+    ),
 )
 
 

@@ -171,7 +171,10 @@ def _dacl_allows_only_trusted(dacl: int | None, trusted: set[str], owner: str | 
 
     info = ACL_SIZE_INFORMATION()
     if not advapi32.GetAclInformation(
-        ctypes.c_void_p(dacl), ctypes.byref(info), ctypes.sizeof(info), 2  # AclSizeInformation
+        ctypes.c_void_p(dacl),
+        ctypes.byref(info),
+        ctypes.sizeof(info),
+        2,  # AclSizeInformation
     ):
         return False
     for i in range(info.AceCount):
