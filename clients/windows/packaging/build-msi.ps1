@@ -97,7 +97,7 @@ if (-not (Test-Path -LiteralPath $Python)) { throw "the archive has no python\py
 
 Write-Host "4/5 brain and its pinned dependencies (wheels only)"
 $PyDir = Join-Path $Stage "brain\python"
-& $Python -I -m pip install --disable-pip-version-check --no-cache-dir --no-compile --no-warn-script-location --only-binary=:all: $Root
+& $Python -I -m pip install --disable-pip-version-check --no-cache-dir --no-compile --no-warn-script-location --only-binary=:all: "$Root[local-stt]"
 if ($LASTEXITCODE -ne 0) { throw "pip install of the brain failed" }
 # Strip this machine's paths, as the macOS DMG build does:
 # - direct_url.json records the checkout this was installed from (file:///...);
@@ -114,8 +114,10 @@ if (Test-Path -LiteralPath $Scripts) { Remove-Item -LiteralPath $Scripts -Recurs
 Get-ChildItem -LiteralPath $PyDir -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
 & $Python -I -B -m compileall -f -q -j 0 --invalidation-mode unchecked-hash -s $PyDir -p "brain\python" (Join-Path $PyDir "Lib")
 if ($LASTEXITCODE -ne 0) { throw "compileall failed" }
-& $Python -I -B -c "import freefall, sys; print('brain', freefall.__name__, sys.version)"
-if ($LASTEXITCODE -ne 0) { throw "the bundled brain does not import" }
+# The on-device speech runtime ships in the MSI (the local-stt extra), as
+# the macOS DMG does: a broken engine fails here, not on the first request.
+& $Python -I -B -c "import freefall, numpy, onnx_asr, onnxruntime, sys; print('brain', freefall.__name__, sys.version)"
+if ($LASTEXITCODE -ne 0) { throw "the bundled brain does not import (with on-device speech)" }
 Copy-Item -LiteralPath (Join-Path $Here "freefall-brain.cmd") -Destination $Stage
 Copy-Item -LiteralPath (Join-Path $Root "LICENSE") -Destination (Join-Path $Stage "LICENSE.txt")
 

@@ -1350,6 +1350,37 @@ mod tests {
     }
 
     #[test]
+    fn the_status_names_the_talk_key_and_a_voice_problem() {
+        let mut s = Status::initial(Settings {
+            onboarded: true,
+            talk_key: TalkKey::F8,
+            ..Settings::default()
+        });
+        assert_eq!(s.talk_key, TalkKey::F8);
+        assert!(!s.listening && s.voice_note.is_none());
+        assert!(!s.summary().contains("Voice:"));
+        // A voice problem while a task runs is shown beside the task, never
+        // replacing its line or its phase.
+        s.phase = Phase::Running;
+        s.line = "Working".into();
+        s.listening = true;
+        s.voice_note = Some("A task is running. Press Stop first.".into());
+        assert!(s.menu_status().contains("Voice: A task is running. Press Stop first."), "{}", s.menu_status());
+        assert!(s.tray_tip().contains("A task is running. Press Stop first."), "{}", s.tray_tip());
+        assert!(s.summary().contains("Status: Working\n"), "{}", s.summary());
+        assert!(
+            s.summary().contains("Voice: A task is running. Press Stop first.\n"),
+            "{}",
+            s.summary()
+        );
+        s.phase = Phase::Ready;
+        s.line = "No speech heard. Hold to talk and speak clearly.".into();
+        assert!(s.menu_status().contains("No speech heard. Hold to talk and speak clearly."));
+        s.voice_note = None;
+        assert!(!s.summary().contains("Voice:"));
+    }
+
+    #[test]
     fn an_external_brain_is_told_that_saved_keys_are_not_pushed_to_it() {
         let mut s = Status::initial(Settings::default());
         s.brain = BrainState::External;

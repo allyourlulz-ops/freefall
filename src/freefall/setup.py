@@ -425,6 +425,50 @@ def key_status(
     return out
 
 
+def _microphone_value() -> str | None:
+    """Windows' desktop-app microphone setting for this user: "Deny" blocks
+    desktop apps (Settings > Privacy & security > Microphone > Let desktop
+    apps access your microphone). None when it was never set or cannot be
+    read, which allows them."""
+    try:
+        import winreg
+    except ImportError:
+        return None
+    for path in (
+        r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged",
+        r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone",
+    ):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
+                value, _ = winreg.QueryValueEx(key, "Value")
+                return str(value)
+        except OSError:
+            continue
+    return None
+
+
+def microphone_permission(value: str | None = None, *, platform: str | None = None) -> dict[str, str]:
+    """The Permissions page's Microphone row: Windows has no microphone
+    prompt; only an explicit "Deny" in its privacy settings blocks desktop
+    apps. The value is the registry's "Value" (None reads it on Windows)."""
+    plat = sys.platform if platform is None else platform
+    blocked = False
+    if plat == "win32":
+        v = _microphone_value() if value is None else value
+        blocked = v == "Deny"
+    if blocked:
+        return {
+            "name": "Microphone",
+            "status": "blocked",
+            "note": "Turn on Let desktop apps access your microphone in Settings > Privacy & security > Microphone.",
+        }
+    return {
+        "name": "Microphone",
+        "status": "ok",
+        "note": "Windows has no permission prompt for the microphone; Freefall opens it only while you hold the talk key.",
+    }
+
+
 def permissions() -> list[dict[str, str]]:
     """The Permissions page: screen capture, input injection and the
     microphone on this PC. Windows has no permission prompt for capture;
@@ -450,11 +494,7 @@ def permissions() -> list[dict[str, str]]:
             if elevated
             else "A window opened as administrator needs Freefall run as administrator.",
         },
-        {
-            "name": "Microphone",
-            "status": "not yet",
-            "note": "Asked for when push to talk is added; typed Ask works without it.",
-        },
+        microphone_permission(),
     ]
 
 

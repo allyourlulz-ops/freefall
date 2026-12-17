@@ -10,7 +10,9 @@
   confirmation toggle and Drawing toggles (turning drawing off disables its
   visibility), the disclosure gate (Continue waits for the
   acceptance and asks again for a new recipient), the Permissions and Voice
-  tabs and the no-key/no-network Demo, opens typed Ask, Status, Stop and Retry,
+  tabs (hold-to-talk keys, microphone picker, on-device speech models and
+  spoken replies off by default, then turned on for a test reply and off
+  again) and the no-key/no-network Demo, opens typed Ask, Status, Stop and Retry,
   checks the tray's sharing scope line, one instance per user and that Quit
   stops the brain the app started.
   Then starts a separate brain, checks the app uses it without owning it, keeps
@@ -423,6 +425,40 @@ try {
   Invoke-PageClick "onboarding" "Voice"
   $voice = Get-TextWhen "onboarding" "Also speak replies" 30
   if ($voice -notlike "*Off by default*") { throw "spoken replies are not off by default: $voice" }
+  foreach ($needle in @("Hold to talk", "Ctrl+Space", "Ctrl+Shift+Space", "Microphone", "System default",
+                        "Speech to text", "Parakeet v3", "Recommended", "670 MB", "Whisper Small",
+                        "Whisper Turbo", "Whisper on this PC", "Cloud")) {
+    if ($voice -notlike "*$needle*") { throw "the Voice page is missing: $needle" }
+  }
+  if ($voice -like "*Play a test reply*") { throw "the test reply is offered while spoken replies are off" }
+  Test-PageButton "onboarding" "Open microphone settings" "enabled"
+  # The on-device models come from the brain's speech-model status; each row
+  # shows what is on disk (Download when it is missing, Remove when ready).
+  $modelsText = Wait-Until {
+    $t = Get-PageText "onboarding"
+    if ($t -like "*Parakeet v3*" -and ($t -like "*Download*" -or $t -like "*Try again*" -or
+        $t -like "*Remove*" -or $t -like "*In use*")) { $t } else { $null }
+  } "the on-device speech models to show their state" 30
+  if ($modelsText -notlike "*Whisper on this PC*" -or $modelsText -notlike "*Cloud*") {
+    throw "the Voice page lost its speech-to-text choices"
+  }
+  Write-Host "  Voice: hold-to-talk, microphone, speech models and spoken replies"
+  Invoke-PageClickLike "onboarding" "Also speak replies"
+  $speaking = Get-TextWhen "onboarding" "Play a test reply" 20
+  foreach ($needle in @("On this PC", "OpenAI", "Play a test reply",
+                        "Spoken on this PC. Nothing leaves it.")) {
+    if ($speaking -notlike "*$needle*") { throw "the spoken-reply options are missing: $needle" }
+  }
+  Invoke-PageClick "onboarding" "Play a test reply"
+  Invoke-PageClick "onboarding" "OpenAI"
+  $cloudVoice = Get-TextWhen "onboarding" "Alloy" 20
+  if ($cloudVoice -notlike "*Shimmer*") { throw "the cloud reply voices are missing: $cloudVoice" }
+  if ($cloudVoice -notlike "*speaks on this PC*" -and $cloudVoice -notlike "*goes to OpenAI*") {
+    throw "the cloud reply voice note is missing: $cloudVoice"
+  }
+  Invoke-PageClick "onboarding" "On this PC"
+  Invoke-PageClickLike "onboarding" "Also speak replies"
+  Wait-Until { if ((Get-PageText "onboarding") -notlike "*Play a test reply*") { $true } else { $false } } "spoken replies to turn off again" 20 | Out-Null
   Invoke-PageClick "onboarding" "What is sent"
 
   # Another model means another recipient: Continue waits for a new acceptance

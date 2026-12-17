@@ -261,7 +261,10 @@ mod tests {
         held.borrow_mut().retain(|k| *k != 0x20);
         assert!(f.key(false, 0x20, 0, 0.3, &down).is_empty());
         held.borrow_mut().retain(|k| *k != 0x11);
-        assert!(f.key(false, 0x11, 0, 0.4, &down).is_empty());
+        // The release is a plain key up (ignored by the arbiter), never a
+        // key down that could take over.
+        let release = f.key(false, 0x11, 0, 0.4, &down);
+        assert!(release.iter().all(|e| e.kind == UserEventKind::KeyUp), "{release:?}");
         // The whole chord was swallowed: the arbiter hears nothing from it.
 
         // Ctrl pressed and released without Space is still the user's.
