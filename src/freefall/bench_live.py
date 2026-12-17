@@ -365,7 +365,7 @@ class Bench:
             return [
                 str(self.freefall),
                 "--brain",
-                f"ws://127.0.0.1:{self.port}",
+                f"ws://127.0.0.1:{self.port}/v1/session",
                 "--mode",
                 "background",
                 "--private",

@@ -227,7 +227,12 @@ def test_overlay_client_runs_the_same_client_with_the_companion():
     if sys.platform == "win32":
         # The Windows client has no overlay companion; both choices run the
         # same headless client, which stays connected for the bench run.
-        assert headless[:4] == [str(Path("/x/freefall")), "--brain", "ws://127.0.0.1:9", "--mode"]
+        assert headless[:4] == [
+            str(Path("/x/freefall")),
+            "--brain",
+            "ws://127.0.0.1:9/v1/session",
+            "--mode",
+        ]
         assert "--private" in headless and "freefall-fixture" in headless and "--stay" in headless
         assert bench.client_args("overlay") == headless
     else:
