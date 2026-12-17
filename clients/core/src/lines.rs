@@ -348,6 +348,9 @@ pub fn parse(line: &str) -> Result<Line, String> {
             if w < 8 || h < 8 {
                 return Err("copy needs W and H of at least 8".into());
             }
+            if let Some(extra) = toks.next() {
+                return Err(format!("unknown copy option {extra}"));
+            }
             Line::Copy { x, y, w, h }
         }
         "inspect" | "say" | "done" | "note" | "task" | "point" => Line::NoInput { verb: verb.into() },
