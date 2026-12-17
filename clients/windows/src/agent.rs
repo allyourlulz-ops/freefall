@@ -1430,10 +1430,8 @@ impl Session {
             BrainEvent::Label(l) => {
                 // Live's "Listening" label arrives while the session is idle
                 // (no task running), so it is shown while Live is on too.
-                if self.status.phase == Phase::Running || self.status.live {
-                    if !l.label.is_empty() {
-                        self.status.line = l.label;
-                    }
+                if (self.status.phase == Phase::Running || self.status.live) && !l.label.is_empty() {
+                    self.status.line = l.label;
                 }
             }
             BrainEvent::Say(s) => {
