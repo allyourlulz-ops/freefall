@@ -182,7 +182,7 @@ mod tests {
 
     fn resolve_with(name: &str, folders: &[String]) -> Option<OpenTarget> {
         let dirs: Vec<String> = DIRS.iter().map(|d| d.to_string()).collect();
-        resolve(name, HOME, &dirs, &|p| folders.iter().any(|f| f == p), &apps)
+        super::resolve(name, HOME, &dirs, &|p| folders.iter().any(|f| f == p), &apps)
     }
 
     #[test]

@@ -7,7 +7,7 @@ use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
-use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock};
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::core::w;
 
 pub struct WinClipboard;
@@ -42,15 +42,12 @@ fn write_png(png: &[u8]) -> Result<(), String> {
             let h = GlobalAlloc(GMEM_MOVEABLE, png.len()).map_err(|e| format!("clipboard: alloc: {e}"))?;
             let p = GlobalLock(h);
             if p.is_null() {
-                let _ = GlobalFree(Some(h));
                 return Err("clipboard: lock".into());
             }
             std::ptr::copy_nonoverlapping(png.as_ptr(), p as *mut u8, png.len());
             let _ = GlobalUnlock(h);
-            if let Err(e) = SetClipboardData(format, Some(HANDLE(h.0))) {
-                let _ = GlobalFree(Some(h));
-                return Err(format!("clipboard: set: {e}"));
-            }
+            // Once set, the clipboard owns the memory handle.
+            SetClipboardData(format, Some(HANDLE(h.0))).map_err(|e| format!("clipboard: set: {e}"))?;
             Ok(())
         })();
         let _ = CloseClipboard();
