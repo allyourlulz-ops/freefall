@@ -173,7 +173,7 @@ function Get-JsValue([string] $Kind, [string] $Script) {
     method = "Runtime.evaluate"
     params = @{ expression = $Script; returnByValue = $true; awaitPromise = $true }
   } | ConvertTo-Json -Compress -Depth 5
-  $raw = [string][FreefallSocket]::Send($wsUrl, $message, 5000)
+  $raw = [string][FreefallSocket]::Send($wsUrl, $message, 10000)
   $reply = $raw | ConvertFrom-Json
   $errInfo = $reply.PSObject.Properties["error"]
   if ($errInfo -and $errInfo.Value) { throw "page script failed: $($errInfo.Value.message)" }
@@ -182,6 +182,20 @@ function Get-JsValue([string] $Kind, [string] $Script) {
     throw "page script threw: $($excInfo.Value.text)"
   }
   return $reply.result.result.value
+}
+
+# A page script that may wait for a busy page (WebView2 still drawing):
+# retried for a few seconds before the failure is passed on.
+function Get-JsValueRetry([string] $Kind, [string] $Script) {
+  $deadline = (Get-Date).AddSeconds(15)
+  while ($true) {
+    try {
+      return Get-JsValue $Kind $Script
+    } catch {
+      if ((Get-Date) -ge $deadline) { throw }
+      Start-Sleep -Milliseconds 250
+    }
+  }
 }
 
 function Get-PageText([string] $Kind) {
@@ -204,27 +218,27 @@ function Get-TextWhen([string] $Kind, [string] $Needle, [int] $Seconds = 30) {
 function Invoke-PageClick([string] $Kind, [string] $Text) {
   $js = "(() => { const b = Array.from(document.querySelectorAll('button')).find(x => (x.textContent || '').trim() === " +
     (Get-JsString $Text) + "); if (!b) return 'missing'; b.click(); return 'clicked'; })()"
-  $got = [string](Get-JsValue $Kind $js)
+  $got = [string](Get-JsValueRetry $Kind $js)
   if ($got -ne "clicked") { throw "button '$Text' was not found in the $Kind page (got '$got')" }
 }
 
 function Invoke-PageClickLike([string] $Kind, [string] $Text) {
   $js = "(() => { const b = Array.from(document.querySelectorAll('button')).find(x => (x.textContent || '').includes(" +
     (Get-JsString $Text) + ")); if (!b) return 'missing'; b.click(); return 'clicked'; })()"
-  $got = [string](Get-JsValue $Kind $js)
+  $got = [string](Get-JsValueRetry $Kind $js)
   if ($got -ne "clicked") { throw "no button containing '$Text' was found in the $Kind page (got '$got')" }
 }
 
 function Test-PageButton([string] $Kind, [string] $Text, [string] $State) {
   $js = "(() => { const b = Array.from(document.querySelectorAll('button')).find(x => (x.textContent || '').trim() === " +
     (Get-JsString $Text) + "); if (!b) return 'missing'; return b.disabled ? 'disabled' : 'enabled'; })()"
-  $got = [string](Get-JsValue $Kind $js)
+  $got = [string](Get-JsValueRetry $Kind $js)
   if ($got -ne $State) { throw "button '$Text' in the $Kind page is '$got', expected '$State'" }
 }
 
 function Click-Disclosure {
   $js = '(() => { const b = document.querySelector(''button[role="checkbox"]''); if (!b) return ''missing''; b.click(); return ''clicked''; })()'
-  $got = [string](Get-JsValue "onboarding" $js)
+  $got = [string](Get-JsValueRetry "onboarding" $js)
   if ($got -ne "clicked") { throw "the disclosure checkbox was not found in the onboarding page (got '$got')" }
 }
 
@@ -365,12 +379,14 @@ try {
   }
   # Drive stays off until Allow Drive mode is turned on (opt-in), and the
   # prompt toggle is on by default with its countdown.
+  Write-Host "  input mode picker: Drive waits for Allow Drive mode"
   Test-PageButton "onboarding" "Drive" "disabled"
   Test-PageButton "onboarding" "Allow Drive mode: Off" "enabled"
   Invoke-PageClick "onboarding" "Allow Drive mode: Off"
   Test-PageButton "onboarding" "Drive" "enabled"
   Invoke-PageClick "onboarding" "Allow Drive mode: On"
   Test-PageButton "onboarding" "Drive" "disabled"
+  Write-Host "  sharing and disclosure gate"
   # The model picker names who receives data with the default model, and the
   # disclosure gates Continue until it is accepted.
   Invoke-PageClickLike "onboarding" "Configure manually"

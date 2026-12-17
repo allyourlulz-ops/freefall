@@ -398,7 +398,7 @@ the onboarding Agent page showed **Input mode** with **Dry run** planning
 only, **Drive** disabled until **Allow Drive mode** was turned on and
 disabled again when it was turned off, **Pointer speed** and **Ask before
 acting: On**, through the same eight steps. On that PC the core tests (29
-unit, 6 brain, 23 session and 3 spec tests), the 84 Windows library
+unit, 6 brain, 24 session and 3 spec tests), the 84 Windows library
 tests (open on Windows paths, the pointer lane and display scale, UIPI
 integrity, the pointer speed and confirmation settings, the mode line and
 the status prompt), clippy with warnings denied, rustfmt, the UI typecheck
