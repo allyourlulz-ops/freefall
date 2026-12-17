@@ -166,14 +166,7 @@ impl WinAx {
             }
         }
     }
-}
 
-fn map_rects(e: &mut UiaElement, region: [f64; 4], frame: [u32; 2]) {
-    let r = e.rect;
-    e.rect = uia::frame_rect([r[0] as f64, r[1] as f64, r[2] as f64, r[3] as f64], region, frame);
-    for c in &mut e.children {
-        map_rects(c, region, frame);
-    }
     /// The focused text field of the target: never a password field and
     /// never a control of another process. None when the focus is elsewhere.
     fn focused_field(&self, target: TargetBinding) -> Option<IUIAutomationElement> {
@@ -202,7 +195,7 @@ fn map_rects(e: &mut UiaElement, region: [f64; 4], frame: [u32; 2]) {
         // SAFETY: pattern calls on a live, non-password field of the target.
         unsafe {
             let p = e.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId).ok()?;
-            let doc = p.GetDocumentRange().ok()?;
+            let doc = p.DocumentRange().ok()?;
             let all = doc.GetText(-1).map(|t| t.to_string()).unwrap_or_default();
             let sel = p.GetSelection().ok()?;
             let n = sel.Length().unwrap_or(0);
@@ -216,6 +209,14 @@ fn map_rects(e: &mut UiaElement, region: [f64; 4], frame: [u32; 2]) {
             }
             Some((all, selected))
         }
+    }
+}
+
+fn map_rects(e: &mut UiaElement, region: [f64; 4], frame: [u32; 2]) {
+    let r = e.rect;
+    e.rect = uia::frame_rect([r[0] as f64, r[1] as f64, r[2] as f64, r[3] as f64], region, frame);
+    for c in &mut e.children {
+        map_rects(c, region, frame);
     }
 }
 
@@ -317,7 +318,7 @@ impl Accessibility for WinAx {
             let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) else {
                 return Err("selection_unverified".into());
             };
-            let Ok(doc) = p.GetDocumentRange() else {
+            let Ok(doc) = p.DocumentRange() else {
                 return Err("selection_unverified".into());
             };
             if doc.Select().is_err() {
