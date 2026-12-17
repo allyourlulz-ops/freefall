@@ -16,21 +16,20 @@ use std::ptr;
 use freefall_client_core::backend::{Companion, CompanionState, GuidePointer, Overlay, OverlayEvent, OverlayView};
 use freefall_client_core::draw::{self, DrawBoard, DrawItem, DrawShape, Hit, Rect};
 use freefall_client_core::protocol::DisplayInfo;
-use windows::Win32::Foundation::{COLORREF, HGDIOBJ, HINSTANCE, HWND, POINT, RECT, SIZE};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
     CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection, CreateFontW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CALCRECT,
     DT_EDITCONTROL, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DT_WORDBREAK, DeleteDC, DeleteObject, DrawTextW,
-    FF_DONTCARE, HBITMAP, HDC, HFONT, OUT_DEFAULT_PRECIS, SelectObject, SetBkMode, SetTextColor, TRANSPARENT, ULW_ALPHA,
-    UpdateLayeredWindow,
+    FF_DONTCARE, HBITMAP, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowLongPtrW, GWL_EXSTYLE, RegisterClassExW,
-    SW_HIDE, SW_SHOWNOACTIVATE, SetWindowDisplayAffinity, SetWindowLongPtrW, ShowWindow, WDA_EXCLUDEFROMCAPTURE,
-    WDA_NONE, WINDOW_EX_STYLE, WNDCLASSEXW, WNDCLASS_STYLES, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    SW_HIDE, SW_SHOWNOACTIVATE, SetWindowDisplayAffinity, SetWindowLongPtrW, ShowWindow, ULW_ALPHA,
+    UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_EX_STYLE, WNDCLASSEXW, WNDCLASS_STYLES, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::w;
 
@@ -393,11 +392,13 @@ impl Masker {
                 OUT_DEFAULT_PRECIS,
                 CLIP_DEFAULT_PRECIS,
                 ANTIALIASED_QUALITY,
-                FF_DONTCARE,
+                FF_DONTCARE.0 as u32,
                 w!("Segoe UI"),
             )
+        };
+        if font.0.is_null() {
+            return None;
         }
-        .ok()?;
         unsafe {
             ptr::write_bytes(self.bits, 0, (SCRATCH_W * SCRATCH_H) as usize);
             let old_font = SelectObject(self.dc, HGDIOBJ(font.0));
@@ -705,7 +706,7 @@ fn draw_button(
     let (x, y, w, h) = local_rect(r, origin, s);
     fill_round_rect(cv, (x, y, w, h), h / 2.0, [255.0, 255.0, 255.0], 0.12 * opacity);
     let px = 11.0 * s as f32;
-    if let Some(i) = masker.get(label, px, 600, (w - 6.0 * s as f32).max(8.0) as f64, false) {
+    if let Some(i) = masker.get(label, px, 600, (w - 6.0 * s as f32).max(8.0), false) {
         let (mw, mh) = mask_size(masker, i);
         let clip = (0, 0, cv.w, cv.h);
         paint_mask(
@@ -754,7 +755,7 @@ fn draw_label_pill(
     let mark_x = x + (10.0 + draw::MARK / 2.0) as f32 * s as f32;
     fill_circle(cv, mark_x, y + h / 2.0, (draw::MARK / 2.0) as f32 * s as f32, colour, 0.96 * opacity);
     let tx = x + (10.0 + draw::MARK_SPAN) as f32 * s as f32 + if icon.is_some() { 18.0 * s as f32 } else { 0.0 };
-    let max_w = (x + w - 8.0 * s as f32 - tx).max(8.0) as f64;
+    let max_w = (x + w - 8.0 * s as f32 - tx).max(8.0);
     let px = 12.5 * s as f32;
     if let Some(i) = masker.get(text, px, 600, max_w, false) {
         let (_, mh) = mask_size(masker, i);
@@ -885,7 +886,7 @@ fn draw_answer_rows(
             y += row.px + row.gap;
             continue;
         }
-        let max_w = (inner_w - row.indent).max(8.0) as f64;
+        let max_w = (inner_w - row.indent).max(8.0);
         let Some(i) = masker.get(&row.text, row.px, row.weight, max_w, true) else {
             continue;
         };
@@ -927,7 +928,7 @@ fn draw_card_for(
         accent,
         0.96 * opacity,
     );
-    if let Some(i) = masker.get("Freefall", 10.5 * s as f32, 600, 120.0 * s, false) {
+    if let Some(i) = masker.get("Freefall", 10.5 * s as f32, 600, 120.0 * s as f32, false) {
         let (_, mh) = mask_size(masker, i);
         paint_mask(
             cv,
@@ -961,7 +962,7 @@ fn draw_card_for(
         let inner_w = w - 28.0 * s as f32;
         let top = y + 34.0 * s as f32;
         let bottom = y + h - 10.0 * s as f32;
-        if let Some(i) = masker.get(text, 12.5 * s as f32, 400, inner_w as f64, true) {
+        if let Some(i) = masker.get(text, 12.5 * s as f32, 400, inner_w, true) {
             paint_mask(
                 cv,
                 masker,
@@ -1080,7 +1081,7 @@ fn draw_item(
             fill_circle(cv, cx, cy, r, c, colour_alpha * pop);
             stroke_circle(cv, cx, cy, r, 1.5 * s as f32, [255.0, 255.0, 255.0], 0.7 * opacity * pop);
             let num = item.spec.step.unwrap_or(1).to_string();
-            if let Some(i) = masker.get(&num, 13.0 * s as f32, 700, r as f64 * 1.8, false) {
+            if let Some(i) = masker.get(&num, 13.0 * s as f32, 700, r * 1.8, false) {
                 let (mw, mh) = mask_size(masker, i);
                 paint_mask(
                     cv,
@@ -1108,7 +1109,7 @@ fn draw_item(
         DrawShape::Text => {
             if let Some(text) = item.spec.text.as_deref().filter(|t| !t.is_empty()) {
                 let (ax, ay) = local_point(item.place.anchor, origin, s);
-                let max_w = 500.0 * s;
+                let max_w = 500.0 * s as f32;
                 if let Some(i) = masker.get(text, 15.0 * s as f32, 600, max_w, false) {
                     let (mw, mh) = mask_size(masker, i);
                     let mark = (draw::MARK_SPAN * s) as f32;
@@ -1182,7 +1183,7 @@ fn draw_companion(cv: &mut Canvas, masker: &mut Masker, c: &Companion, now: f64,
         };
     }
     let px = 12.5 * s as f32;
-    let Some(i) = masker.get(&label, px, 600, 420.0 * s, false) else {
+    let Some(i) = masker.get(&label, px, 600, 420.0 * s as f32, false) else {
         return;
     };
     let (mw, mh) = mask_size(masker, i);
@@ -1302,6 +1303,12 @@ fn displays_match(a: &DisplayInfo, b: &DisplayInfo) -> bool {
         && a.scale == b.scale
 }
 
+/// Overlay panels take no messages: they are click-through and read the
+/// pointer from GetAsyncKeyState. DefWindowProcW handles everything.
+unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
 fn hinstance() -> Result<HINSTANCE, String> {
     // SAFETY: a plain module handle query.
     let module = unsafe { GetModuleHandleW(None) }.map_err(|e| format!("overlay: GetModuleHandleW: {e}"))?;
@@ -1312,7 +1319,7 @@ fn register_class(h: HINSTANCE) {
     let wc = WNDCLASSEXW {
         cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
         style: WNDCLASS_STYLES(0),
-        lpfnWndProc: Some(DefWindowProcW),
+        lpfnWndProc: Some(overlay_proc),
         cbClsExtra: 0,
         cbWndExtra: 0,
         hInstance: h,

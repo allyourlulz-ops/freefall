@@ -246,13 +246,16 @@ impl WinAx {
             && *seen < MAX_NODES
             && let Ok(children) = unsafe { e.GetCachedChildren() }
         {
-            let n = children.Length().unwrap_or(0);
-            for i in 0..n {
-                if *seen >= MAX_NODES {
-                    break;
-                }
-                if let Ok(c) = children.GetElement(i) {
-                    Self::secure_walk(&c, out, displays, seen, depth + 1);
+            // SAFETY: children of an element from this thread's UIA client.
+            unsafe {
+                let n = children.Length().unwrap_or(0);
+                for i in 0..n {
+                    if *seen >= MAX_NODES {
+                        break;
+                    }
+                    if let Ok(c) = children.GetElement(i) {
+                        Self::secure_walk(&c, out, displays, seen, depth + 1);
+                    }
                 }
             }
         }
