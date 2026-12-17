@@ -274,6 +274,14 @@ passed again on the rebuilt MSI with the Motion-assisted page (sha256
 `5A331756F45079D9C3AF3999947E505CE33AB1AC4CBA3FFC0371A961A013ADDC`): the
 lens sliding between the onboarding tabs, the page arrivals, the voice
 switch and the status dot all went through the same eight steps. The proof
+passed again on the MSI with display sharing, the tray picker, change-gated
+frames, exclusions and Private-mode checks (sha256
+`2FC63785C0E8BFC6382DFFD25E6E7364242E679F1D183004599ADE78C8FAF932`): the
+onboarding Agent page's Share pickers (**Whole screen**, shares display 1)
+and the status summary's sharing scope line (`Sharing: Stays on this PC`),
+with the new unit tests for the scope line, the exclusion and running-app
+lists, `blacken` and the settings round trip, all went through the same
+eight steps. The proof
 drives the WebView2 pages over the WebView2 DevTools
 protocol on a loopback port the tray app adds for that run
 (`FREEFALL_UI_BROWSER_ARGS`), and reads the installed CLI's output, so it
