@@ -12,6 +12,12 @@
 //! press choice LegacyIAccessible DoDefaultAction (classic Win32 controls with
 //! none of those patterns). One action is chosen in `uia::plan_act`; never a
 //! password field.
+//!
+//! Background selection: `press control+a` selects the whole focused text
+//! field through TextPattern (`GetDocumentRange().Select()`) and verifies the
+//! selection with `GetSelection`; the next `type` replaces the whole value
+//! through ValuePattern and reads it back. A protected (higher integrity)
+//! target is refused before any UIA call (`protected_target`).
 
 use freefall_client_core::backend::{Accessibility, AxAction};
 use freefall_client_core::privacy::{AxNode, TargetBinding};
@@ -20,11 +26,11 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
     IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern, IUIAutomationSelectionItemPattern,
-    IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope_Subtree, UIA_AutomationIdPropertyId,
-    UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId, UIA_HelpTextPropertyId,
-    UIA_InvokePatternId, UIA_IsEnabledPropertyId, UIA_IsPasswordPropertyId, UIA_LegacyIAccessiblePatternId,
-    UIA_NamePropertyId, UIA_PROPERTY_ID, UIA_ProcessIdPropertyId, UIA_SelectionItemPatternId, UIA_TogglePatternId,
-    UIA_ValuePatternId,
+    IUIAutomationTextPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope_Subtree,
+    UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId,
+    UIA_HelpTextPropertyId, UIA_InvokePatternId, UIA_IsEnabledPropertyId, UIA_IsPasswordPropertyId,
+    UIA_LegacyIAccessiblePatternId, UIA_NamePropertyId, UIA_PROPERTY_ID, UIA_ProcessIdPropertyId,
+    UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
 };
 use windows::core::BSTR;
 
@@ -168,6 +174,49 @@ fn map_rects(e: &mut UiaElement, region: [f64; 4], frame: [u32; 2]) {
     for c in &mut e.children {
         map_rects(c, region, frame);
     }
+    /// The focused text field of the target: never a password field and
+    /// never a control of another process. None when the focus is elsewhere.
+    fn focused_field(&self, target: TargetBinding) -> Option<IUIAutomationElement> {
+        // SAFETY: a plain UIA query on this thread's client.
+        let e = unsafe { self.uia.GetFocusedElement() }.ok()?;
+        // SAFETY: current property reads on a live element.
+        let (pid, control_type, password) = unsafe {
+            (
+                e.CurrentProcessId().map(|p| p as u32).unwrap_or(0),
+                e.CurrentControlType().map(|c| c.0).unwrap_or(0),
+                e.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(true),
+            )
+        };
+        if pid != target.pid || password || !matches!(uia::role(control_type), "field" | "combobox" | "document") {
+            return None;
+        }
+        if probe::start_time(pid) != Some(target.start_time) {
+            return None;
+        }
+        Some(e)
+    }
+
+    /// The whole text of the field and the text of its selected ranges.
+    /// None when the field has no readable text pattern.
+    fn field_text(e: &IUIAutomationElement) -> Option<(String, String)> {
+        // SAFETY: pattern calls on a live, non-password field of the target.
+        unsafe {
+            let p = e.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId).ok()?;
+            let doc = p.GetDocumentRange().ok()?;
+            let all = doc.GetText(-1).map(|t| t.to_string()).unwrap_or_default();
+            let sel = p.GetSelection().ok()?;
+            let n = sel.Length().unwrap_or(0);
+            let mut selected = String::new();
+            for i in 0..n {
+                if let Ok(r) = sel.GetElement(i)
+                    && let Ok(t) = r.GetText(-1)
+                {
+                    selected.push_str(&t.to_string());
+                }
+            }
+            Some((all, selected))
+        }
+    }
 }
 
 impl Accessibility for WinAx {
@@ -255,5 +304,74 @@ impl Accessibility for WinAx {
         }
         .map_err(err("act"))?;
         Ok(act.via())
+    }
+
+    fn select_all(&mut self, target: TargetBinding) -> Result<Option<String>, String> {
+        let Some(e) = self.focused_field(target) else {
+            return Ok(None);
+        };
+        // TextPattern's document range Select() selects all the text; the
+        // selection is read back and must cover the whole field.
+        // SAFETY: pattern calls on the focused field of the target.
+        unsafe {
+            let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) else {
+                return Err("selection_unverified".into());
+            };
+            let Ok(doc) = p.GetDocumentRange() else {
+                return Err("selection_unverified".into());
+            };
+            if doc.Select().is_err() {
+                return Err("selection_unverified".into());
+            }
+            let Ok(sel) = p.GetSelection() else {
+                return Err("selection_unverified".into());
+            };
+            let all = doc.GetText(-1).map(|t| t.to_string()).unwrap_or_default();
+            let n = sel.Length().unwrap_or(0);
+            let mut got = String::new();
+            for i in 0..n {
+                if let Ok(r) = sel.GetElement(i)
+                    && let Ok(t) = r.GetText(-1)
+                {
+                    got.push_str(&t.to_string());
+                }
+            }
+            if all.is_empty() || got != all {
+                return Err("selection_unverified".into());
+            }
+            // The summary names only the field's length, never its text.
+            Ok(Some(format!("{} chars", all.chars().count())))
+        }
+    }
+
+    fn replace_selection(&mut self, target: TargetBinding, text: &str) -> Result<(), String> {
+        let Some(e) = self.focused_field(target) else {
+            return Err("stale_target".into());
+        };
+        let Some((all, got)) = Self::field_text(&e) else {
+            return Err("stale_target".into());
+        };
+        // The whole field must still be selected (a refocus can collapse it).
+        if all.is_empty() || got != all {
+            return Err("stale_target".into());
+        }
+        // SAFETY: pattern calls on a live, non-password field of the target.
+        unsafe {
+            let Ok(v) = e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) else {
+                return Err("replacement_unverified".into());
+            };
+            if v.CurrentIsReadOnly().map(|b| b.as_bool()).unwrap_or(true) {
+                return Err("replacement_unverified".into());
+            }
+            if v.SetValue(&BSTR::from(text)).is_err() {
+                return Err("replacement_unverified".into());
+            }
+            let after = v.CurrentValue().map(|v| v.to_string()).unwrap_or_default();
+            if after != text {
+                // An ambiguous write is never retried as an append.
+                return Err("replacement_unverified".into());
+            }
+        }
+        Ok(())
     }
 }
