@@ -90,8 +90,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-pub const USAGE: &str =
-    "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] \
+pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] \
      [--display N] [--exclude-app NAME]... [--seconds N]";
 
 /// The fake app instance `--private` binds to in fake runs.
@@ -360,7 +359,15 @@ mod tests {
                 .as_deref(),
             Some("FixtureApp")
         );
-        let a = parse_args(&s(&["--display", "2", "--exclude-app", "1password", "--exclude-app", "keepass"])).unwrap();
+        let a = parse_args(&s(&[
+            "--display",
+            "2",
+            "--exclude-app",
+            "1password",
+            "--exclude-app",
+            "keepass",
+        ]))
+        .unwrap();
         assert_eq!(a.display, Some(2));
         assert_eq!(a.exclude, s(&["1password", "keepass"]));
         assert!(parse_args(&s(&["--display", "0"])).is_err());

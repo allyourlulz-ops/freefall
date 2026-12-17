@@ -130,7 +130,11 @@ mod tests {
         let a = vec![0u8; COLS * ROWS];
         assert_eq!(gate.feed_at(&a, w, h, 0.0, 1.0), Some(vec![0, 0, w, h]), "first frame");
         assert_eq!(gate.feed_at(&a, w, h, 0.5, 1.0), None, "unchanged, no heartbeat due");
-        assert_eq!(gate.feed_at(&a, w, h, 1.0, 1.0), Some(vec![]), "heartbeat: same picture");
+        assert_eq!(
+            gate.feed_at(&a, w, h, 1.0, 1.0),
+            Some(vec![]),
+            "heartbeat: same picture"
+        );
         let mut b = a.clone();
         b[(10 * COLS) + 50] = 255; // one cell near the top left (row 10, col 50)
         let rect = gate.feed_at(&b, w, h, 1.2, 1.0).unwrap();

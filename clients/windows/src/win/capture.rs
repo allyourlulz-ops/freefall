@@ -253,7 +253,11 @@ fn monitors() -> Vec<Monitor> {
             // SAFETY: a monitor handle from EnumDisplayMonitors; MDT_EFFECTIVE_DPI
             // gives the scale the desktop lays this monitor out at.
             let _ = unsafe { GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) };
-            let scale = if (48..=960).contains(&dx) { dx as f64 / 96.0 } else { 1.0 };
+            let scale = if (48..=960).contains(&dx) {
+                dx as f64 / 96.0
+            } else {
+                1.0
+            };
             Monitor {
                 handle,
                 rect: [r.left, r.top, r.right, r.bottom],
@@ -399,9 +403,17 @@ impl WinCapture {
 
     fn encode(&self, img: Bgra, owner: Option<TargetBinding>) -> Result<Frame, String> {
         let img = frame::downscale(img, frame::MAX_WIDTH);
-        let g = gate::grid(&img.data, img.width as usize, img.height as usize, img.width as usize * 4);
+        let g = gate::grid(
+            &img.data,
+            img.width as usize,
+            img.height as usize,
+            img.width as usize * 4,
+        );
         let now = self.clock.elapsed().as_secs_f64();
-        let Some(rect) = self.gate.borrow_mut().feed_at(&g, img.width as i64, img.height as i64, now, HEARTBEAT_S)
+        let Some(rect) = self
+            .gate
+            .borrow_mut()
+            .feed_at(&g, img.width as i64, img.height as i64, now, HEARTBEAT_S)
         else {
             return Ok(Frame {
                 jpeg: Vec::new(),

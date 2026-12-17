@@ -184,7 +184,10 @@ pub fn running_apps(
             .or_else(|| file.strip_suffix(".EXE"))
             .unwrap_or(file)
             .to_string();
-        if !name.is_empty() && !out.iter().any(|(n, b)| n.eq_ignore_ascii_case(&name) && *b == w.owner) && !out.iter().any(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+        if !name.is_empty()
+            && !out.iter().any(|(n, b)| n.eq_ignore_ascii_case(&name) && *b == w.owner)
+            && !out.iter().any(|(n, _)| n.eq_ignore_ascii_case(&name))
+        {
             out.push((name, w.owner));
         }
     }
@@ -406,7 +409,14 @@ mod tests {
         };
         let list = vec![(1, w(b, true)), (2, w(a, true)), (3, w(b, true)), (4, w(b, false))];
         let image = |pid: u32| {
-            Some(if pid == 2 { r"C:\a\keepass.exe" } else { r"C:\b\notepad.exe" }.to_string())
+            Some(
+                if pid == 2 {
+                    r"C:\a\keepass.exe"
+                } else {
+                    r"C:\b\notepad.exe"
+                }
+                .to_string(),
+            )
         };
         assert_eq!(
             running_apps(&list, &image),

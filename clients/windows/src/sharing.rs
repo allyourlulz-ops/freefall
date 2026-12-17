@@ -718,7 +718,10 @@ mod tests {
     fn the_scope_line_names_the_screen_or_private_app_and_recipient() {
         let openai = vec!["OpenAI".to_string()];
         assert_eq!(menu_bar_title(None, &openai, true), "Screen → OpenAI");
-        assert_eq!(menu_bar_title(Some("Safari"), &openai, true), "Private: Safari → OpenAI");
+        assert_eq!(
+            menu_bar_title(Some("Safari"), &openai, true),
+            "Private: Safari → OpenAI"
+        );
         assert_eq!(menu_bar_title(None, &openai, false), "Shared with OpenAI when you ask");
         assert_eq!(
             menu_bar_title(Some("Safari"), &["OpenAI".into(), "Google".into()], true),

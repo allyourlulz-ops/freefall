@@ -385,7 +385,14 @@ mod tests {
             plan_capture_excluding(&private(), [0.0, 0.0, 1920.0, 1080.0], &windows, &[APP]),
             Err(Refusal::ExcludedTarget)
         );
-        assert_eq!(plan_capture_excluding(&private(), [0.0, 0.0, 1920.0, 1080.0], &windows, &[OTHER]).unwrap().keep.unwrap().len(), 1);
+        assert_eq!(
+            plan_capture_excluding(&private(), [0.0, 0.0, 1920.0, 1080.0], &windows, &[OTHER])
+                .unwrap()
+                .keep
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]

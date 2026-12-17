@@ -210,7 +210,8 @@ impl<T: Transport> Client<T> {
             Ok(p) => p,
             Err(privacy::Refusal::ExcludedTarget) => {
                 self.guard.trip("the selected app is excluded from capture");
-                self.log.push("capture stopped: the selected app is excluded from capture".into());
+                self.log
+                    .push("capture stopped: the selected app is excluded from capture".into());
                 return Ok(false);
             }
             Err(why) => {
