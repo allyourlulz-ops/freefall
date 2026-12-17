@@ -225,8 +225,14 @@ impl<T: Transport> Client<T> {
     /// Ask the brain to stop the task with this id (`task.finish`). The tray's
     /// Stop keeps the session open when it knows the active task, so the next
     /// request reuses the same backends; a task that has not become active yet
-    /// is stopped by closing the session instead.
+    /// is stopped by closing the session instead. A stop also lets go of
+    /// whatever the agent holds and denies a confirmation still waiting
+    /// (never left unanswered).
     pub fn finish_task(&mut self, task_id: &str) -> Result<(), String> {
+        self.release_input();
+        if self.pending.is_some() {
+            self.answer_confirm(false)?;
+        }
         self.send(ev::TASK_FINISH, &json!({ "task_id": task_id }))
     }
 

@@ -583,6 +583,39 @@ fn background_mode_never_takes_over_but_esc_twice_still_stops() {
 }
 
 #[test]
+fn stop_releases_held_input_and_denies_a_pending_confirmation() {
+    let (client_end, brain_end) = mem_pair();
+    let (backends, h) = fakes::backends(None);
+    let mut cfg = ClientConfig::new("freefall-test/0.1");
+    cfg.mode = Mode::Drive;
+    cfg.drive_consent = true;
+    cfg.confirm = ConfirmPolicy::Ask;
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    let mut c = Client::new(cfg, client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    brain.expect("session.create");
+    let r = command(&mut brain, &mut c, json!([cmd("c1", "hold control")]));
+    assert!(r.iter().all(|r| r["ok"] == json!(true)), "{r:?}");
+    brain.say(
+        "confirm.request",
+        json!({"confirm_id": "k1", "summary": "press return (send)", "countdown_s": 10}),
+    );
+    c.pump(T).unwrap();
+    assert!(c.pending_confirm().is_some());
+    // The tray's Stop: the held key is let go and the confirmation is denied.
+    c.finish_task("t1").unwrap();
+    assert!(h.held.borrow().is_empty(), "the held key is let go");
+    assert!(c.pending_confirm().is_none());
+    assert_eq!(
+        brain.expect("confirm.reply"),
+        json!({"confirm_id": "k1", "approved": false})
+    );
+    assert_eq!(brain.expect("task.finish"), json!({"task_id": "t1"}));
+    assert_eq!(h.posted.borrow().last().unwrap().1.to_string(), "key_up control");
+}
+
+#[test]
 fn a_disconnect_releases_held_input_and_cancels_pending_work() {
     let (mut c, mut brain, h) = drive_session();
     let r = command(&mut brain, &mut c, json!([cmd("c1", "hold control")]));
