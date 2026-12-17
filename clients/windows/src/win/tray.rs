@@ -315,7 +315,7 @@ use windows::Win32::UI::WindowsAndMessaging::MF_CHECKED;
 
 const CMD_DISPLAY_BASE: u32 = 1100;
 const CMD_APP_BASE: u32 = 1200;
-const CMD_LIVE: u32 = 1006;
+const CMD_LIVE: u32 = 1007;
 
 /// The displays the picker offers: "Display N (W×H)" in points.
 fn picker_displays() -> Vec<(u32, String)> {
@@ -1114,7 +1114,7 @@ fn selection_from_page(value: Option<&serde_json::Value>, base: &Settings) -> Re
         let l = l.trim();
         if !l.is_empty() {
             let vendor = crate::sharing::split_spec(l).0;
-            if !tray::valid_spec(l) || !tray::LIVE_VENDORS.contains(&vendor.as_str()) {
+            if !tray::valid_spec(l) || !tray::LIVE_VENDORS.contains(&vendor) {
                 return Err("That Live provider is not one Freefall offers.".into());
             }
             s.live_provider = tray::live_for_app(Some(l));

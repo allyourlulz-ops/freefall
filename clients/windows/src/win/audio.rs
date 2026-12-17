@@ -410,12 +410,14 @@ impl AudioOutput for WinAudioOutput {
         if self.player.is_none() {
             self.player = Some(super::speech::Player::open()?);
         }
-        match self.player.as_mut() {
-            Some(player) if player.push(pcm) => Ok(()),
-            _ => {
-                self.player = None;
-                Err("waveOutWrite".into())
-            }
+        let Some(player) = self.player.as_mut() else {
+            return Err("waveOutOpen".into());
+        };
+        if player.push(pcm) {
+            Ok(())
+        } else {
+            self.player = None;
+            Err("waveOutWrite".into())
         }
     }
 

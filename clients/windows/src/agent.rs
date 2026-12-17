@@ -105,9 +105,6 @@ pub struct Status {
     pub live_note: Option<String>,
     /// Speech-to-text stays on this PC: Live is refused while it is so.
     pub voice_stays_local: bool,
-    /// The active scope and recipient: "Screen → OpenAI", "Private: Safari →
-    /// OpenAI", or while idle "Shared with OpenAI when you ask".
-    pub sharing: String,
     /// The talk key shown in the Ask window (`talk_key`).
     pub talk_key: TalkKey,
     /// The latest voice problem (silence, a busy microphone, a missing key,
@@ -1512,6 +1509,9 @@ impl Session {
             BrainEvent::Commands(_)
             | BrainEvent::ConfirmRequest(_)
             | BrainEvent::AxQuery(_)
+            | BrainEvent::LiveState(_)
+            | BrainEvent::LiveTranscript(_)
+            | BrainEvent::LiveActivity(_)
             | BrainEvent::Other(_) => {}
         }
     }

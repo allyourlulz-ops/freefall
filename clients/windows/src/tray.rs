@@ -196,7 +196,7 @@ pub fn live_for_app(spec: Option<&str>) -> String {
     };
     let s = s.trim();
     let vendor = sharing::split_spec(s).0;
-    if LIVE_VENDORS.contains(&vendor.as_str()) {
+    if LIVE_VENDORS.contains(&vendor) {
         s.to_string()
     } else {
         LIVE_DEFAULT.to_string()
@@ -211,7 +211,7 @@ pub fn live_provider_named(spec: &str) -> Option<&'static LiveProvider> {
 
 /// The key account a live provider spec needs; None for the offline fake.
 pub fn live_key(spec: &str) -> Option<&'static str> {
-    match sharing::split_spec(spec).0.as_str() {
+    match sharing::split_spec(spec).0 {
         "gemini-live" | "gemini" => Some("GEMINI_API_KEY"),
         "openai-realtime" | "realtime" | "openai" => Some("OPENAI_API_KEY"),
         _ => None,
@@ -531,7 +531,7 @@ pub fn parse_settings(text: &str) -> Settings {
                     s.live_provider = LIVE_DEFAULT.into();
                 } else if valid_spec(value) {
                     let spec = live_for_app(Some(value));
-                    if LIVE_VENDORS.contains(&sharing::split_spec(&spec).0.as_str()) {
+                    if LIVE_VENDORS.contains(&sharing::split_spec(&spec).0) {
                         s.live_provider = spec;
                     }
                 }
