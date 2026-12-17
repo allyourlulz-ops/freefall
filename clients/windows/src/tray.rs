@@ -268,15 +268,13 @@ pub fn python_program(exe: &Path, python_override: Option<PathBuf>) -> Result<Pa
         .map(|install| install.join("brain").join("python").join("python.exe"));
     match bundled {
         Some(p) if p.is_file() => Ok(p),
-        other => python_override
-            .filter(|p| p.is_file())
-            .ok_or_else(|| match other {
-                Some(p) => format!(
-                    "the bundled brain is missing at {}; reinstall Freefall",
-                    p.display()
-                ),
-                None => "the bundled brain is missing; reinstall Freefall".into(),
-            })?,
+        other => Ok(python_override.filter(|p| p.is_file()).ok_or_else(|| match other {
+            Some(p) => format!(
+                "the bundled brain is missing at {}; reinstall Freefall",
+                p.display()
+            ),
+            None => "the bundled brain is missing; reinstall Freefall".into(),
+        })?),
     }
 }
 

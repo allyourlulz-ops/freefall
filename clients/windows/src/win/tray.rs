@@ -167,7 +167,7 @@ fn run_app() -> i32 {
     let keys = crate::credentials::keys(&settings);
     let worker = Worker::start(
         initial,
-        settings,
+        settings.clone(),
         keys,
         exe,
         paths.log.clone(),

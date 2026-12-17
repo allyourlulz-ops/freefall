@@ -8,7 +8,6 @@
 //!
 //! The Windows calls are behind `cfg(windows)`; the rest is tested on any OS.
 
-use crate::sharing;
 use crate::tray::Settings;
 
 /// Target prefix of the app's generic credentials in the Credential Manager.
@@ -163,7 +162,7 @@ mod tests {
         assert!(!valid_account("1OPENAI"));
         assert!(!valid_account(&"A".repeat(65)));
         assert_eq!(target("OPENAI_API_KEY"), "Freefall|OPENAI_API_KEY");
-        for account in sharing::KEY_ACCOUNTS {
+        for account in crate::sharing::KEY_ACCOUNTS {
             assert!(valid_account(account), "{account}");
         }
     }
