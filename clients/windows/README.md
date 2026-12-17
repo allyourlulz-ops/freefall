@@ -393,7 +393,7 @@ and the status summary's sharing scope line (`Sharing: Stays on this PC`),
 with the new unit tests for the scope line, the exclusion and running-app
 lists, `blacken` and the settings round trip, all went through the same
 eight steps. The proof passed again on the MSI with the input modes
-(sha256 `5DBE42F8BD5FD2EED1A46A698356B52536A00D09F8A3149B889CAD22DC216C88`):
+(sha256 `452161FE79D1ED00DC1363B208F26B376938DE17526D8B012FA59CDC4CAEDC39`):
 the onboarding Agent page showed **Input mode** with **Dry run** planning
 only, **Drive** disabled until **Allow Drive mode** was turned on and
 disabled again when it was turned off, **Pointer speed** and **Ask before
