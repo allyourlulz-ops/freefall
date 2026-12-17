@@ -191,10 +191,8 @@ pub fn parse_settings(text: &str) -> Settings {
                     .accepted
                     .map(|set| set.into_iter().collect());
             }
-            "tunnel" => {
-                if value.is_empty() || sharing::tunnel_url_issue(value).is_none() {
-                    s.tunnel_url = value.to_string();
-                }
+            "tunnel" if value.is_empty() || sharing::tunnel_url_issue(value).is_none() => {
+                s.tunnel_url = value.to_string();
             }
             _ => {}
         }

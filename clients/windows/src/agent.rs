@@ -217,6 +217,9 @@ pub struct Worker {
 }
 
 impl Worker {
+    // The session needs the whole launch: the first status, the settings the
+    // user picked, the keys for the brain it starts, and where it lives.
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         initial: Status,
         settings: Settings,
