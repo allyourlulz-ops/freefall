@@ -11,6 +11,7 @@ use freefall_client_core::privacy::{AxNode, CaptureScope, TargetBinding};
 use freefall_client_core::protocol::*;
 use freefall_client_core::safety::{ConfirmPolicy, Decision, UserEvent, UserEventKind};
 use freefall_client_core::transport::{Incoming, MemTransport, Transport, mem_pair};
+use freefall_client_core::voice::{self, AudioStartError};
 use freefall_client_core::{Client, ClientConfig};
 use serde_json::{Value, json};
 
@@ -35,8 +36,8 @@ impl Brain {
                 (v["type"].as_str().unwrap().to_string(), v["data"].clone())
             }
             Incoming::Binary(b) => {
-                let (kind, _, seq, _) = media::decode(&b).unwrap();
-                ("media".into(), json!({"kind": kind as u8, "seq": seq}))
+                let (kind, _, seq, payload) = media::decode(&b).unwrap();
+                ("media".into(), json!({"kind": kind as u8, "seq": seq, "len": payload.len()}))
             }
             Incoming::Closed => panic!("closed"),
         }
@@ -962,15 +963,25 @@ fn session_with(mut cfg: ClientConfig, private: bool) -> (Client<MemTransport>, 
 #[test]
 fn draw_capabilities_follow_full_screen_and_drawings_visibility() {
     let (_, _, _, create) = session_with(ClientConfig::new("freefall-test/0.1"), false);
-    assert_eq!(create["capabilities"], json!(["ax.query", "draw", "draw.visible"]));
+    assert_eq!(create["capabilities"], json!(["ax.query", "draw", "voice.out", "draw.visible"]));
     // Private mode never lets the drawing layer into the frames.
     let (_, _, _, create) = session_with(ClientConfig::new("freefall-test/0.1"), true);
-    assert_eq!(create["capabilities"], json!(["ax.query", "ax.elements", "draw"]));
+    assert_eq!(create["capabilities"], json!(["ax.query", "ax.elements", "draw", "voice.out"]));
     // Drawings hidden from the model: draw, but no draw.visible.
     let mut cfg = ClientConfig::new("freefall-test/0.1");
     cfg.drawings_visible = false;
     let (_, _, _, create) = session_with(cfg, false);
-    assert_eq!(create["capabilities"], json!(["ax.query", "draw"]));
+    assert_eq!(create["capabilities"], json!(["ax.query", "draw", "voice.out"]));
+    // A client that cannot speak (the Linux preview) never claims voice.out.
+    let (client_end, brain_end) = mem_pair();
+    let (backends, handles) = fakes::backends(None);
+    *handles.speech_available.borrow_mut() = false;
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    let mut c = Client::new(ClientConfig::new("freefall-test/0.1"), client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    let create = brain.expect("session.create");
+    assert_eq!(create["capabilities"], json!(["ax.query", "draw", "draw.visible"]));
 }
 
 #[test]
@@ -979,7 +990,7 @@ fn guide_draws_and_points_with_zero_posted_input() {
     cfg.mode = Mode::Guide;
     cfg.platform = Some("windows".into());
     let (mut c, mut brain, h, create) = session_with(cfg, false);
-    assert_eq!(create["capabilities"], json!(["ax.query", "draw", "draw.visible"]));
+    assert_eq!(create["capabilities"], json!(["ax.query", "draw", "voice.out", "draw.visible"]));
     assert!(c.capture_once().unwrap());
     brain.expect("media");
     brain.expect("media.frame.meta");
@@ -1277,4 +1288,241 @@ fn element_drawings_follow_the_bound_app_and_its_password_fields() {
     );
     assert_eq!(r[0]["observed"]["via"], json!("overlay"));
     assert_eq!(c.board().items.len(), 0, "erase @save removed the box");
+}
+
+#[test]
+fn push_to_talk_sends_audio_frames_ends_with_the_pointer_and_shows_the_level() {
+    let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    *h.pointer.borrow_mut() = Some([640.4, 359.6]);
+    // Two samples at half scale, then an odd chunk whose last byte is dropped.
+    h.audio_chunks.borrow_mut().push_back(vec![0x00, 0x40, 0x00, 0x40]);
+    h.audio_chunks.borrow_mut().push_back(vec![0x00, 0x40, 0x07]);
+    c.test_voice("Earlier reply");
+    assert_eq!(h.speech_spoken.borrow().as_slice(), ["Earlier reply"]);
+    let stops = *h.speech_stops.borrow();
+
+    c.poll_talk(true).unwrap();
+    assert_eq!(*h.audio_started.borrow(), Some(None), "the system default microphone");
+    assert!(c.talking() && *h.audio_running.borrow());
+    assert_eq!(*h.speech_stops.borrow(), stops + 1, "the talk key silences playback at once");
+    let first = brain.next();
+    assert_eq!(
+        (first.0.as_str(), first.1["kind"].clone(), first.1["seq"].clone(), first.1["len"].clone()),
+        ("media", json!(2), json!(1), json!(4)),
+        "PCM16 24 kHz mono, media kind 2"
+    );
+    let second = brain.next();
+    assert_eq!(
+        (second.0.as_str(), second.1["seq"].clone(), second.1["len"].clone()),
+        ("media", json!(2), json!(2)),
+        "an odd trailing byte is never sent"
+    );
+    let view = h.overlay_views.borrow().last().cloned().unwrap();
+    assert_eq!(view.companion.state, CompanionState::Listening);
+    assert_eq!(view.companion.label, "Listening");
+    assert!((view.companion.mic_level - voice::audio_level(&[0x00, 0x40])).abs() < 1e-9);
+    assert!(view.companion.mic_level > 0.8, "{}", view.companion.mic_level);
+
+    // Release: the tail chunk goes first, then input.audio.end with the
+    // pointer where the user pointed at that moment (whole points).
+    *h.audio_tail.borrow_mut() = vec![vec![0x00, 0x40]];
+    c.poll_talk(false).unwrap();
+    assert!(!c.talking() && !*h.audio_running.borrow());
+    let tail = brain.next();
+    assert_eq!(
+        (tail.0.as_str(), tail.1["kind"].clone(), tail.1["seq"].clone(), tail.1["len"].clone()),
+        ("media", json!(2), json!(3), json!(2))
+    );
+    assert_eq!(
+        brain.expect("input.audio.end"),
+        json!({"pointer": {"x": 640.0, "y": 360.0}})
+    );
+    let view = h.overlay_views.borrow().last().cloned().unwrap();
+    assert_eq!(view.companion.state, CompanionState::Working);
+    assert_eq!((view.companion.label.as_str(), view.companion.mic_level), ("Thinking", 0.0));
+    assert!(c.take_voice_note().is_none());
+    assert!(brain.idle());
+}
+
+#[test]
+fn spoken_replies_are_off_by_default_and_speak_when_turned_on() {
+    let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    assert!(!c.cfg.voice);
+    assert_eq!(*h.speech_config.borrow(), (false, "system".to_string(), String::new()));
+    brain.say("say", json!({"text": "The button opens Settings."}));
+    c.pump(T).unwrap();
+    assert_eq!(c.said, ["The button opens Settings."], "the answer is always written");
+    assert!(h.speech_spoken.borrow().is_empty(), "silent unless spoken replies are on");
+    // Play a test reply speaks whatever the setting, and ignores a blank line.
+    c.test_voice("Hi, I'm Freefall.");
+    c.test_voice(" \n ");
+    assert_eq!(h.speech_spoken.borrow().as_slice(), ["Hi, I'm Freefall."]);
+
+    // The user turned spoken replies on with OpenAI's coral voice.
+    let mut cfg = ClientConfig::new("freefall-test/0.1");
+    cfg.voice = true;
+    cfg.voice_engine = "openai".into();
+    cfg.voice_name = "coral".into();
+    let (mut c2, mut brain2, h2, _) = session_with(cfg, false);
+    assert_eq!(*h2.speech_config.borrow(), (true, "openai".into(), "coral".into()));
+    brain2.say("say", json!({"text": "Done."}));
+    c2.pump(T).unwrap();
+    brain2.say("say", json!({"text": " \n "}));
+    c2.pump(T).unwrap();
+    assert_eq!(h2.speech_spoken.borrow().as_slice(), ["Done."], "a blank line speaks nothing");
+
+    // One Esc stops playback at once (and still clears drawings).
+    c2.on_user_event(esc(1.0)).unwrap();
+    assert_eq!(*h2.speech_stops.borrow(), 1);
+    // The talk key silences it too, before the microphone opens.
+    c2.poll_talk(true).unwrap();
+    assert_eq!(*h2.speech_stops.borrow(), 2);
+    c2.poll_talk(false).unwrap();
+    assert_eq!(brain2.expect("input.audio.end"), json!({}));
+}
+
+#[test]
+fn microphone_permission_and_missing_device_read_distinctly_and_keep_typed_ask() {
+    let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    let mut notes = Vec::new();
+    for (err, text) in [
+        (AudioStartError::Permission, "Microphone access is blocked"),
+        (AudioStartError::NoMicrophone, "No microphone was found"),
+        (AudioStartError::Unavailable, "Microphone unavailable"),
+    ] {
+        *h.audio_fail.borrow_mut() = Some(err);
+        c.poll_talk(true).unwrap();
+        assert!(!c.talking() && !*h.audio_running.borrow(), "{text}");
+        assert!(brain.idle(), "no input.audio.end is sent when the mic never opened");
+        let note = c.take_voice_note().unwrap();
+        assert!(note.contains(text), "{note}");
+        assert!(c.take_voice_note().is_none(), "a note is shown once");
+        let view = h.overlay_views.borrow().last().cloned().unwrap();
+        assert_eq!(view.companion.state, CompanionState::Error);
+        assert_eq!(view.companion.label, note);
+        notes.push(note);
+    }
+    notes.sort();
+    notes.dedup();
+    assert_eq!(notes.len(), 3, "each microphone problem reads differently");
+    // The session stays up: typed Ask goes out in the same session.
+    *h.audio_fail.borrow_mut() = None;
+    c.send_text("find the save button").unwrap();
+    assert_eq!(brain.expect("input.text.append"), json!({"text": "find the save button"}));
+    // Once the microphone can open again, push to talk works.
+    c.poll_talk(true).unwrap();
+    assert!(c.talking());
+    c.poll_talk(false).unwrap();
+    brain.expect("input.audio.end");
+}
+
+#[test]
+fn an_empty_push_to_talk_still_ends_and_silence_and_failures_read_distinctly() {
+    let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    *h.pointer.borrow_mut() = Some([100.2, 200.9]);
+    c.poll_talk(true).unwrap();
+    c.poll_talk(false).unwrap();
+    assert_eq!(
+        brain.expect("input.audio.end"),
+        json!({"pointer": {"x": 100.0, "y": 201.0}}),
+        "a tap with no audio still ends with the release pointer"
+    );
+    assert!(brain.idle());
+
+    // The brain heard no speech: silence has its own line.
+    brain.say("error", json!({"code": "audio_empty", "message": "No audio: hold the talk keys"}));
+    c.pump(T).unwrap();
+    let silence = c.take_voice_note().unwrap();
+    assert_eq!(silence, "No speech heard. Hold to talk and speak clearly.");
+    let view = h.overlay_views.borrow().last().cloned().unwrap();
+    assert_eq!(view.companion.state, CompanionState::Error);
+    assert_eq!(view.companion.label, silence);
+
+    // The brain's other audio errors keep distinct, plain words.
+    let cases = [
+        ("audio_busy", "Still transcribing, try again", "Still transcribing"),
+        ("bad_event", "Invalid event or busy session", "Press Stop first"),
+        ("audio", "Voice needs an API key for OpenAI. You can still type.", "API key"),
+        (
+            "audio",
+            "That was 130 s of speech; OpenAI transcribes at most 120 s at a time. Nothing was sent.",
+            "transcribes at most",
+        ),
+        ("audio", "The speech model parakeet:v3 is not downloaded.", "not downloaded"),
+        ("audio", "Cannot transcribe or start task", "Cannot transcribe"),
+    ];
+    let mut lines = vec![silence];
+    for (code, message, word) in cases {
+        brain.say("error", json!({"code": code, "message": message}));
+        c.pump(T).unwrap();
+        let note = c.take_voice_note().unwrap_or_else(|| panic!("{code}: no note"));
+        assert!(note.contains(word), "{code}: {note}");
+        lines.push(note);
+    }
+    lines.sort();
+    lines.dedup();
+    assert_eq!(lines.len(), cases.len() + 1, "every audio problem reads distinctly");
+
+    // An error that is not about audio is not a voice note.
+    brain.say("error", json!({"code": "dry_run_only", "message": "a scripted model plans in dry-run only"}));
+    c.pump(T).unwrap();
+    assert!(c.take_voice_note().is_none());
+    // A busy task is never dropped: typed Ask and the brain's next say still work.
+    c.send_text("try again").unwrap();
+    assert_eq!(brain.expect("input.text.append"), json!({"text": "try again"}));
+    brain.say("say", json!({"text": "A task is still running."}));
+    c.pump(T).unwrap();
+    assert_eq!(c.said.last().unwrap(), "A task is still running.");
+}
+
+#[test]
+fn spoken_and_typed_requests_share_one_session_and_never_drop_a_running_task() {
+    let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    brain.say("task.updated", json!({"task_id": "t1", "state": "active", "title": "Find the save button"}));
+    c.pump(T).unwrap();
+    // While the task runs, the user holds talk and speaks: the audio goes
+    // out in the same session and the active task is untouched.
+    h.audio_chunks.borrow_mut().push_back(vec![0x00, 0x40]);
+    c.poll_talk(true).unwrap();
+    assert!(c.talking());
+    assert_eq!(brain.expect("media")["kind"], json!(2));
+    // Typed Ask still goes out in the same session (no reconnect, no second
+    // session.create): the brain decides whether it is busy.
+    c.send_text("and close the dialog").unwrap();
+    assert_eq!(brain.expect("input.text.append"), json!({"text": "and close the dialog"}));
+    // Releasing ends the recording; the brain answers that a task runs.
+    c.poll_talk(false).unwrap();
+    assert_eq!(brain.expect("input.audio.end"), json!({}));
+    brain.say("error", json!({"code": "bad_event", "message": "Invalid event or busy session"}));
+    c.pump(T).unwrap();
+    assert_eq!(c.take_voice_note().unwrap(), "A task is running. Press Stop first.");
+    // The client stopped nothing: no task.finish went out, and the active
+    // task's next say still arrives.
+    assert!(brain.idle());
+    brain.say("say", json!({"text": "Still working on it."}));
+    c.pump(T).unwrap();
+    assert_eq!(c.said.last().unwrap(), "Still working on it.");
+}
+
+#[test]
+fn a_stopped_session_ignores_the_talk_key_and_stops_release_audio() {
+    let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    h.audio_chunks.borrow_mut().push_back(vec![0x00, 0x40]);
+    c.poll_talk(true).unwrap();
+    assert!(c.talking());
+    assert_eq!(brain.expect("media")["kind"], json!(2));
+
+    // One Esc silences playback; Esc twice stops everything and closes the
+    // microphone (the partial capture is dropped, never ended).
+    assert_eq!(c.on_user_event(esc(1.0)).unwrap(), Decision::Ignore);
+    assert!(c.talking(), "one Esc does not stop the talk key");
+    assert_eq!(c.on_user_event(esc(1.2)).unwrap(), Decision::KillAll);
+    assert!(c.stopped() && !c.talking() && !*h.audio_running.borrow());
+    assert_eq!(brain.expect("computer.input.nack")["scope"], json!("escape"));
+    assert!(*h.speech_stops.borrow() >= 3);
+    // Holding the talk keys after a stop opens nothing and sends nothing.
+    c.poll_talk(true).unwrap();
+    assert!(!c.talking() && !*h.audio_running.borrow());
+    c.poll_talk(false).unwrap();
+    assert!(brain.idle());
 }

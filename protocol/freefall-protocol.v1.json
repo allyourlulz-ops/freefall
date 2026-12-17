@@ -85,7 +85,7 @@
       "allOf": [
         {"if": {"properties": {"type": {"const": "session.create"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/SessionCreate"}}}},
         {"if": {"properties": {"type": {"const": "input.text.append"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputTextAppend"}}}},
-        {"if": {"properties": {"type": {"const": "input.audio.end"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/Empty"}}}},
+        {"if": {"properties": {"type": {"const": "input.audio.end"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputAudioEnd"}}}},
         {"if": {"properties": {"type": {"const": "computer.command.results"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/CommandResults"}}}},
         {"if": {"properties": {"type": {"const": "computer.input.nack"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputNack"}}}},
         {"if": {"properties": {"type": {"enum": ["task.activate", "task.dismiss", "task.finish"]}}}, "then": {"properties": {"data": {"$ref": "#/$defs/TaskAction"}}}},
@@ -120,9 +120,19 @@
       "required": ["type", "id", "session", "ts", "data"]
     },
     "Empty": {
-      "x-events": ["input.audio.end", "live.stop"], "x-direction": "client-to-brain",
+      "x-events": ["live.stop"], "x-direction": "client-to-brain",
       "type": "object", "additionalProperties": false, "properties": {},
       "examples": [{}]
+    },
+    "InputAudioEnd": {
+      "x-events": ["input.audio.end"], "x-direction": "client-to-brain", "x-swift": "InputAudioEnd",
+      "description": "Push to talk released, after the audio frames (media kind 2, PCM16 24 kHz mono) or with none at all (audio_empty). pointer is where the user pointed at that moment (whole global points), so a spoken instant command lands there; typed requests carry none.",
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "pointer": {"type": "object", "required": ["x", "y"], "additionalProperties": false,
+                    "properties": {"x": {"type": "number"}, "y": {"type": "number"}}}
+      },
+      "examples": [{"pointer": {"x": 600, "y": 400}}, {}]
     },
     "Rect": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4},
     "Size": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2},
@@ -189,7 +199,7 @@
     },
     "DrawEvent": {
       "x-events": ["draw.event"], "x-direction": "client-to-brain", "x-swift": "DrawEvent",
-      "description": "Something happened to the model's drawings that it did not do: the user cleared them (Esc, menu) or dismissed one, a drawing moved with its window or element (look again before clicking), or the user paused or resumed drawing. The brain turns it into one feedback line for the planner. ids are the drawings' @ids, when they had one. Only from clients with the draw capability. TODO: Windows and Linux.",
+      "description": "Something happened to the model's drawings that it did not do: the user cleared them (Esc, menu) or dismissed one, a drawing moved with its window or element (look again before clicking), or the user paused or resumed drawing. The brain turns it into one feedback line for the planner. ids are the drawings' @ids, when they had one. Only from clients with the draw capability. (The Linux preview acknowledges draw lines with NoOverlay and draws none.)",
       "type": "object", "required": ["kind"], "additionalProperties": false,
       "properties": {
         "kind": {"enum": ["cleared", "dismissed", "moved", "paused", "resumed"]},
@@ -413,6 +423,7 @@
     },
     "Say": {
       "x-events": ["say"], "x-direction": "brain-to-client", "x-swift": "SayEvent",
+      "description": "The answer in words. It is always written on screen; a client whose spoken replies are on (off by default) reads it out loud too.",
       "type": "object", "required": ["text"], "additionalProperties": false,
       "properties": {"text": {"type": "string"}},
       "examples": [{"text": "This is a dry run."}]

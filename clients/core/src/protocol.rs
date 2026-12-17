@@ -89,9 +89,10 @@ pub const BRAIN_TO_CLIENT: [&str; 15] = [
 ];
 
 /// Capabilities this client implements: reading the tree (`ax.query`),
-/// element tables on a bound target (`ax.elements`) and drawings on the
-/// overlay (`draw`). `live` and `voice.out` come later.
-pub const CAPABILITIES: [&str; 3] = ["ax.query", "ax.elements", "draw"];
+/// element tables on a bound target (`ax.elements`), drawings on the
+/// overlay (`draw`), and spoken replies (`voice.out`, when the client can
+/// speak). `live` comes later.
+pub const CAPABILITIES: [&str; 4] = ["ax.query", "ax.elements", "draw", "voice.out"];
 /// Lets the drawing layer into the frames the model sees (FullScreen capture
 /// only, with drawings visible).
 pub const CAP_DRAW_VISIBLE: &str = "draw.visible";
@@ -250,6 +251,17 @@ pub struct ConfirmReply {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct AnswerInsert {
     pub text: String,
+}
+
+/// Push to talk released: the user let go of the talk keys, after the
+/// audio frames (media kind 2, PCM16 24 kHz mono) or with none at all.
+/// `pointer` is where the user pointed at that moment (whole global
+/// points), so a spoken instant command lands there; typed requests carry
+/// none.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct InputAudioEnd {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<Point>,
 }
 
 /// Something happened to the model's drawings that it did not do: the user

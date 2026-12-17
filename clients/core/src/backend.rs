@@ -5,6 +5,7 @@ use crate::draw::DrawItem;
 use crate::plan::{PlannedEvent, PointerSpeed};
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};
+use crate::voice::AudioStartError;
 
 /// One encoded frame.
 #[derive(Debug, Clone)]
@@ -168,6 +169,64 @@ pub trait Desktop {
     }
 }
 
+/// Spoken replies (`say` lines, Settings > "Also speak replies"): the
+/// on-device system voice or a cloud voice. Off by default: the session
+/// still calls `configure` with the choice; speech is only read when the
+/// user turned it on or asked for a test reply.
+pub trait Speech {
+    /// Whether this client can speak at all (`voice.out` in session.create).
+    fn available(&self) -> bool {
+        false
+    }
+    /// The spoken-reply choice: on or off, `system` (on this PC) or
+    /// `openai` (cloud), and the voice name (empty = the default).
+    fn configure(&mut self, _enabled: bool, _engine: &str, _voice: &str) {}
+    /// Queue one line; lines play in order. The talk key, Esc or a stop
+    /// silences them.
+    fn speak(&mut self, _text: &str) {}
+    /// Silence now: the talk key, Esc, a stop or a new line to read.
+    fn stop(&mut self) {}
+}
+
+/// A client that cannot speak (the Linux preview): `say` lines are only
+/// written on screen.
+pub struct NoSpeech;
+
+impl Speech for NoSpeech {}
+
+/// Push-to-talk microphone capture: PCM16 24 kHz mono chunks, the same
+/// format the brain transcribes. Opening the microphone only happens
+/// while the user holds the talk key.
+pub trait AudioInput {
+    /// Input devices this OS lists, never opening one (`microphone` choice).
+    fn devices(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Open the microphone (`device`: None = the system default), refused
+    /// with a reason the user can act on when it cannot start.
+    fn start(&mut self, _device: Option<&str>) -> Result<(), AudioStartError> {
+        Err(AudioStartError::Unavailable)
+    }
+    /// Chunks captured since the last call (each even-length PCM16).
+    fn poll(&mut self) -> Result<Vec<Vec<u8>>, AudioStartError> {
+        Ok(Vec::new())
+    }
+    /// Stop capture; the last chunks go to the brain before
+    /// `input.audio.end`.
+    fn stop(&mut self) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
+    fn running(&self) -> bool {
+        false
+    }
+}
+
+/// A client without a microphone (the Linux preview): push to talk opens
+/// nothing.
+pub struct NoAudio;
+
+impl AudioInput for NoAudio {}
+
 /// The clipboard: `copy X Y W H` puts the brain's picture on it, and the
 /// answer card's Copy puts the answer's text on it.
 pub trait Clipboard {
@@ -217,14 +276,15 @@ pub enum CompanionState {
     Done,
 }
 
-/// The companion's status: its animation and line, and a confirmation
-/// waiting for Now or Cancel.
+/// The companion's status: its animation and line, a confirmation
+/// waiting for Now or Cancel, and the microphone level 0..1 while listening.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Companion {
     pub state: CompanionState,
     pub label: String,
     pub confirm: Option<String>,
     pub remaining_s: f64,
+    pub mic_level: f64,
 }
 
 /// Where Guide pointed: a ring and an optional label, until when.
@@ -287,4 +347,6 @@ pub struct Backends {
     pub desktop: Box<dyn Desktop>,
     pub clipboard: Box<dyn Clipboard>,
     pub overlay: Box<dyn Overlay>,
+    pub speech: Box<dyn Speech>,
+    pub audio: Box<dyn AudioInput>,
 }

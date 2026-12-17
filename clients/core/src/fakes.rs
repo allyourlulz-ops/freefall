@@ -3,16 +3,17 @@
 //! keyboard, so the whole client is testable on a Mac.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use crate::backend::{
-    Accessibility, AxAction, Backends, Capture, Change, Clipboard, Desktop, Frame, Input, OpenKind, Overlay,
-    OverlayEvent, OverlayView,
+    Accessibility, AudioInput, AxAction, Backends, Capture, Change, Clipboard, Desktop, Frame, Input, OpenKind, Overlay,
+    OverlayEvent, OverlayView, Speech,
 };
 use crate::plan::{Held, PlannedEvent, PointerSpeed};
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};
+use crate::voice::AudioStartError;
 
 /// 1280x800 JPEG: white, a blue button-sized block in the middle.
 pub const FIXTURE_JPEG: &[u8] = include_bytes!("../fixtures/frame.jpg");
@@ -295,6 +296,87 @@ impl Overlay for FakeOverlay {
     }
 }
 
+/// A fake speech engine: what it was configured with, every line it was
+/// asked to read, and how many times it was silenced. It can speak.
+#[derive(Default)]
+pub struct FakeSpeech {
+    /// The last `configure` call: (enabled, engine, voice).
+    pub config: Rc<RefCell<(bool, String, String)>>,
+    pub spoken: Rc<RefCell<Vec<String>>>,
+    pub stops: Rc<RefCell<u32>>,
+    /// Whether the client reports `voice.out` (`available`).
+    pub available: Rc<RefCell<bool>>,
+}
+
+impl Speech for FakeSpeech {
+    fn available(&self) -> bool {
+        *self.available.borrow()
+    }
+    fn configure(&mut self, enabled: bool, engine: &str, voice: &str) {
+        *self.config.borrow_mut() = (enabled, engine.to_string(), voice.to_string());
+    }
+    fn speak(&mut self, text: &str) {
+        if !text.trim().is_empty() {
+            self.spoken.borrow_mut().push(text.to_string());
+        }
+    }
+    fn stop(&mut self) {
+        *self.stops.borrow_mut() += 1;
+    }
+}
+
+impl FakeSpeech {
+    pub fn new() -> Self {
+        FakeSpeech {
+            available: Rc::new(RefCell::new(true)),
+            ..Default::default()
+        }
+    }
+}
+
+/// A fake microphone: the devices it lists, the chunks it hands out, the
+/// device each start opened with, and a switch to refuse `start`.
+#[derive(Default)]
+pub struct FakeAudioInput {
+    pub devices: Rc<RefCell<Vec<String>>>,
+    /// Chunks `poll` hands out.
+    pub chunks: Rc<RefCell<VecDeque<Vec<u8>>>>,
+    /// The device the last `start` opened with (None = the system default).
+    pub started: Rc<RefCell<Option<Option<String>>>>,
+    pub running: Rc<RefCell<bool>>,
+    /// The error `start` returns instead of opening the microphone.
+    pub fail: Rc<RefCell<Option<AudioStartError>>>,
+    /// The last chunks `stop` hands back.
+    pub tail: Rc<RefCell<Vec<Vec<u8>>>>,
+}
+
+impl AudioInput for FakeAudioInput {
+    fn devices(&self) -> Vec<String> {
+        self.devices.borrow().clone()
+    }
+    fn start(&mut self, device: Option<&str>) -> Result<(), AudioStartError> {
+        if let Some(e) = *self.fail.borrow() {
+            return Err(e);
+        }
+        *self.started.borrow_mut() = Some(device.map(str::to_string));
+        *self.running.borrow_mut() = true;
+        Ok(())
+    }
+    fn poll(&mut self) -> Result<Vec<Vec<u8>>, AudioStartError> {
+        if let Some(e) = *self.fail.borrow() {
+            return Err(e);
+        }
+        Ok(self.chunks.borrow_mut().drain(..).collect())
+    }
+    fn stop(&mut self) -> Vec<Vec<u8>> {
+        *self.running.borrow_mut() = false;
+        std::mem::take(&mut *self.tail.borrow_mut())
+    }
+    fn running(&self) -> bool {
+        *self.running.borrow()
+    }
+}
+
 /// Handles to inspect the fakes after they are boxed into `Backends`.
 pub struct FakeHandles {
     pub grabs: Rc<RefCell<u32>>,
@@ -322,6 +404,16 @@ pub struct FakeHandles {
     pub desktop_at: Rc<RefCell<Option<TargetBinding>>>,
     pub overlay_views: Rc<RefCell<Vec<OverlayView>>>,
     pub overlay_events: Rc<RefCell<Vec<OverlayEvent>>>,
+    pub speech_config: Rc<RefCell<(bool, String, String)>>,
+    pub speech_spoken: Rc<RefCell<Vec<String>>>,
+    pub speech_stops: Rc<RefCell<u32>>,
+    pub speech_available: Rc<RefCell<bool>>,
+    pub audio_devices: Rc<RefCell<Vec<String>>>,
+    pub audio_chunks: Rc<RefCell<VecDeque<Vec<u8>>>>,
+    pub audio_started: Rc<RefCell<Option<Option<String>>>>,
+    pub audio_running: Rc<RefCell<bool>>,
+    pub audio_fail: Rc<RefCell<Option<AudioStartError>>>,
+    pub audio_tail: Rc<RefCell<Vec<Vec<u8>>>>,
 }
 
 /// Fake backends. `target` makes the fake capture report frames from that
@@ -343,6 +435,8 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
     let desktop = FakeDesktop::default();
     let clipboard = FakeClipboard::default();
     let overlay = FakeOverlay::default();
+    let speech = FakeSpeech::new();
+    let audio = FakeAudioInput::default();
     let handles = FakeHandles {
         grabs: capture.grabs.clone(),
         tree: ax.tree.clone(),
@@ -369,6 +463,16 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         desktop_at: desktop.at.clone(),
         overlay_views: overlay.views.clone(),
         overlay_events: overlay.events.clone(),
+        speech_config: speech.config.clone(),
+        speech_spoken: speech.spoken.clone(),
+        speech_stops: speech.stops.clone(),
+        speech_available: speech.available.clone(),
+        audio_devices: audio.devices.clone(),
+        audio_chunks: audio.chunks.clone(),
+        audio_started: audio.started.clone(),
+        audio_running: audio.running.clone(),
+        audio_fail: audio.fail.clone(),
+        audio_tail: audio.tail.clone(),
     };
     (
         Backends {
@@ -379,6 +483,8 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
             desktop: Box::new(desktop),
             clipboard: Box::new(clipboard),
             overlay: Box::new(overlay),
+            speech: Box::new(speech),
+            audio: Box::new(audio),
         },
         handles,
     )

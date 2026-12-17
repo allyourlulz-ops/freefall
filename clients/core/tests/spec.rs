@@ -158,6 +158,14 @@ fn client_payloads_fit_the_spec() {
     );
     keys_fit(
         &s,
+        "InputAudioEnd",
+        &InputAudioEnd {
+            pointer: Some(Point { x: 600.0, y: 400.0 }),
+        },
+    );
+    keys_fit(&s, "InputAudioEnd", &InputAudioEnd { pointer: None });
+    keys_fit(
+        &s,
         "DrawEvent",
         &DrawEvent {
             kind: "cleared".into(),

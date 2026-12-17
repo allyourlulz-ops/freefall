@@ -21,6 +21,7 @@ use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
 use crate::protocol::*;
 use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent, UserEventKind};
 use crate::transport::{Incoming, Transport};
+use crate::voice;
 
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
@@ -44,6 +45,14 @@ pub struct ClientConfig {
     /// `platform` in session.create (macos, windows, linux): the brain plans
     /// ctrl shortcuts on Windows and Linux. From the client name by default.
     pub platform: Option<String>,
+    /// Also speak replies (`say` lines, Settings): off by default.
+    pub voice: bool,
+    /// The reply voice: "system" (on this PC) or "openai" (cloud).
+    pub voice_engine: String,
+    /// The chosen voice name: empty = the engine's default.
+    pub voice_name: String,
+    /// The chosen microphone name: empty = the system default.
+    pub microphone: String,
 }
 
 impl ClientConfig {
@@ -59,6 +68,10 @@ impl ClientConfig {
             drawings: true,
             drawings_visible: true,
             platform: platform_of(client_name).map(str::to_string),
+            voice: false,
+            voice_engine: "system".into(),
+            voice_name: String::new(),
+            microphone: String::new(),
         }
     }
 }
@@ -140,11 +153,21 @@ pub struct Client<T: Transport> {
     pub said: Vec<String>,
     pub labels: Vec<String>,
     pub results: Vec<CommandResult>,
+    /// Push to talk: the talk keys are held and the microphone is capturing.
+    talking: bool,
+    /// Sequence number of the audio frames sent.
+    audio_seq: u32,
+    /// A voice problem the tray status has not shown yet (silence, a busy
+    /// microphone, a missing key, a missing model, ...).
+    voice_note: Option<String>,
 }
 
 impl<T: Transport> Client<T> {
     pub fn new(cfg: ClientConfig, t: T, mut b: Backends) -> Self {
         b.input.set_pointer_speed(cfg.pointer_speed);
+        // Spoken replies are off by default: the engine still learns the
+        // choice, so "Play a test reply" can speak before they are turned on.
+        b.speech.configure(cfg.voice, &cfg.voice_engine, &cfg.voice_name);
         let guard = FrameGuard::new(&cfg.scope);
         Client {
             cfg,
@@ -175,6 +198,9 @@ impl<T: Transport> Client<T> {
             said: Vec::new(),
             labels: Vec::new(),
             results: Vec::new(),
+            talking: false,
+            audio_seq: 0,
+            voice_note: None,
         }
     }
 
@@ -217,6 +243,9 @@ impl<T: Transport> Client<T> {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
         }
         capabilities.push(CAPABILITIES[2].to_string()); // drawings on the overlay
+        if self.b.speech.available() {
+            capabilities.push(CAPABILITIES[3].to_string()); // spoken replies
+        }
         if self.cfg.drawings_visible && matches!(self.cfg.scope, CaptureScope::FullScreen { .. }) {
             // The drawing layer reaches the model's frames (full screen only,
             // never Private); the overlay excludes itself from capture otherwise.
@@ -260,6 +289,142 @@ impl<T: Transport> Client<T> {
         self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
     }
 
+    /// Push to talk: `held` is whether the talk keys are down now. On the
+    /// rising edge the talk key silences any spoken reply and opens the
+    /// microphone (Settings' choice, else the system default). While held,
+    /// each captured chunk goes to the brain as media kind 2 (PCM16 24 kHz
+    /// mono), trimmed to whole samples. On release the tail chunks go
+    /// first, then `input.audio.end` carries the pointer where the user
+    /// pointed at that moment (whole global points); typed requests never
+    /// send one. A stopped session ignores the key. A microphone that
+    /// cannot open is reported in `voice_note` and never ends the session:
+    /// typed Ask keeps working.
+    pub fn poll_talk(&mut self, held: bool) -> Result<(), String> {
+        if !held {
+            if self.talking {
+                self.end_talk()?;
+            }
+            return Ok(());
+        }
+        if self.stopped {
+            return Ok(());
+        }
+        if !self.talking {
+            // The talk key silences Freefall at once.
+            self.b.speech.stop();
+            let device = Some(self.cfg.microphone.trim().to_string()).filter(|d| !d.is_empty());
+            match self.b.audio.start(device.as_deref()) {
+                Ok(()) => {
+                    self.talking = true;
+                    self.voice_note = None;
+                    self.companion.mic_level = 0.0;
+                    self.companion.state = CompanionState::Listening;
+                    self.companion.label = "Listening".into();
+                    self.refresh_overlay();
+                }
+                Err(e) => {
+                    self.talking = false;
+                    let line = e.line().to_string();
+                    self.log.push(format!("microphone: {line}"));
+                    self.voice_note = Some(line.clone());
+                    self.companion.state = CompanionState::Error;
+                    self.companion.label = line;
+                    self.refresh_overlay();
+                    return Ok(());
+                }
+            }
+        }
+        match self.b.audio.poll() {
+            Ok(chunks) => {
+                for chunk in chunks {
+                    if let Err(e) = self.send_audio_chunk(&chunk) {
+                        // The connection failed part way: let go of the mic.
+                        self.talking = false;
+                        let _ = self.b.audio.stop();
+                        self.companion.mic_level = 0.0;
+                        return Err(e);
+                    }
+                }
+            }
+            Err(e) => {
+                // Capture failed part way: end the input so the brain never
+                // keeps the partial recording for the next talk, then say why.
+                let line = e.line().to_string();
+                self.end_talk()?;
+                self.log.push(format!("microphone: {line}"));
+                self.voice_note = Some(line.clone());
+                self.companion.state = CompanionState::Error;
+                self.companion.label = line;
+                self.refresh_overlay();
+            }
+        }
+        Ok(())
+    }
+
+    fn send_audio_chunk(&mut self, pcm: &[u8]) -> Result<(), String> {
+        let even = pcm.len() - pcm.len() % 2;
+        if even == 0 {
+            return Ok(());
+        }
+        let ts = self.now();
+        self.audio_seq += 1;
+        let frame = media::encode(MediaKind::AudioIn, ts, self.audio_seq, &pcm[..even]);
+        self.t.send_binary(frame)?;
+        self.companion.mic_level = voice::audio_level(&pcm[..even]);
+        self.refresh_overlay();
+        Ok(())
+    }
+
+    /// Push to talk released: the last chunks go to the brain, then
+    /// `input.audio.end` with the pointer at that moment, even when no
+    /// audio was captured at all (the brain then says no speech was heard).
+    fn end_talk(&mut self) -> Result<(), String> {
+        self.talking = false;
+        let tail = self.b.audio.stop();
+        self.companion.mic_level = 0.0;
+        for chunk in tail {
+            self.send_audio_chunk(&chunk)?;
+        }
+        let pointer = self.b.desktop.pointer().map(|p| Point {
+            x: p[0].round(),
+            y: p[1].round(),
+        });
+        self.send(ev::INPUT_AUDIO_END, &InputAudioEnd { pointer })?;
+        self.companion.state = CompanionState::Working;
+        self.companion.label = "Thinking".into();
+        self.refresh_overlay();
+        Ok(())
+    }
+
+    /// Stop the microphone without ending the input (a stop or exit): the
+    /// partial capture is dropped.
+    fn stop_talk(&mut self) {
+        if self.talking {
+            self.talking = false;
+            let _ = self.b.audio.stop();
+            self.companion.mic_level = 0.0;
+        }
+    }
+
+    /// True while the talk keys are held and the microphone is capturing.
+    pub fn talking(&self) -> bool {
+        self.talking
+    }
+
+    /// A voice problem the tray status has not shown yet (silence, a busy
+    /// microphone, a missing key, a missing speech model, ...). Taken once.
+    pub fn take_voice_note(&mut self) -> Option<String> {
+        self.voice_note.take()
+    }
+
+    /// Speak one line now, whatever the spoken-replies setting: the setup
+    /// page's "Play a test reply". Blank text is ignored.
+    pub fn test_voice(&mut self, text: &str) {
+        if !text.trim().is_empty() {
+            self.b.speech.speak(text);
+        }
+    }
+
     /// Ask the brain to stop the task with this id (`task.finish`). The tray's
     /// Stop keeps the session open when it knows the active task, so the next
     /// request reuses the same backends; a task that has not become active yet
@@ -268,6 +433,10 @@ impl<T: Transport> Client<T> {
     /// (never left unanswered).
     pub fn finish_task(&mut self, task_id: &str) -> Result<(), String> {
         self.release_input();
+        // A stop (the tray's Stop) silences Freefall and drops a capture
+        // in progress, as Esc twice does.
+        self.b.speech.stop();
+        self.stop_talk();
         self.insert_pending = false;
         if self.pending.is_some() {
             self.answer_confirm(false)?;
@@ -439,7 +608,15 @@ impl<T: Transport> Client<T> {
                 };
                 self.companion.label = l.label.clone();
             }
-            BrainEvent::Say(s) => self.said.push(s.text.clone()),
+            BrainEvent::Say(s) => {
+                self.said.push(s.text.clone());
+                // Spoken replies are off by default: `say` is always written
+                // in the tray, and only read out loud when the user turned
+                // them on. A blank line speaks nothing.
+                if self.cfg.voice && !s.text.trim().is_empty() {
+                    self.b.speech.speak(&s.text);
+                }
+            }
             BrainEvent::Error(e) => {
                 self.log.push(format!("brain error {}: {}", e.code, e.message));
                 if e.code == "insert" || e.code == "bad_event" {
@@ -447,6 +624,17 @@ impl<T: Transport> Client<T> {
                     self.insert_pending = false;
                     self.companion.state = CompanionState::Error;
                     self.companion.label = e.message.clone();
+                }
+                // A spoken request that could not be heard or transcribed
+                // reads differently from every other brain error: silence,
+                // a busy microphone, a running task, a missing key, too long
+                // a recording, or a missing speech model.
+                if let Some(problem) = voice::classify_brain_error(&e.code, &e.message) {
+                    let line = voice::audio_line(problem, &e.message);
+                    self.log.push(format!("voice: {line}"));
+                    self.voice_note = Some(line.clone());
+                    self.companion.state = CompanionState::Error;
+                    self.companion.label = line;
                 }
             }
             BrainEvent::Commands(c) => {
@@ -1184,9 +1372,11 @@ impl<T: Transport> Client<T> {
         let interrupts = !matches!(self.cfg.mode, Mode::Background | Mode::Guide);
         let busy = interrupts && (!self.in_flight.is_empty() || !self.b.input.held().is_empty());
         let d = self.arbiter.observe(e, busy);
-        // One Esc clears every drawing (the brain hears `draw.event
-        // cleared`); Esc twice still stops everything.
+        // One Esc silences any spoken reply and clears every drawing (the
+        // brain hears `draw.event cleared`); Esc twice still stops
+        // everything.
         if e.tag != safety::EVENT_TAG && matches!(e.kind, UserEventKind::KeyDown { escape: true }) {
+            self.b.speech.stop();
             self.clear_drawings("user")?;
         }
         let scope = match d {
@@ -1194,6 +1384,8 @@ impl<T: Transport> Client<T> {
             Decision::Interrupt => NackScope::UserInput,
             Decision::KillAll => {
                 self.stopped = true;
+                self.b.speech.stop();
+                self.stop_talk();
                 // A confirmation still waiting is denied: never left unanswered.
                 if self.pending.is_some() {
                     self.answer_confirm(false)?;
@@ -1318,9 +1510,15 @@ pub fn select_all(keys: &[String]) -> bool {
             .any(|k| matches!(k.to_ascii_lowercase().as_str(), "control" | "ctrl" | "rightcontrol"))
 }
 
-/// Exit, an error or a panic: never leave a key or button down.
+/// Exit, an error or a panic: silence Freefall, close the microphone and
+/// never leave a key or button down.
 impl<T: Transport> Drop for Client<T> {
     fn drop(&mut self) {
+        self.b.speech.stop();
+        if self.talking {
+            self.talking = false;
+            let _ = self.b.audio.stop();
+        }
         let _ = self.release_input();
     }
 }
