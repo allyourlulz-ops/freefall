@@ -1616,6 +1616,8 @@ fn append_menu(menu: HMENU, flags: MENU_ITEM_FLAGS, id: u32, text: &str) -> Resu
 }
 
 fn quit_app(app: &Rc<RefCell<TrayApp>>) {
+    // A speech-model download or check still running is stopped with the app.
+    super::speechmodel::cancel();
     let (windows, tray_hwnd) = {
         let mut a = match app.try_borrow_mut() {
             Ok(a) => a,
