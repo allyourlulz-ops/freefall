@@ -495,7 +495,17 @@ unit, 6 brain, 24 session and 3 spec tests), the 84 Windows library
 tests (open on Windows paths, the pointer lane and display scale, UIPI
 integrity, the pointer speed and confirmation settings, the mode line and
 the status prompt), clippy with warnings denied, rustfmt, the UI typecheck
-and the pytest and ruff checks all passed. The proof
+and the pytest and ruff checks all passed. The proof passed again on the MSI
+with drawings, the companion and answer cards (sha256
+`A7D0CC20FC12694C799825FE1EF9CE975D5B057D9FCEE4F521F9D6FC1A458204`): the
+onboarding Agent page showed **Drawing** with **Let Freefall draw on my
+screen: On** and **Let the model see its drawings: On**; turning drawing
+off disabled the visibility toggle and turning it back on enabled it
+again, through the same eight steps. On that PC the core tests (38 unit
+tests including the draw module, 6 brain, 30 session and 3 spec tests), the
+85 Windows library tests (the drawing settings round trip and the
+password-field rect mapping), clippy with warnings denied, rustfmt, the UI
+typecheck and the pytest and ruff checks all passed. The proof
 drives the WebView2 pages over the WebView2 DevTools
 protocol on a loopback port the tray app adds for that run
 (`FREEFALL_UI_BROWSER_ARGS`), and reads the installed CLI's output, so it
