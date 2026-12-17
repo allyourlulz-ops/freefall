@@ -307,6 +307,8 @@ fn pick_target(name: &str) -> Option<TargetBinding> {
     crate::win::find_target(name).ok()
 }
 
+use windows::Win32::UI::WindowsAndMessaging::MF_CHECKED;
+
 const CMD_DISPLAY_BASE: u32 = 1100;
 const CMD_APP_BASE: u32 = 1200;
 
