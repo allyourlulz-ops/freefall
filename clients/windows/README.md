@@ -96,7 +96,14 @@ github.com/bilalgursen/liquid-glass, its WebGL2 engine copied verbatim: a
 scene of a deep wall, four colour discs and a scrim; clear glass pills and
 buttons that bend it; frosted panes for the first-run text and the summary;
 and a status pill in the window header. The Windows app theme picks dark or
-light (`FREEFALL_UI_THEME=dark|light` overrides it for one run).
+light (`FREEFALL_UI_THEME=dark|light` overrides it for one run). Motion
+(`motion`, pinned 15.0.3, imported from `motion/react`; MIT, bundled into
+`bin\ui\`) moves the page like the kit's own glass: the selected onboarding tab
+is one lens that slides between the tabs on a spring (the kit's
+`SPRINGS.slide`), a new page's title, line and panel arrive out of the kit's
+swap blur (`glass-in`, 0.38 s), the voice switch's knob springs like the
+kit's press and the status pill's dot eases to its new phase's colour.
+`prefers-reduced-motion` makes each change instant.
 
 The page and the tray app talk in JSON. The page posts `ready`, `ask`,
 `demo`, `continue`, `saveKey`, `forgetKey`, `quit`, `close` and `drag`; the

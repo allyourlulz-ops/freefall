@@ -1,5 +1,6 @@
 import { StrictMode, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { motion, useReducedMotion } from 'motion/react'
 
 import { GlassButton } from './components/liquid-glass/glass-button'
 import { GlassInput } from './components/liquid-glass/glass-input'
@@ -115,10 +116,25 @@ function phaseColor(phase: string) {
 const PANEL =
   'rounded-2xl border border-black/10 bg-white/60 backdrop-blur-md dark:border-white/10 dark:bg-white/5'
 
+// Liquid Glass motion, with Motion (motion/react): the selected tab is one lens
+// that slides between them on a spring (the kit's SPRINGS.slide), a switch's knob
+// springs like the kit's press, and a new page arrives out of the kit's swap blur
+// (glass-in: 0.38 s, cubic-bezier(.2,.8,.2,1)). Reduced motion is instant.
+const LENS = { type: 'spring', visualDuration: 0.3, bounce: 0.22 } as const
+const KNOB = { type: 'spring', visualDuration: 0.24, bounce: 0.3 } as const
+const SLIDE = { type: 'spring', visualDuration: 0.32, bounce: 0.14 } as const
+
 function StatusPill({ status }: { status?: Status }) {
+  const reduce = useReducedMotion()
   return (
     <GlassPill className="h-[30px] gap-2 px-3.5 text-[12.5px] font-medium">
-      <span className="size-2 shrink-0 rounded-full" style={{ background: phaseColor(status?.phase ?? 'starting') }} />
+      {/* The dot eases to the new phase's colour. */}
+      <motion.span
+        initial={false}
+        animate={{ backgroundColor: phaseColor(status?.phase ?? 'starting') }}
+        transition={reduce ? { duration: 0 } : { duration: 0.4, ease: 'easeOut' }}
+        className="size-2 shrink-0 rounded-full"
+      />
       <span className="max-w-[440px] truncate">{status?.line || 'Starting'}</span>
     </GlassPill>
   )
@@ -247,6 +263,7 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
   const [replacingKey, setReplacingKey] = useState(false)
   const [manualOpen, setManualOpen] = useState(false)
   const [error, setError] = useState('')
+  const reduce = useReducedMotion()
 
   // The page may load before the host's catalog arrives; take it once.
   const synced = useRef(false)
@@ -466,29 +483,62 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
               key={name}
               type="button"
               onClick={() => goTab(i)}
-              className={`h-[24px] rounded-full px-3 transition-colors ${
-                i === page ? 'bg-[#FF6233] text-white' : 'text-(--ink-2) hover:text-(--ink)'
+              className={`relative h-[24px] rounded-full px-3 transition-colors ${
+                i === page ? 'text-white' : 'text-(--ink-2) hover:text-(--ink)'
               }`}
             >
-              {name}
+              {/* One lens for the selected tab: Motion slides it between the tabs on a spring. */}
+              {i === page ? (
+                <motion.span
+                  layoutId="onboarding-tab"
+                  transition={reduce ? { duration: 0 } : LENS}
+                  className="absolute inset-0 rounded-full bg-[#FF6233]"
+                />
+              ) : null}
+              <span className="relative z-10">{name}</span>
             </button>
           ))}
         </GlassPill>
-        <h1 className="absolute top-[276px] left-[40px] w-[720px] text-[26px] leading-[34px] font-semibold text-(--ink)">
-          {PAGES[page]}
-        </h1>
-        <p className="absolute top-[316px] left-[40px] w-[720px] text-[14px] leading-5 text-(--ink-2)">
-          {page === 0
-            ? 'Pick the model that plans and checks what Freefall does. Nothing is captured or sent yet.'
-            : page === 1
-              ? 'Nothing leaves your PC until you choose Continue.'
-              : page === 2
-                ? 'What Windows lets Freefall do. There are no permission prompts to wait for.'
-                : page === 3
-                  ? 'Spoken replies stay off unless you turn them on.'
-                  : 'Try Freefall before you send anything real.'}
-        </p>
-        <div className={`${PANEL} absolute top-[352px] left-[40px] h-[312px] w-[720px] min-h-0 overflow-y-auto px-5 py-4`}>
+        {/* The page's title and line arrive on a spring, out of the kit's swap blur. */}
+        <motion.div
+          key={`title-${page}`}
+          initial={reduce ? false : { opacity: 0, y: 6, filter: 'blur(3px)' }}
+          animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+          transition={
+            reduce
+              ? { duration: 0 }
+              : {
+                  y: SLIDE,
+                  opacity: { duration: 0.38, ease: [0.2, 0.8, 0.2, 1] },
+                  filter: { duration: 0.38, ease: [0.2, 0.8, 0.2, 1] },
+                }
+          }
+          className="absolute top-[276px] left-[40px] w-[720px]"
+        >
+          <h1 className="text-[26px] leading-[34px] font-semibold text-(--ink)">{PAGES[page]}</h1>
+          <p className="mt-1.5 text-[14px] leading-5 text-(--ink-2)">
+            {page === 0
+              ? 'Pick the model that plans and checks what Freefall does. Nothing is captured or sent yet.'
+              : page === 1
+                ? 'Nothing leaves your PC until you choose Continue.'
+                : page === 2
+                  ? 'What Windows lets Freefall do. There are no permission prompts to wait for.'
+                  : page === 3
+                    ? 'Spoken replies stay off unless you turn them on.'
+                    : 'Try Freefall before you send anything real.'}
+          </p>
+        </motion.div>
+        <motion.div
+          key={`page-${page}`}
+          initial={reduce ? false : { opacity: 0, filter: 'blur(3px)' }}
+          animate={{ opacity: 1, filter: 'blur(0px)' }}
+          transition={
+            reduce
+              ? { duration: 0 }
+              : { opacity: { duration: 0.38, ease: [0.2, 0.8, 0.2, 1] }, filter: { duration: 0.38, ease: [0.2, 0.8, 0.2, 1] } }
+          }
+          className={`${PANEL} absolute top-[352px] left-[40px] h-[312px] w-[720px] min-h-0 overflow-y-auto px-5 py-4`}
+        >
           {page === 0 ? (
             <div className="flex flex-col gap-3">
               <div className="flex items-center justify-between">
@@ -787,10 +837,10 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
                     voice ? 'bg-[#FF6233]' : 'bg-black/20 dark:bg-white/20'
                   }`}
                 >
-                  <span
-                    className={`absolute top-[2px] size-[18px] rounded-full bg-white transition-[left] ${
-                      voice ? 'left-[18px]' : 'left-[2px]'
-                    }`}
+                  <motion.span
+                    animate={{ x: voice ? 16 : 0 }}
+                    transition={reduce ? { duration: 0 } : KNOB}
+                    className="absolute top-[2px] left-[2px] size-[18px] rounded-full bg-white"
                   />
                 </span>
               </button>
@@ -831,7 +881,7 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
               </div>
             </div>
           ) : null}
-        </div>
+        </motion.div>
         <div className="absolute top-[672px] left-[40px] h-[16px] w-[720px] truncate text-[12px] leading-4 text-[#E3365A] dark:text-[#FF5577]">
           {error}
         </div>

@@ -40,7 +40,22 @@ def test_the_msi_builds_the_tray_ui_with_node_and_stages_it():
     assert package["dependencies"]["react"] == "19.3.1"
     assert package["devDependencies"]["tailwindcss"] == "4.3.5"
     assert package["dependencies"]["@ui-sdk/react"] == "0.1.0-beta.13"
+    assert package["dependencies"]["motion"] == "15.0.3"
+    lock = json.loads((ROOT / "clients/windows/ui/package-lock.json").read_text(encoding="utf-8"))
+    assert lock["packages"][""]["dependencies"]["motion"] == "15.0.3"
+    assert lock["packages"]["node_modules/motion"]["version"] == "15.0.3"
+    assert lock["packages"]["node_modules/framer-motion"]["version"] == "15.0.3"
     assert "node_modules/" in (ROOT / ".gitignore").read_text(encoding="utf-8")
+
+
+def test_the_tray_ui_moves_with_liquid_glass_springs():
+    app = (ROOT / "clients/windows/ui/src/app.tsx").read_text(encoding="utf-8")
+    assert "from 'motion/react'" in app
+    assert 'layoutId="onboarding-tab"' in app
+    assert "visualDuration" in app
+    assert "useReducedMotion" in app
+    readme = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
+    assert "motion/react" in readme and "SPRINGS.slide" in readme
 
 
 def test_the_tray_dialogs_are_webview2_windows_hosting_the_page():
