@@ -361,22 +361,22 @@ impl WinCapture {
     fn monitor_stream(&self, display: u32, m: Monitor) -> Result<Bgra, String> {
         let key = -(display as isize);
         let mut streams = self.streams.borrow_mut();
-        if !streams.contains_key(&key) {
+        if let std::collections::hash_map::Entry::Vacant(slot) = streams.entry(key) {
             // SAFETY: a monitor handle from EnumDisplayMonitors, re-read above.
             let item: GraphicsCaptureItem =
                 unsafe { Self::interop()?.CreateForMonitor(m.handle) }.map_err(err("monitor item"))?;
-            streams.insert(key, Stream::open(&self.d3d, item)?);
+            slot.insert(Stream::open(&self.d3d, item)?);
         }
         streams.get_mut(&key).unwrap().latest(&self.d3d).cloned()
     }
 
     fn window_image(&self, hwnd: isize) -> Result<Bgra, String> {
         let mut streams = self.streams.borrow_mut();
-        if !streams.contains_key(&hwnd) {
+        if let std::collections::hash_map::Entry::Vacant(slot) = streams.entry(hwnd) {
             // SAFETY: a top-level window handle of the bound target, checked by the caller.
             let item: GraphicsCaptureItem =
                 unsafe { Self::interop()?.CreateForWindow(probe::hwnd(hwnd)) }.map_err(err("window item"))?;
-            streams.insert(hwnd, Stream::open(&self.d3d, item)?);
+            slot.insert(Stream::open(&self.d3d, item)?);
         }
         streams.get_mut(&hwnd).unwrap().latest(&self.d3d).cloned()
     }

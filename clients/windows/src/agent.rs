@@ -204,6 +204,7 @@ fn one_line(text: &str, max_chars: usize) -> String {
     }
 }
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Start {
