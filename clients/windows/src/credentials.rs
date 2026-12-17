@@ -193,10 +193,7 @@ mod tests {
             ["OPENROUTER_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"]
         );
         s.live_provider = "openai-realtime:gpt-realtime-2.1".into();
-        assert_eq!(
-            s.brain_key_accounts(),
-            ["OPENROUTER_API_KEY", "OPENAI_API_KEY"]
-        );
+        assert_eq!(s.brain_key_accounts(), ["OPENROUTER_API_KEY", "OPENAI_API_KEY"]);
         s.provider = "Local".into();
         s.decider = "local".into();
         assert_eq!(s.brain_key_accounts(), ["OPENAI_API_KEY"]);

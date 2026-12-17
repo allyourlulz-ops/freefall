@@ -1004,7 +1004,10 @@ fn draw_capabilities_follow_full_screen_and_drawings_visibility() {
     let mut c = Client::new(ClientConfig::new("freefall-test/0.1"), client_end, backends);
     c.start(Duration::from_secs(1)).unwrap();
     let create = brain.expect("session.create");
-    assert_eq!(create["capabilities"], json!(["ax.query", "draw", "live", "draw.visible"]));
+    assert_eq!(
+        create["capabilities"],
+        json!(["ax.query", "draw", "live", "draw.visible"])
+    );
 }
 
 #[test]
@@ -1664,7 +1667,10 @@ fn live_streams_the_microphone_and_plays_voice_only_when_asked() {
     brain.media(3, &[0x10, 0x00, 0x20, 0x00]);
     c.pump(T).unwrap();
     assert_eq!(h.audio_out_played.borrow().as_slice(), &[vec![0x10, 0x00, 0x20, 0x00]]);
-    brain.say("live.activity", json!({"who": "agent", "active": false, "interrupted": true}));
+    brain.say(
+        "live.activity",
+        json!({"who": "agent", "active": false, "interrupted": true}),
+    );
     c.pump(T).unwrap();
     assert!(*h.audio_out_stops.borrow() >= 1);
     c.stop_live(true);
@@ -1689,7 +1695,10 @@ fn live_turns_off_and_closes_the_microphone_when_the_microphone_fails() {
     // and the microphone closes.
     *h.audio_fail.borrow_mut() = None;
     c.start_live("gemini-live:gemini-4-live").unwrap();
-    assert_eq!(brain.expect("live.start")["provider"], json!("gemini-live:gemini-4-live"));
+    assert_eq!(
+        brain.expect("live.start")["provider"],
+        json!("gemini-live:gemini-4-live")
+    );
     *h.audio_poll_fail.borrow_mut() = Some(AudioStartError::Unavailable);
     c.poll_live().unwrap();
     assert_eq!(brain.expect("live.stop"), json!({}));
@@ -1714,7 +1723,10 @@ fn live_turns_off_and_closes_the_microphone_when_the_microphone_fails() {
     // Toggling Live on again retries with a fresh live.start.
     c.start_live("gemini-live:gemini-4-live").unwrap();
     assert!(c.live() && c.live_error().is_none());
-    assert_eq!(brain.expect("live.start")["provider"], json!("gemini-live:gemini-4-live"));
+    assert_eq!(
+        brain.expect("live.start")["provider"],
+        json!("gemini-live:gemini-4-live")
+    );
     c.stop_live(true);
     brain.expect("live.stop");
 }
@@ -1737,7 +1749,10 @@ fn live_reports_the_brain_state_without_opening_the_microphone_on_its_own() {
     assert_eq!(brain.expect("media.frame.meta")["width"], json!(1280));
     assert!(brain.idle(), "no microphone audio was sent");
     // The brain ends it: no microphone was open and the voice is flushed.
-    brain.say("live.state", json!({"on": false, "provider": "gemini-live:gemini-4-live"}));
+    brain.say(
+        "live.state",
+        json!({"on": false, "provider": "gemini-live:gemini-4-live"}),
+    );
     c.pump(T).unwrap();
     assert!(!c.live() && !c.live_on() && !*h.audio_running.borrow());
     assert!(*h.audio_out_stops.borrow() >= 1);
