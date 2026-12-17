@@ -776,10 +776,13 @@ fn background_select_all_replaces_the_whole_field_through_accessibility() {
     assert_eq!(r[0]["observed"], json!({"via": "ax-value"}));
     assert_eq!(*h.replaced.borrow(), vec!["hello".to_string()]);
     assert!(h.posted.borrow().is_empty(), "no input was posted");
-    // No verifiable field: the shortcut is refused, as before.
+    // With no verifiable field the line falls through to the input backend
+    // (Windows refuses a modifier shortcut in Background; the fake records it).
     *h.select_all.borrow_mut() = false;
     let r = command(&mut brain, &mut c, json!([el("c3", "press control+a")]));
-    assert!(r[0]["error"].as_str().unwrap().contains("drive mode"), "{r:?}");
+    assert_eq!(r[0]["observed"]["via"], json!("pid-events"));
+    assert!(!h.posted.borrow().is_empty());
+    h.posted.borrow_mut().clear();
     // A replacement that cannot be verified fails, and the selection is
     // spent: the next type is a normal one again.
     *h.select_all.borrow_mut() = true;
