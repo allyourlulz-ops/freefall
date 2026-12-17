@@ -907,11 +907,20 @@ impl<T: Transport> Client<T> {
                 let (elements, frame, windows) = match (self.binding(), self.frames.back().map(|(_, m)| *m)) {
                     (Some(target), Some(m)) => {
                         let tree = self.b.ax.tree(target, m.region, m.frame)?;
-                        let windows: Vec<[i64; 4]> = tree
+                        let mut windows: Vec<[i64; 4]> = tree
                             .iter()
                             .filter(|n| n.role == "window" && n.owner == Some(target))
                             .map(|n| n.rect)
                             .collect();
+                        if windows.is_empty() && self.cfg.platform.as_deref() == Some("windows") {
+                            // The UIA roots are the target's top-level windows,
+                            // even when their control type is unknown.
+                            windows = tree
+                                .iter()
+                                .filter(|n| n.owner == Some(target) && n.rect[2] > 0 && n.rect[3] > 0)
+                                .map(|n| n.rect)
+                                .collect();
+                        }
                         (
                             privacy::element_table(&tree, target, m.frame).0,
                             Some(m.frame),
