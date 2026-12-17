@@ -166,6 +166,10 @@ def test_report_has_no_secret_values_and_asks_again():
     # A Demo with a saved OpenAI key still names OpenAI (speech and the safety check).
     r = fake_report(provider="Demo", saved=["OPENAI_API_KEY"])
     assert r["disclosure"]["recipients"] == ["OpenAI"]
+    # A key that is only in the environment is not one the user saved: the
+    # disclosure counts what the app stores (as macOS and the tray app do).
+    r = fake_report(provider="OpenRouter", env={"OPENAI_API_KEY": "sk-not-saved"})
+    assert r["disclosure"]["recipients"] == ["OpenRouter"]
     # Local needs no key; the tunnel check reads the address and token only.
     r = fake_report(provider="Local", tunnel_url="wss://abc.trycloudflare.com", tunnel_token="a" * 40)
     assert r["selected"]["needs_key"] is False and r["mcp"]["issue"] is None

@@ -317,6 +317,11 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
   const fresh = !checking && Boolean(disclosure)
   const recips = disclosure?.recipients ?? []
   const covered = fresh && accepted !== null && recips.every((r) => accepted.includes(r))
+  // The brain's check does not know what this page already accepted, so the
+  // page works out who is new against its own accepted list.
+  const unaccepted = accepted === null ? recips : recips.filter((r) => !accepted.includes(r))
+  const newLine =
+    accepted !== null && unaccepted.length > 0 ? `New since you last agreed: ${listNames(unaccepted)}.` : null
   const choices = deciderChoices(info, provider, model)
   const current = info?.providers.find(
     (p) => p.name === provider || provider.toLowerCase().startsWith(`${p.vendor}:`),
@@ -681,8 +686,8 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
                 <p className="text-[13.5px] leading-5 font-semibold text-(--ink)">{disclosure.text}</p>
               ) : null}
               <pre className="font-sans text-[13px] leading-5 whitespace-pre-wrap text-(--ink-2)">{firstRun}</pre>
-              {disclosure?.newLine ? (
-                <p className="text-[12.5px] leading-5 font-semibold text-(--ink)">{disclosure.newLine}</p>
+              {newLine ? (
+                <p className="text-[12.5px] leading-5 font-semibold text-(--ink)">{newLine}</p>
               ) : null}
               {recips.length > 0 ? (
                 <div className="flex flex-wrap gap-1.5">

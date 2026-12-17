@@ -529,11 +529,14 @@ def report(
     chosen_stt = (stt or "").strip()
     needs_key = provider_key is not None and provider_key not in have
     d_key = decider_key(chosen_decider)
+    # Only a key saved in the app's own store is named as a recipient (as the
+    # macOS app and the Windows tray count it); an environment variable is
+    # not something the user saved in Freefall.
     recips = recipients(
         name,
         model,
         live_provider=live_provider,
-        openai_key="OPENAI_API_KEY" in have,
+        openai_key="OPENAI_API_KEY" in keys["saved"],
         local_base_url=env_map.get("FREEFALL_OLLAMA_BASE_URL"),
         voice_local=voice_local,
     )
