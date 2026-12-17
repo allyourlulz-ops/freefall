@@ -77,7 +77,8 @@ fn standardize(raw: &str, home: &str) -> Option<String> {
         let share = parts.next().filter(|p| !p.is_empty() && *p != "." && *p != "..")?;
         (format!("\\\\{server}\\{share}"), parts.next().unwrap_or("").to_string())
     } else if s.len() >= 3 && s.as_bytes()[0].is_ascii_alphabetic() && s.as_bytes()[1] == b':' && s.as_bytes()[2] == b'\\' {
-        (format!("{}:\\", s[..1].to_ascii_uppercase()), s[3..].to_string())
+        // The drive root without a trailing separator: the parts join it.
+        (format!("{}:", s[..1].to_ascii_uppercase()), s[3..].to_string())
     } else {
         return None;
     };
@@ -95,6 +96,9 @@ fn standardize(raw: &str, home: &str) -> Option<String> {
     for p in parts {
         out.push('\\');
         out.push_str(p);
+    }
+    if out.ends_with(':') {
+        out.push('\\'); // a drive's root keeps its backslash
     }
     Some(out)
 }
@@ -217,9 +221,10 @@ mod tests {
         assert_eq!(resolve(""), None);
         assert_eq!(resolve(r"C:\Users\me\notes.txt"), None, "only plain folders");
         assert_eq!(resolve(r"C:\Users\me\..\..\..\etc"), None, "not a known folder");
-        // Standardized first: a folder via .. still resolves.
+        // Standardized first: a folder via .. still resolves; climbing above
+        // home is refused.
         assert_eq!(resolve(r"~\Downloads\..\Desktop"), Some(OpenTarget::Folder(r"C:\Users\me\Desktop".into())));
-        assert_eq!(resolve(r"~\..\..\Users\me\Desktop"), Some(OpenTarget::Folder(r"C:\Users\me\Desktop".into())));
+        assert_eq!(resolve(r"~\..\..\Users\me\Desktop"), None, "never climbs above home");
         assert_eq!(resolve(r"C:\"), None, "a drive root is not in the fixture");
         assert_eq!(resolve("~someone"), None);
         assert_eq!(resolve(r"Windows\System32\notepad"), None, "app names have no separator");

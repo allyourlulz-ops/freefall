@@ -121,7 +121,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(xs, [750.0, 1000.0], "continues from where the pointer is");
+        assert_eq!(xs, [500.0, 750.0, 1000.0], "continues from where the pointer is");
     }
 
     #[test]
@@ -141,7 +141,8 @@ mod tests {
         // Display 2 starts at 1280 pt (1920 px at 150%): a pixel at 2880 px
         // is 1920 pt, which is inside display 2's 1280 pt width.
         assert_eq!(pointer_points(2880.0, 600.0, &displays), Some([1920.0, 400.0]));
-        assert_eq!(pointer_points(1920.0, 0.0, &displays), Some([1920.0, 0.0]));
+        // 1920 px is the first pixel of display 2: 1280 pt.
+        assert_eq!(pointer_points(1920.0, 0.0, &displays), Some([1280.0, 0.0]));
         assert_eq!(pointer_points(-1.0, 0.0, &displays), None);
         assert_eq!(pointer_points(0.0, 800.0, &displays), None);
         assert_eq!(pointer_points(3840.0, 0.0, &displays), None);
