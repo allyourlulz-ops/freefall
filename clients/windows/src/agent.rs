@@ -92,6 +92,22 @@ pub struct Status {
     pub sharing: String,
     /// True while the talk keys are held and the microphone is listening.
     pub listening: bool,
+    /// Live is on (or starting): the microphone streams continuously to the
+    /// live model and screen frames go to it.
+    pub live: bool,
+    /// The live preview line: "Starting", "gemini-4-live · 1 fps", or how
+    /// long it has been listening.
+    pub live_detail: Option<String>,
+    /// Why the brain ended Live (`live.state` on=false with an error).
+    pub live_error: Option<String>,
+    /// Why Live cannot start or stopped (local-only speech, missing
+    /// disclosure, the microphone could not open).
+    pub live_note: Option<String>,
+    /// Speech-to-text stays on this PC: Live is refused while it is so.
+    pub voice_stays_local: bool,
+    /// The active scope and recipient: "Screen → OpenAI", "Private: Safari →
+    /// OpenAI", or while idle "Shared with OpenAI when you ask".
+    pub sharing: String,
     /// The talk key shown in the Ask window (`talk_key`).
     pub talk_key: TalkKey,
     /// The latest voice problem (silence, a busy microphone, a missing key,
@@ -120,6 +136,11 @@ impl Status {
                 brain_note: None,
                 sharing: String::new(),
                 listening: false,
+                live: false,
+                live_detail: None,
+                live_error: None,
+                live_note: None,
+                voice_stays_local: settings.voice_stays_local(),
                 talk_key: settings.talk_key,
                 voice_note: None,
             }
@@ -138,6 +159,11 @@ impl Status {
                 brain_note: None,
                 sharing: String::new(),
                 listening: false,
+                live: false,
+                live_detail: None,
+                live_error: None,
+                live_note: None,
+                voice_stays_local: settings.voice_stays_local(),
                 talk_key: settings.talk_key,
                 voice_note: None,
             }
@@ -176,6 +202,16 @@ impl Status {
         } else {
             format!("Status: {} · {}", one_line(&self.line, 80), one_line(&self.sharing, 120))
         };
+        let base = if self.live {
+            format!(
+                "{base} · Live: {}",
+                one_line(self.live_detail.as_deref().unwrap_or("Listening and watching"), 80)
+            )
+        } else if let Some(note) = self.live_error.as_ref().or(self.live_note.as_ref()) {
+            format!("{base} · Live off: {}", one_line(note, 80))
+        } else {
+            base
+        };
         match &self.voice_note {
             Some(note) => format!("{base} · Voice: {}", one_line(note, 80)),
             None => base,
@@ -190,6 +226,16 @@ impl Status {
             format!("Freefall — {}", one_line(&self.line, 100))
         } else {
             format!("Freefall — {} · {}", one_line(&self.line, 100), one_line(&self.sharing, 100))
+        };
+        let base = if self.live {
+            format!(
+                "{base} · Live: {}",
+                one_line(self.live_detail.as_deref().unwrap_or("Listening and watching"), 80)
+            )
+        } else if let Some(note) = self.live_error.as_ref().or(self.live_note.as_ref()) {
+            format!("{base} · Live off: {}", one_line(note, 80))
+        } else {
+            base
         };
         match &self.voice_note {
             Some(note) => format!("{base} · {}", one_line(note, 80)),
@@ -228,6 +274,24 @@ impl Status {
         if !self.sharing.is_empty() {
             out.push_str(&format!("Sharing: {}\n", one_line(&self.sharing, 300)));
         }
+        if self.live {
+            out.push_str(&format!(
+                "Live: {}\n",
+                one_line(self.live_detail.as_deref().unwrap_or("Listening and watching"), 300)
+            ));
+        } else if let Some(note) = self.live_error.as_ref().or(self.live_note.as_ref()) {
+            out.push_str(&format!("Live: off ({})\n", one_line(note, 500)));
+        } else if self.voice_stays_local {
+            out.push_str("Live: Voice stays on this PC: Live is off\n");
+        }
+        let microphone = if self.live {
+            "Microphone: on (Live)"
+        } else if self.listening {
+            "Microphone: on (talk)"
+        } else {
+            "Microphone: off"
+        };
+        out.push_str(&format!("{microphone}\n"));
         if let Some(note) = &self.brain_note {
             out.push_str(&format!("Note: {}\n", one_line(note, 500)));
         }
@@ -286,6 +350,8 @@ pub enum Command {
     Stop,
     /// Now (true) or Cancel (false) on the confirmation the page is showing.
     Confirm(bool),
+    /// Turn the always-on Live session on or off.
+    Live(bool),
     Quit,
 }
 
@@ -358,6 +424,7 @@ impl Worker {
                     awaiting: false,
                     published: None,
                     state_sent: Instant::now(),
+                    live_wanted: false,
                 };
                 w.run();
             })
@@ -398,6 +465,11 @@ impl Worker {
     /// Now (true) or Cancel (false) from the confirmation prompt.
     pub fn answer_confirm(&self, approved: bool) {
         let _ = self.tx.send(Command::Confirm(approved));
+    }
+
+    /// Turn Live on or off from the popover's Live switch.
+    pub fn live(&self, on: bool) {
+        let _ = self.tx.send(Command::Live(on));
     }
 
     pub fn stop_task(&self) {
@@ -508,6 +580,10 @@ struct Session {
     published: Option<Status>,
     /// When `client.state` last went out (every half second when it changed).
     state_sent: Instant,
+    /// The user wants Live on, including across a reconnect (settings or
+    /// scope change). Cleared by turning Live off, a failed start or a lost
+    /// connection.
+    live_wanted: bool,
 }
 
 impl Session {
@@ -543,6 +619,12 @@ impl Session {
             if let Some(Err(e)) = talk {
                 self.set_error("Brain connection lost", e);
             }
+            // Live: microphone chunks (media kind 2, never input.audio.end)
+            // and changed screen frames go to the live model while it is on.
+            let live = self.client.as_mut().map(|c| c.poll_live());
+            if let Some(Err(e)) = live {
+                self.set_error("Brain connection lost", e);
+            }
             if self.client.is_some() {
                 self.step_connected();
             } else {
@@ -560,6 +642,8 @@ impl Session {
             // The voice state: listening while the talk keys are held,
             // and a voice problem the status has not shown yet.
             self.sync_voice();
+            // The Live preview: on, its detail line, or why it stopped.
+            self.sync_live();
             // Clicks on the overlay (Copy, Insert, dismiss) and its next frame
             // (drawings, the companion's animation, Guide's pointer).
             let overlay_err = self.client.as_mut().and_then(|c| c.poll_overlay().err());
@@ -586,7 +670,119 @@ impl Session {
         self.status.confirm = None;
         self.status.listening = false;
         self.status.voice_note = None;
+        self.live_wanted = false;
+        self.status.live = false;
+        self.status.live_detail = None;
+        self.status.live_error = None;
+        self.status.live_note = None;
         self.publish();
+    }
+
+    /// Keep the tray's Live preview in step with the live session: on and
+    /// its detail while it runs, off with the reason when the brain or the
+    /// microphone ended it. A loss turns the switch off so the next toggle
+    /// starts a fresh live session.
+    fn sync_live(&mut self) {
+        let Some(client) = self.client.as_ref() else {
+            if self.status.live && !self.live_wanted {
+                self.status.live = false;
+                self.status.live_detail = None;
+            }
+            return;
+        };
+        if client.live() {
+            self.status.live = true;
+            self.status.live_detail = client.live_detail().map(str::to_string);
+            self.status.live_error = None;
+            self.status.live_note = None;
+            if self.status.phase == Phase::Ready
+                && matches!(self.status.line.as_str(), "Ready" | "Starting")
+            {
+                self.status.line = "Listening".into();
+            }
+            return;
+        }
+        let was = self.status.live;
+        if self.live_wanted || was {
+            self.live_wanted = false;
+            self.status.live = false;
+            self.status.live_detail = None;
+            if self.status.phase == Phase::Ready && self.status.line == "Listening" {
+                self.status.line = "Ready".into();
+            }
+            self.status.live_error = client.live_error().map(str::to_string);
+            if self.status.live_error.is_none()
+                && let Some(note) = self.status.voice_note.clone()
+            {
+                // The microphone failed part way: show the reason in the
+                // Live row too (the voice line keeps it as well).
+                self.status.live_note = Some(note);
+            }
+        } else if client.live_error().is_some() {
+            self.status.live_error = client.live_error().map(str::to_string);
+        }
+    }
+
+    /// Why Live may not start now, as the missing companies, or None when
+    /// the disclosure covers everyone (Demo's scripted live model sends
+    /// nothing, so it needs nobody).
+    fn live_consent_missing(&self) -> Option<Vec<String>> {
+        if self.demo {
+            return None;
+        }
+        let recips = self.settings.recipients_for(true);
+        let accepted = self
+            .settings
+            .accepted
+            .as_ref()
+            .map(|list| list.iter().cloned().collect());
+        let consent = sharing::Consent { accepted };
+        if consent.covers(&recips) {
+            return None;
+        }
+        let missing = if consent.accepted.is_some() {
+            consent.unaccepted(&recips)
+        } else {
+            recips
+        };
+        Some(missing)
+    }
+
+    /// Start Live on the connected client (the microphone opens first; a
+    /// microphone that cannot open leaves the session up with the reason).
+    fn start_live_now(&mut self) {
+        let Some(client) = self.client.as_mut() else {
+            return;
+        };
+        let spec = self.settings.live_spec();
+        match client.start_live(&spec) {
+            Ok(()) => {
+                self.status.live = true;
+                self.status.live_detail = Some("Starting".into());
+                self.status.live_error = None;
+                self.status.live_note = None;
+            }
+            Err(e) => {
+                self.live_wanted = false;
+                self.status.live = false;
+                self.status.live_detail = None;
+                self.status.live_note = Some(e);
+            }
+        }
+        self.publish();
+    }
+
+    /// Stop Live: `live.stop` goes to the brain, the microphone closes and
+    /// queued live voice is dropped.
+    fn stop_live_now(&mut self, notify: bool) {
+        self.live_wanted = false;
+        if let Some(client) = self.client.as_mut() {
+            client.stop_live(notify);
+        }
+        self.status.live = false;
+        self.status.live_detail = None;
+        self.status.live_error = None;
+        self.status.live_note = None;
     }
 
     /// The voice state after the microphone and the brain's messages:
@@ -621,7 +817,11 @@ impl Session {
     }
 
     fn publish(&mut self) {
-        self.status.sharing = self.settings.scope_title(self.status.phase == Phase::Running);
+        self.status.voice_stays_local = self.settings.voice_stays_local();
+        // While Live is on the Live model's company receives data too; while
+        // a task, the talk keys or Live are active, the scope line is active.
+        let active = self.status.phase == Phase::Running || self.status.live || self.status.listening;
+        self.status.sharing = self.settings.scope_title_for(active, self.status.live);
         if self.published.as_ref() != Some(&self.status) {
             let _ = self.tx.send(self.status.clone());
             self.published = Some(self.status.clone());
@@ -635,6 +835,11 @@ impl Session {
         self.status.confirm = None;
         self.status.listening = false;
         self.status.voice_note = None;
+        self.live_wanted = false;
+        self.status.live = false;
+        self.status.live_detail = None;
+        self.status.live_error = None;
+        self.status.live_note = None;
         self.client = None;
         self.current = None;
         self.awaiting = false;
@@ -648,6 +853,7 @@ impl Session {
                 if self.client.is_some() && initial.is_none() && !changed {
                     return true;
                 }
+                let was_live = self.live_wanted || (self.status.live && self.client.is_some());
                 if changed && self.client.is_some() {
                     // A new model, decider or keys (Set up… again): the brain
                     // is restarted with them; a child the app started is
@@ -667,6 +873,16 @@ impl Session {
                 self.status.error = None;
                 self.status.listening = false;
                 self.status.voice_note = None;
+                // A reconnect keeps Live on, unless local-only speech is now
+                // picked or Live's company is no longer accepted.
+                let resume_live = was_live
+                    && !self.settings.voice_stays_local()
+                    && self.live_consent_missing().is_none();
+                self.live_wanted = resume_live;
+                self.status.live = resume_live;
+                self.status.live_detail = resume_live.then(|| "Starting".into());
+                self.status.live_error = None;
+                self.status.live_note = None;
                 self.status.answer.clear();
                 self.status.task.clear();
                 self.status.last_request = initial.clone();
@@ -720,6 +936,57 @@ impl Session {
                     let _ = client.answer_confirm(approved);
                 }
                 self.status.confirm = None;
+                true
+            }
+            Command::Live(on) => {
+                if !on {
+                    self.stop_live_now(true);
+                    self.publish();
+                    return true;
+                }
+                if self.status.live || self.live_wanted {
+                    return true;
+                }
+                // Live streams the microphone to its model: refused while
+                // local-only speech is picked, before anything is sent.
+                if self.settings.voice_stays_local() {
+                    self.live_wanted = false;
+                    self.status.live = false;
+                    self.status.live_detail = None;
+                    self.status.live_error = None;
+                    self.status.live_note = Some("Voice stays on this PC: Live is off".into());
+                    self.publish();
+                    return true;
+                }
+                // The Live model's company must be accepted first: no audio
+                // or frame before it is.
+                if let Some(missing) = self.live_consent_missing() {
+                    self.live_wanted = false;
+                    self.status.live = false;
+                    self.status.live_detail = None;
+                    self.status.live_error = None;
+                    self.status.live_note = Some(if missing.is_empty() {
+                        "Accept the disclosure first.".into()
+                    } else {
+                        format!("Accept the disclosure for {} first.", sharing::list_names(&missing))
+                    });
+                    self.publish();
+                    return true;
+                }
+                self.live_wanted = true;
+                self.status.live = true;
+                self.status.live_detail = Some("Starting".into());
+                self.status.live_error = None;
+                self.status.live_note = None;
+                self.status.voice_note = None;
+                self.publish();
+                if self.client.is_some() {
+                    self.start_live_now();
+                } else {
+                    // A stopped or failed session connects first, then starts
+                    // Live; a failure turns Live off and closes the mic.
+                    self.begin(None);
+                }
                 true
             }
             Command::Quit => false,
@@ -780,6 +1047,15 @@ impl Session {
             }
         } else {
             self.client = None; // no active task id: closing cancels pending work
+        }
+        if self.client.is_none() {
+            // Closing the session closed the microphone too: Live is off
+            // (no microphone left streaming with audio going nowhere).
+            self.live_wanted = false;
+            self.status.live = false;
+            self.status.live_detail = None;
+            self.status.live_error = None;
+            self.status.live_note = None;
         }
         self.current = None;
         self.awaiting = false;
@@ -914,6 +1190,11 @@ impl Session {
             return false;
         }
         self.client = Some(client);
+        if self.live_wanted {
+            // A reconnect (settings or scope change, Live from a stopped or
+            // failed session) turns the microphone and live session back on.
+            self.start_live_now();
+        }
         true
     }
 
@@ -1147,8 +1428,12 @@ impl Session {
                 }
             }
             BrainEvent::Label(l) => {
-                if self.status.phase == Phase::Running && !l.label.is_empty() {
-                    self.status.line = l.label;
+                // Live's "Listening" label arrives while the session is idle
+                // (no task running), so it is shown while Live is on too.
+                if self.status.phase == Phase::Running || self.status.live {
+                    if !l.label.is_empty() {
+                        self.status.line = l.label;
+                    }
                 }
             }
             BrainEvent::Say(s) => {

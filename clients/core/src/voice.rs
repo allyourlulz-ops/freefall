@@ -225,6 +225,14 @@ pub fn speech_model(id: &str) -> Option<&'static LocalSpeechModel> {
     LOCAL_SPEECH_MODELS.iter().find(|m| m.id == id)
 }
 
+/// True when speech-to-text stays on this PC: the loopback Whisper server
+/// (`whisper-local`) or an on-device speech model (`parakeet:v3`, ...).
+/// Live mode streams the microphone to its model, so it is off then.
+pub fn voice_stays_local(spec: &str) -> bool {
+    let spec = spec.trim();
+    spec == "whisper-local" || speech_model(spec).is_some()
+}
+
 /// One line of `freefall speech-model` output: the state of a model, its
 /// download progress or why it failed.
 #[derive(Debug, Clone, PartialEq)]
@@ -658,6 +666,11 @@ mod tests {
         assert_eq!(speech_model(DEFAULT_SPEECH_MODEL).unwrap().name, "Parakeet v3");
         assert_eq!(speech_model("parakeet:v3").unwrap().size, "670 MB");
         assert!(speech_model("whisper:large").is_none());
+        assert!(voice_stays_local("whisper-local"));
+        assert!(voice_stays_local("parakeet:v3") && voice_stays_local("canary:180m-flash"));
+        assert!(voice_stays_local(" whisper:small "));
+        assert!(!voice_stays_local("openai:gpt-4o-mini-transcribe"));
+        assert!(!voice_stays_local("") && !voice_stays_local("whisper:large"));
         assert_eq!(CLOUD_VOICES.len(), 9);
         assert!(CLOUD_VOICES.contains(&"alloy") && CLOUD_VOICES.contains(&"shimmer"));
         assert!(speech_model("parakeet:v3").unwrap().note.starts_with("Recommended"));

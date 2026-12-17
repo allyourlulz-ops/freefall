@@ -1170,6 +1170,8 @@ def cmd_setup(args) -> int:
             saved=getattr(args, "saved", None) or (),
             tunnel_url=getattr(args, "tunnel_url", None) or "",
             tunnel_token=os.environ.get("FREEFALL_TUNNEL_TOKEN", ""),
+            live_provider=getattr(args, "live_provider", None),
+            voice_local=bool(getattr(args, "voice_local", False)),
         )
     except Exception as exc:  # the app reads a JSON error instead of a traceback
         if as_json:
@@ -1358,6 +1360,11 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--model", help="the model id (default: the provider's)")
     st.add_argument("--decider", help="local | openai:gpt-6-luna | structured:<provider spec> | jev:...")
     st.add_argument("--stt", help="speech-to-text spec")
+    st.add_argument(
+        "--live-provider",
+        help="the Live model's realtime provider spec (e.g. gemini-live:gemini-4-live)",
+    )
+    st.add_argument("--voice-local", action="store_true", help="speech-to-text stays on this PC")
     st.add_argument("--voice", action="store_true", help="also speak replies")
     st.add_argument(
         "--saved",

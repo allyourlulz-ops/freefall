@@ -12,13 +12,21 @@ type Status = {
   line: string
   summary: string
   mode?: string
+  sharing?: string
   confirm?: { summary: string; remaining_s: number } | null
   listening?: boolean
+  live?: boolean
+  live_detail?: string | null
+  live_error?: string | null
+  live_note?: string | null
+  mic_open?: boolean
+  voice_stays_local?: boolean
   talk_key?: string
   voice_note?: string | null
 }
 type ProviderInfo = { name: string; vendor: string; key: string | null; model: string; hint: string }
 type DeciderInfo = { name: string; spec: string; key: string | null; note: string }
+type LiveProviderInfo = { name: string; spec: string; vendor: string; key?: string | null; note: string }
 type Disclosure = { recipients: string[]; text: string; unaccepted: string[]; newLine: string | null }
 type SpeechModelInfo = {
   id: string
@@ -59,6 +67,8 @@ type OnboardingInfo = {
   voices?: VoiceOption[]
   cloud_voices?: string[]
   speech?: SpeechInfo
+  live_provider?: string
+  live_providers?: LiveProviderInfo[]
   tunnel: string
   tunnelSaved?: boolean
   display?: number
@@ -246,6 +256,68 @@ function ConfirmBar({ confirm }: { confirm?: Status['confirm'] }) {
   )
 }
 
+/** The Live preview: one always-on voice and screen session with its switch.
+ *  The microphone state and who data is shared with are visible beside it.
+ *  While voice stays on this PC (whisper-local or an on-device model) Live is
+ *  disabled before anything is sent. */
+function LiveToggle({ status }: { status?: Status }) {
+  const live = Boolean(status?.live)
+  const local = Boolean(status?.voice_stays_local)
+  const mic = Boolean(status?.mic_open || status?.live || status?.listening)
+  const detail = live
+    ? status?.live_detail || 'Listening and watching'
+    : status?.live_error || status?.live_note || (local ? 'Voice stays on this PC: Live is off' : 'Talk while it watches and acts')
+  const failed = !live && Boolean(status?.live_error || status?.live_note)
+  const reduce = useReducedMotion()
+  return (
+    <div className="mx-10 mt-3 flex shrink-0 items-center gap-3 rounded-xl border border-black/10 bg-white/45 px-4 py-2.5 dark:border-white/10 dark:bg-white/5">
+      <span
+        aria-hidden
+        className={`size-2 shrink-0 rounded-full ${live ? 'bg-[#16A36A] dark:bg-[#34D399]' : 'bg-black/20 dark:bg-white/25'}`}
+      />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <span className="text-[12.5px] font-semibold text-(--ink)">Live</span>
+          {mic ? (
+            <GlassPill className="h-[22px] px-2.5 text-[11px] font-semibold" role="status" aria-label="Microphone on">
+              Mic on
+            </GlassPill>
+          ) : null}
+          {status?.sharing ? (
+            <span className="truncate text-[11.5px] text-(--ink-2)" aria-label="Sharing">
+              Sharing: {status.sharing}
+            </span>
+          ) : null}
+        </div>
+        <div
+          className={`truncate text-[11.5px] leading-4 ${
+            failed ? 'text-[#E3365A] dark:text-[#FF5577]' : 'text-(--ink-2)'
+          }`}
+        >
+          {detail}
+        </div>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={live}
+        aria-label="Live mode"
+        disabled={local || !status}
+        onClick={() => post({ type: 'live', on: !live })}
+        className={`relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+          live ? 'bg-[#FF6233]' : 'bg-black/20 dark:bg-white/20'
+        }`}
+      >
+        <motion.span
+          animate={{ x: live ? 16 : 0 }}
+          transition={reduce ? { duration: 0 } : KNOB}
+          className="absolute top-[2px] left-[2px] size-[18px] rounded-full bg-white"
+        />
+      </button>
+    </div>
+  )
+}
+
 // ------------------------------------------------------------------ onboarding
 
 const TABS = ['Agent', 'What is sent', 'Permissions', 'Voice']
@@ -259,6 +331,22 @@ const DEFAULT_TALK_KEYS: TalkKeyOption[] = [
   { id: 'f9', label: 'F9' },
 ]
 const DEFAULT_CLOUD_VOICES = ['alloy', 'ash', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer']
+const DEFAULT_LIVE_PROVIDERS: LiveProviderInfo[] = [
+  {
+    name: 'Gemini Live',
+    spec: 'gemini-live:gemini-4-live',
+    vendor: 'gemini-live',
+    key: 'GEMINI_API_KEY',
+    note: 'Streams your voice and screen to Gemini Live. Uses your Gemini key.',
+  },
+  {
+    name: 'OpenAI Realtime',
+    spec: 'openai-realtime:gpt-realtime-2.1',
+    vendor: 'openai-realtime',
+    key: 'OPENAI_API_KEY',
+    note: 'Streams your voice and screen to OpenAI Realtime. Uses your OpenAI key.',
+  },
+]
 
 // The input modes, as on macOS: the demo is always a dry run; Drive moves
 // the real pointer and keyboard, so it stays off until Allow Drive mode is on.
@@ -361,6 +449,7 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
   const [voiceEngine, setVoiceEngine] = useState(info?.voice_engine ?? 'system')
   const [voiceName, setVoiceName] = useState(info?.voice_name ?? '')
   const [speech, setSpeech] = useState<SpeechInfo | undefined>(info?.speech)
+  const [liveProvider, setLiveProvider] = useState(info?.live_provider ?? 'gemini-live:gemini-4-live')
   const [tunnel, setTunnel] = useState(info?.tunnel ?? '')
   const [tunnelToken, setTunnelToken] = useState('')
   const [tunnelSaved, setTunnelSaved] = useState(Boolean(info?.tunnelSaved))
@@ -401,6 +490,7 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
     setVoiceEngine(info.voice_engine ?? 'system')
     setVoiceName(info.voice_name ?? '')
     setSpeech(info.speech)
+    setLiveProvider(info.live_provider ?? 'gemini-live:gemini-4-live')
     setTunnel(info.tunnel)
     setTunnelSaved(Boolean(info.tunnelSaved))
     setDisplay(info.display ?? 1)
@@ -416,7 +506,7 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
     setKeysSaved(info.keysSaved)
   }, [info])
 
-  const checkKey = `${provider}|${model}|${decider}|${stt}|${voice ? 1 : 0}|${talkKey}|${microphone}|${voiceEngine}|${voiceName}|${display}|${privateApp}|${mode}|${drive ? 1 : 0}|${confirm ? 1 : 0}|${countdown}|${pointerSpeed}|${drawings ? 1 : 0}|${drawingsVisible ? 1 : 0}`
+  const checkKey = `${provider}|${model}|${decider}|${stt}|${voice ? 1 : 0}|${talkKey}|${microphone}|${voiceEngine}|${voiceName}|${liveProvider}|${display}|${privateApp}|${mode}|${drive ? 1 : 0}|${confirm ? 1 : 0}|${countdown}|${pointerSpeed}|${drawings ? 1 : 0}|${drawingsVisible ? 1 : 0}`
   const checkKeyRef = useRef(checkKey)
   checkKeyRef.current = checkKey
 
@@ -439,6 +529,7 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
           microphone,
           voice_engine: voiceEngine,
           voice_name: voiceName,
+          live_provider: liveProvider,
           display,
           private: privateApp,
           mode,
@@ -601,6 +692,7 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
       microphone,
       voice_engine: voiceEngine,
       voice_name: voiceName,
+      live_provider: liveProvider,
       tunnel,
       display,
       private: privateApp,
@@ -667,6 +759,7 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
   const voices = info?.voices ?? []
   const cloudVoices = info?.cloud_voices?.length ? info.cloud_voices : DEFAULT_CLOUD_VOICES
   const speechModels = speech?.models ?? []
+  const liveProviders = info?.live_providers?.length ? info.live_providers : DEFAULT_LIVE_PROVIDERS
   const isLocalStt = stt === 'whisper-local' || speechModels.some((m) => m.id === stt)
   const cloudSpeech = !isLocalStt
   const removeSpeechModel = (id: string) => {
@@ -1355,6 +1448,32 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
               </div>
 
               <div className="flex flex-col gap-1.5">
+                <h2 className="text-[14px] font-semibold text-(--ink)">Live</h2>
+                <div className="flex flex-wrap gap-1.5">
+                  {liveProviders.map((p) => (
+                    <button
+                      key={p.spec}
+                      type="button"
+                      onClick={() => setLiveProvider(p.spec)}
+                      className={pillClass(liveProvider === p.spec)}
+                    >
+                      {p.name}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[12px] leading-4 text-(--ink-2)">
+                  {isLocalStt
+                    ? 'Voice stays on this PC: Live is off. Pick Cloud for speech to text to use Live.'
+                    : (liveProviders.find((p) => p.spec === liveProvider)?.note ??
+                      'Streams your voice and screen to a realtime model while Live is on.')}
+                </p>
+                <p className="text-[11.5px] leading-4 text-(--ink-3)">
+                  Live keeps a realtime model hearing you and watching the screen while it is on; spoken replies
+                  follow &quot;Also speak replies&quot;. Esc twice stops it, and a failed microphone closes it.
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
                 <button
                   type="button"
                   role="switch"
@@ -1569,6 +1688,7 @@ function Ask({ status }: { status?: Status }) {
       <div className="relative z-10 flex h-full w-full flex-col">
         <Header status={status} />
         <ConfirmBar confirm={status?.confirm} />
+        <LiveToggle status={status} />
         <div className="mt-3 flex shrink-0 items-center gap-2 px-10">
           <GlassInput
             size="lg"
@@ -1606,9 +1726,13 @@ function Ask({ status }: { status?: Status }) {
         <Summary status={status} className="mx-10 mt-3 flex-1" />
         <footer className="flex h-[72px] shrink-0 items-center justify-between px-10 pb-8">
           <span className="text-[12px] leading-4 text-(--ink-3)">
-            {status?.listening
-              ? 'Listening… release to send'
-              : `Hold ${status?.talk_key ?? 'Ctrl+Space'} to talk · Esc closes · Enter asks`}
+            {status?.voice_stays_local
+              ? 'Voice stays on this PC · Live is off · Esc closes'
+              : status?.live
+                ? 'Live: microphone on · Esc twice stops · Esc closes · Enter asks'
+                : status?.listening
+                  ? 'Listening… release to send'
+                  : `Hold ${status?.talk_key ?? 'Ctrl+Space'} to talk · Esc closes · Enter asks`}
           </span>
           <GlassButton size="md" className="w-[96px]" onClick={() => post({ type: 'close' })}>
             Close
@@ -1634,7 +1758,8 @@ function StatusWindow({ status }: { status?: Status }) {
       <div className="relative z-10 flex h-full w-full flex-col">
         <Header status={status} />
         <ConfirmBar confirm={status?.confirm} />
-        <Summary status={status} className="mx-10 mt-5 mb-6 flex-1" />
+        <LiveToggle status={status} />
+        <Summary status={status} className="mx-10 mt-4 mb-6 flex-1" />
         <footer className="flex h-[72px] shrink-0 items-center justify-between px-10 pb-8">
           <span className="text-[12px] leading-4 text-(--ink-3)">Esc closes</span>
           <GlassButton size="md" className="w-[96px]" onClick={() => post({ type: 'close' })}>

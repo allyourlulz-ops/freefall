@@ -180,15 +180,28 @@ mod tests {
             decider: "openai:gpt-6-luna".into(),
             ..Settings::default()
         };
-        assert_eq!(s.brain_key_accounts(), ["OPENAI_API_KEY"]);
+        assert_eq!(s.brain_key_accounts(), ["OPENAI_API_KEY", "GEMINI_API_KEY"]);
         s.decider = "jev".into();
-        assert_eq!(s.brain_key_accounts(), ["OPENAI_API_KEY", "TYPESAFE_API_KEY"]);
+        assert_eq!(
+            s.brain_key_accounts(),
+            ["OPENAI_API_KEY", "GEMINI_API_KEY", "TYPESAFE_API_KEY"]
+        );
         s.provider = "OpenRouter".into();
         s.decider = "structured:openrouter:google/gemini-3.1-flash-lite".into();
-        assert_eq!(s.brain_key_accounts(), ["OPENROUTER_API_KEY", "OPENAI_API_KEY"]);
+        assert_eq!(
+            s.brain_key_accounts(),
+            ["OPENROUTER_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"]
+        );
+        s.live_provider = "openai-realtime:gpt-realtime-2.1".into();
+        assert_eq!(
+            s.brain_key_accounts(),
+            ["OPENROUTER_API_KEY", "OPENAI_API_KEY"]
+        );
         s.provider = "Local".into();
         s.decider = "local".into();
         assert_eq!(s.brain_key_accounts(), ["OPENAI_API_KEY"]);
+        s.live_provider = "gemini-live:gemini-4-live".into();
+        assert_eq!(s.brain_key_accounts(), ["GEMINI_API_KEY", "OPENAI_API_KEY"]);
         s.demo = true;
         assert_eq!(s.brain_key_accounts(), Vec::<&str>::new());
     }

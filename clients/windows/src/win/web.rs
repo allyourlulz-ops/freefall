@@ -268,7 +268,14 @@ pub(crate) fn status(hwnd: HWND, st: &Status) {
             "phase": phase,
             "line": st.line,
             "summary": st.summary(),
+            "sharing": st.sharing,
             "listening": st.listening,
+            "live": st.live,
+            "live_detail": st.live_detail,
+            "live_error": st.live_error,
+            "live_note": st.live_note,
+            "mic_open": st.listening || st.live,
+            "voice_stays_local": st.voice_stays_local,
             "talk_key": st.talk_key.label(),
             "voice_note": st.voice_note,
         }
@@ -332,6 +339,18 @@ pub(crate) fn first_run(hwnd: HWND, text: &str, settings: &Settings, speech: &Sp
         .iter()
         .map(|k| serde_json::json!({ "id": k.as_str(), "label": k.label() }))
         .collect();
+    let live_providers: Vec<serde_json::Value> = crate::tray::LIVE_PROVIDERS
+        .iter()
+        .map(|p| {
+            serde_json::json!({
+                "name": p.name,
+                "spec": p.spec,
+                "vendor": p.vendor,
+                "key": p.key_account,
+                "note": p.note,
+            })
+        })
+        .collect();
     let voices: Vec<serde_json::Value> = super::audio::local_voices()
         .into_iter()
         .map(|(id, name)| serde_json::json!({ "id": id, "name": name }))
@@ -355,6 +374,8 @@ pub(crate) fn first_run(hwnd: HWND, text: &str, settings: &Settings, speech: &Sp
         "voices": voices,
         "cloud_voices": CLOUD_VOICES,
         "speech": speech.snapshot_json(),
+        "live_provider": settings.live_provider,
+        "live_providers": live_providers,
         "tunnel": settings.tunnel_url,
         "tunnelSaved": crate::credentials::read(sharing::TUNNEL_ACCOUNT).is_some(),
         "display": settings.display,

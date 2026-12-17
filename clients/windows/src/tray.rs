@@ -15,6 +15,7 @@ use crate::sharing;
 use freefall_client_core::plan::PointerSpeed;
 use freefall_client_core::protocol::Mode;
 use freefall_client_core::safety::ConfirmPolicy;
+use freefall_client_core::voice;
 
 /// The loopback brain port the Windows CLI has always used.
 pub const BRAIN_PORT: u16 = 8765;
@@ -148,6 +149,75 @@ impl VoiceEngine {
     }
 }
 
+/// The Live provider the app starts unless another supported one is picked.
+/// It matches the macOS app's default.
+pub const LIVE_DEFAULT: &str = "gemini-live:gemini-4-live";
+
+/// The realtime providers the app offers: Gemini Live (default) and OpenAI
+/// Realtime. The Qwen Omni stub and the offline fake stay reachable from
+/// `freefall-windows` and the brain, never from the tray app (as on macOS).
+pub const LIVE_PROVIDERS: [LiveProvider; 2] = [
+    LiveProvider {
+        name: "Gemini Live",
+        spec: "gemini-live:gemini-4-live",
+        vendor: "gemini-live",
+        key_account: Some("GEMINI_API_KEY"),
+        default_model: "gemini-4-live",
+        note: "Streams your voice and screen to Gemini Live. Uses your Gemini key.",
+    },
+    LiveProvider {
+        name: "OpenAI Realtime",
+        spec: "openai-realtime:gpt-realtime-2.1",
+        vendor: "openai-realtime",
+        key_account: Some("OPENAI_API_KEY"),
+        default_model: "gpt-realtime-2.1",
+        note: "Streams your voice and screen to OpenAI Realtime. Uses your OpenAI key.",
+    },
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveProvider {
+    pub name: &'static str,
+    pub spec: &'static str,
+    pub vendor: &'static str,
+    pub key_account: Option<&'static str>,
+    pub default_model: &'static str,
+    pub note: &'static str,
+}
+
+/// The vendors the app may start (`LiveProviders.appVendors` on macOS).
+pub const LIVE_VENDORS: [&str; 5] = ["gemini-live", "gemini", "openai-realtime", "realtime", "openai"];
+
+/// The supported provider for `spec`, or the default when its vendor is not
+/// one the app offers (an untested stub or the fake is never started here).
+pub fn live_for_app(spec: Option<&str>) -> String {
+    let Some(s) = spec else {
+        return LIVE_DEFAULT.to_string();
+    };
+    let s = s.trim();
+    let vendor = sharing::split_spec(s).0;
+    if LIVE_VENDORS.contains(&vendor.as_str()) {
+        s.to_string()
+    } else {
+        LIVE_DEFAULT.to_string()
+    }
+}
+
+/// The catalog entry for `spec`, if its vendor is one the app offers.
+pub fn live_provider_named(spec: &str) -> Option<&'static LiveProvider> {
+    let (vendor, _) = sharing::split_spec(spec);
+    LIVE_PROVIDERS.iter().find(|p| p.vendor == vendor)
+}
+
+/// The key account a live provider spec needs; None for the offline fake.
+pub fn live_key(spec: &str) -> Option<&'static str> {
+    match sharing::split_spec(spec).0.as_str() {
+        "gemini-live" | "gemini" => Some("GEMINI_API_KEY"),
+        "openai-realtime" | "realtime" | "openai" => Some("OPENAI_API_KEY"),
+        _ => None,
+    }
+}
+
 pub const FIRST_RUN_TEXT: &str = "\
 Freefall lets you type what you want done and plans it on this PC.
 
@@ -193,6 +263,9 @@ pub struct Settings {
     /// The reply voice name: a system voice id or a cloud voice name;
     /// empty = the engine's default.
     pub voice_name: String,
+    /// The realtime provider Live asks for: a supported spec
+    /// (`gemini-live:gemini-4-live` by default, `openai-realtime:...`).
+    pub live_provider: String,
     /// Who the user agreed to receive data: None before the first
     /// acceptance, Some(empty) when accepted with nobody named.
     pub accepted: Option<Vec<String>>,
@@ -240,6 +313,7 @@ impl Default for Settings {
             microphone: String::new(),
             voice_engine: VoiceEngine::System,
             voice_name: String::new(),
+            live_provider: LIVE_DEFAULT.into(),
             accepted: None,
             tunnel_url: String::new(),
             display: 1,
@@ -262,9 +336,26 @@ impl Settings {
         sharing::provider_spec(&self.provider, &self.model)
     }
 
+    /// The live provider the app asks for: the supported provider picked in
+    /// setup, and the offline scripted live model for Demo (no key, no
+    /// network, like its planner, decider and speech).
+    pub fn live_spec(&self) -> String {
+        if self.demo {
+            return "fake:fixture".into();
+        }
+        live_for_app(Some(&self.live_provider))
+    }
+
+    /// True when speech-to-text stays on this PC (whisper-local or an
+    /// on-device model): Live streams the microphone, so it is refused.
+    pub fn voice_stays_local(&self) -> bool {
+        voice::voice_stays_local(&self.stt)
+    }
+
     /// The key accounts the brain the app starts gets, in its environment:
-    /// the selected provider's key, the decider's key and the OpenAI key
-    /// (speech to text and the safety check), each once. Demo gets none.
+    /// the selected provider's key, the Live model's key, the decider's key
+    /// and the OpenAI key (speech to text and the safety check), each once.
+    /// Demo gets none.
     pub fn brain_key_accounts(&self) -> Vec<&'static str> {
         let mut out: Vec<&'static str> = Vec::new();
         if self.demo {
@@ -278,6 +369,7 @@ impl Settings {
             }
         };
         add(sharing::provider_named(&self.provider).and_then(|p| p.key_account));
+        add(live_key(&self.live_spec()));
         add(sharing::decider_key(&self.decider));
         add(Some("OPENAI_API_KEY"));
         if !self.tunnel_url.is_empty() {
@@ -287,21 +379,29 @@ impl Settings {
     }
 
     /// Who receives data with these settings: the planner's company (with
-    /// the model's company when a router forwards it), the Local model's
-    /// server when it is not on this PC, and OpenAI when its key is saved.
-    /// Demo is scripted (fake planner, decider and speech): nobody.
-    pub fn recipients(&self) -> Vec<String> {
+    /// the model's company when a router forwards it), the Live model's
+    /// company when Live is on or asked for (or with `include_live`), the
+    /// Local model's server when it is not on this PC, and OpenAI when its
+    /// key is saved. Demo is scripted (fake planner, decider, speech and
+    /// live): nobody.
+    pub fn recipients_for(&self, include_live: bool) -> Vec<String> {
         if self.demo {
             return Vec::new();
         }
+        let live = include_live.then(|| self.live_spec());
         sharing::recipients(
             &self.provider,
             Some(&self.model),
-            None,
+            live.as_deref(),
             self.key_accounts_saved().iter().any(|a| a == "OPENAI_API_KEY"),
             std::env::var("FREEFALL_OLLAMA_BASE_URL").ok().as_deref(),
-            false,
+            self.voice_stays_local(),
         )
+    }
+
+    /// Who receives data when Live is off (what first-run and Set up show).
+    pub fn recipients(&self) -> Vec<String> {
+        self.recipients_for(false)
     }
 
     /// The key accounts among the brain's that hold a saved credential.
@@ -311,9 +411,16 @@ impl Settings {
 
     /// What the tray shows of the active scope and recipient: "Screen →
     /// OpenAI", "Private: Safari → OpenAI", "Shared with … when you ask".
-    pub fn scope_title(&self, active: bool) -> String {
+    /// While Live is on the Live model's company is named too (never while
+    /// the voice stays on this PC: `sharing::recipients` drops it then).
+    pub fn scope_title_for(&self, active: bool, live: bool) -> String {
         let private = (!self.private_app.trim().is_empty()).then_some(self.private_app.as_str());
-        sharing::menu_bar_title(private, &self.recipients(), active)
+        sharing::menu_bar_title(private, &self.recipients_for(live), active)
+    }
+
+    /// What the tray shows while Live is off.
+    pub fn scope_title(&self, active: bool) -> String {
+        self.scope_title_for(active, false)
     }
 
     /// The input mode of a session: Drive needs its explicit opt-in, else it
@@ -354,9 +461,10 @@ pub fn valid_text(value: &str) -> bool {
 }
 
 /// `onboarded=1`, `demo=1`, `provider=...`, `model=...`, `decider=...`,
-/// `stt=...`, `voice=1`, `accepted=...` (line absent = never accepted,
-/// `accepted=` = accepted with nobody) and `tunnel=...`. Anything else, or an
-/// unknown value, is ignored.
+/// `stt=...`, `voice=1`, `voice_engine=...`, `voice_name=...`,
+/// `live_provider=...`, `accepted=...` (line absent = never accepted,
+/// `accepted=` = accepted with nobody) and `tunnel=...`. Anything else, or
+/// an unknown value, is ignored.
 pub fn parse_settings(text: &str) -> Settings {
     let mut s = Settings::default();
     for raw in text.lines() {
@@ -416,6 +524,16 @@ pub fn parse_settings(text: &str) -> Settings {
                 let v = value.trim();
                 if valid_text(v) {
                     s.voice_name = v.to_string();
+                }
+            }
+            "live_provider" => {
+                if value.is_empty() {
+                    s.live_provider = LIVE_DEFAULT.into();
+                } else if valid_spec(value) {
+                    let spec = live_for_app(Some(value));
+                    if LIVE_VENDORS.contains(&sharing::split_spec(&spec).0.as_str()) {
+                        s.live_provider = spec;
+                    }
                 }
             }
             "accepted" => {
@@ -512,6 +630,9 @@ pub fn render_settings(s: &Settings) -> String {
     out.push_str(&format!("voice_engine={}\n", s.voice_engine.as_str()));
     if !s.voice_name.is_empty() {
         out.push_str(&format!("voice_name={}\n", s.voice_name));
+    }
+    if s.live_provider != LIVE_DEFAULT {
+        out.push_str(&format!("live_provider={}\n", s.live_provider));
     }
     if let Some(accepted) = &s.accepted {
         out.push_str(&format!("accepted={}\n", accepted.join(",")));
@@ -675,6 +796,15 @@ pub fn setup_command(
     if !settings.stt.is_empty() {
         args.extend(["--stt".into(), settings.stt.clone()]);
     }
+    if settings.onboarded {
+        // Set up… again: the disclosure names the Live model's company too
+        // (the first run has Live off, so it names only who receives data
+        // now). The user accepts it there before Live can be turned on.
+        args.extend(["--live-provider".into(), settings.live_spec()]);
+        if settings.voice_stays_local() {
+            args.push("--voice-local".into());
+        }
+    }
     if settings.voice {
         args.push("--voice".into());
     }
@@ -758,6 +888,7 @@ mod tests {
             microphone: "Headset Microphone".into(),
             voice_engine: VoiceEngine::OpenAi,
             voice_name: "coral".into(),
+            live_provider: "openai-realtime:gpt-realtime-2.1".into(),
             accepted: Some(vec!["Google".into(), "OpenAI".into()]),
             tunnel_url: "wss://abc.trycloudflare.com".into(),
             display: 2,
@@ -974,6 +1105,76 @@ mod tests {
             assert!(text.contains(word), "missing {word:?} in first-run text");
         }
         assert!(DEMO_REQUEST.contains("Dry run"));
+    }
+
+    #[test]
+    fn live_provider_is_supported_and_named_only_when_live() {
+        let d = Settings::default();
+        assert_eq!(d.live_provider, "gemini-live:gemini-4-live");
+        assert_eq!(
+            live_for_app(Some("openai-realtime:gpt-realtime-2.1")),
+            "openai-realtime:gpt-realtime-2.1"
+        );
+        assert_eq!(live_for_app(Some("gemini:gemini-4-live")), "gemini:gemini-4-live");
+        for bad in ["qwen:qwen3.8-omni-flash-realtime", "dashscope:x", "fake:fixture", "nope:x"] {
+            assert_eq!(live_for_app(Some(bad)), LIVE_DEFAULT, "{bad}");
+        }
+        assert_eq!(live_for_app(None), LIVE_DEFAULT);
+        assert_eq!(
+            parse_settings("live_provider=openai-realtime:gpt-realtime-2.1").live_provider,
+            "openai-realtime:gpt-realtime-2.1"
+        );
+        assert_eq!(parse_settings("live_provider=fake:fixture").live_provider, LIVE_DEFAULT);
+        let s = Settings {
+            live_provider: "openai-realtime:gpt-realtime-2.1".into(),
+            ..Settings::default()
+        };
+        assert_eq!(parse_settings(&render_settings(&s)), s);
+        assert_eq!(
+            live_provider_named("gemini:gemini-4-live").unwrap().name,
+            "Gemini Live"
+        );
+        assert_eq!(
+            live_provider_named("openai-realtime:gpt-realtime-2.1").unwrap().name,
+            "OpenAI Realtime"
+        );
+        assert!(live_provider_named("fake:fixture").is_none());
+        // Demo uses the scripted live model: no key and no recipient.
+        let demo = Settings {
+            demo: true,
+            ..Settings::default()
+        };
+        assert_eq!(demo.live_spec(), "fake:fixture");
+        assert!(!demo.voice_stays_local());
+        assert!(demo.recipients_for(true).is_empty());
+        assert!(demo.brain_key_accounts().is_empty());
+        // Live off: recipients omit the live company; Live on names it.
+        let s = Settings::default();
+        assert_eq!(s.recipients_for(false), vec!["OpenRouter".to_string()]);
+        assert_eq!(
+            s.recipients_for(true),
+            vec!["OpenRouter".to_string(), "Google".to_string()]
+        );
+        assert_eq!(s.scope_title_for(true, false), "Screen → OpenRouter");
+        assert_eq!(s.scope_title_for(true, true), "Screen → OpenRouter, Google");
+        // Local-only speech disables Live and never names its company.
+        for stt in ["whisper-local", "parakeet:v3", "canary:180m-flash", "whisper:small", "whisper:turbo"] {
+            let s = Settings {
+                stt: stt.into(),
+                accepted: Some(vec!["OpenRouter".into(), "Google".into()]),
+                ..Settings::default()
+            };
+            assert!(s.voice_stays_local(), "{stt}");
+            assert_eq!(s.scope_title_for(true, true), "Screen → OpenRouter");
+            assert_eq!(s.recipients_for(true), vec!["OpenRouter".to_string()]);
+        }
+        let s = Settings {
+            provider: "OpenAI".into(),
+            decider: "local".into(),
+            ..Settings::default()
+        };
+        assert_eq!(s.scope_title_for(true, true), "Screen → OpenAI, Google");
+        assert_eq!(s.scope_title_for(true, false), "Screen → OpenAI");
     }
 
     #[test]

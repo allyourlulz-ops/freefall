@@ -389,7 +389,7 @@ impl AudioInput for FakeAudioInput {
     }
     fn stop(&mut self) -> Vec<Vec<u8>> {
         *self.running.borrow_mut() = false;
-        std::mem::take(&mut *self.tail.borrow())
+        std::mem::take(&mut *self.tail.borrow_mut())
     }
     fn running(&self) -> bool {
         *self.running.borrow()

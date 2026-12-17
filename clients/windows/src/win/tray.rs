@@ -315,6 +315,7 @@ use windows::Win32::UI::WindowsAndMessaging::MF_CHECKED;
 
 const CMD_DISPLAY_BASE: u32 = 1100;
 const CMD_APP_BASE: u32 = 1200;
+const CMD_LIVE: u32 = 1006;
 
 /// The displays the picker offers: "Display N (W×H)" in points.
 fn picker_displays() -> Vec<(u32, String)> {
@@ -930,6 +931,14 @@ fn on_web_message(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND, message: &
                 a.worker.answer_confirm(approved);
             }
         }
+        "live" if kind != Kind::Onboarding => {
+            // The popover's Live switch: start or stop the always-on live
+            // session (the worker refuses it while local-only speech is on).
+            let on = value.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
+            if let Ok(a) = app.try_borrow() {
+                a.worker.live(on);
+            }
+        }
         "continue" if kind == Kind::Onboarding => finish_onboarding(app, hwnd, &value),
         "check" if kind == Kind::Onboarding => check_onboarding(app, hwnd, &value),
         "speech" if kind == Kind::Onboarding => {
@@ -1100,6 +1109,16 @@ fn selection_from_page(value: Option<&serde_json::Value>, base: &Settings) -> Re
             return Err("That voice name is too long or holds control characters.".into());
         }
         s.voice_name = v.to_string();
+    }
+    if let Some(l) = obj.get("live_provider").and_then(|v| v.as_str()) {
+        let l = l.trim();
+        if !l.is_empty() {
+            let vendor = crate::sharing::split_spec(l).0;
+            if !tray::valid_spec(l) || !tray::LIVE_VENDORS.contains(&vendor.as_str()) {
+                return Err("That Live provider is not one Freefall offers.".into());
+            }
+            s.live_provider = tray::live_for_app(Some(l));
+        }
     }
     if let Some(d) = obj.get("display").and_then(|v| v.as_u64()) {
         s.display = d.clamp(1, 64) as u32;
@@ -1422,6 +1441,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         }
                         CMD_RETRY => a.worker.retry(),
                         CMD_STOP => a.worker.stop_task(),
+                        CMD_LIVE => a.worker.live(!a.status.live),
                         _ => {}
                     }
                 }
@@ -1537,6 +1557,7 @@ fn show_menu(app: &Rc<RefCell<TrayApp>>, tray: HWND) {
             }
             CMD_RETRY => a.worker.retry(),
             CMD_STOP => a.worker.stop_task(),
+            CMD_LIVE => a.worker.live(!a.status.live),
             id if (CMD_DISPLAY_BASE..CMD_DISPLAY_BASE + 64).contains(&id) => {
                 let _ = a.pick_scope(Some(id - CMD_DISPLAY_BASE), None);
             }
@@ -1573,6 +1594,18 @@ fn fill_menu(menu: HMENU, s: &Status, settings: &crate::tray::Settings) -> Resul
     )?;
     append_menu(menu, MF_STRING, CMD_STATUS, "Status…")?;
     append_menu(menu, MF_STRING, CMD_SETUP, "Set up…")?;
+    append_menu(
+        menu,
+        if s.live {
+            MF_STRING | MF_CHECKED
+        } else if s.phase == Phase::Onboarding {
+            MF_STRING | MF_GRAYED
+        } else {
+            MF_STRING
+        },
+        CMD_LIVE,
+        "Live",
+    )?;
     append_menu(menu, MF_SEPARATOR, 0, "")?;
     // The scope picker: a whole display, or Private for one running app.
     for (id, label) in picker_displays() {
