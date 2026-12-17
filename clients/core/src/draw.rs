@@ -2092,8 +2092,8 @@ mod tests {
             check_bounds(&s, m.frame[0] as i64, m.frame[1] as i64),
             Err("box 1250,700 100x50 runs outside screenshot".into())
         );
-        let s = parse("circle", "1279 10 5").unwrap();
-        assert_eq!(check_bounds(&s, 1280, 800), Err("circle centre 1279,10 outside screenshot".into()));
+        let s = parse("circle", "1280 10 5").unwrap();
+        assert_eq!(check_bounds(&s, 1280, 800), Err("circle centre 1280,10 outside screenshot".into()));
         let s = parse("circle", "640 400 1500").unwrap();
         assert_eq!(check_bounds(&s, 1280, 800), Err("circle R larger than the screenshot".into()));
         let s = parse("pen", "10 10 1300 0").unwrap();
