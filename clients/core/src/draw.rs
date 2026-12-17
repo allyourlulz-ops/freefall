@@ -2069,7 +2069,7 @@ mod tests {
             let err = parse(&verb.to_ascii_lowercase(), rest.trim()).unwrap_err();
             assert!(err.contains(want), "{line}: {err}");
         }
-        for line in ["box \"unterminated", "box 1 2 30 40 \"a\nb\""] {
+        for line in ["box \"unterminated", "box 1 2 30 40 \"a\u{7}b\""] {
             let end = line.find(char::is_whitespace).unwrap();
             let (verb, rest) = line.split_at(end);
             assert!(parse(verb, rest.trim()).is_err(), "{line}");
