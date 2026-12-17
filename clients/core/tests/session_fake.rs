@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use freefall_client_core::backend::{CompanionState, OverlayEvent};
 use freefall_client_core::fakes::{self, FakeHandles};
 use freefall_client_core::media;
 use freefall_client_core::plan::PointerSpeed;
@@ -937,4 +938,310 @@ fn client_state_never_names_another_app() {
     assert_eq!(brain.expect("client.state")["frontmost_app"], Value::Null);
     c.send_state(vec![], Point { x: 1.0, y: 2.0 }, Some(APP)).unwrap();
     assert_eq!(brain.expect("client.state")["frontmost_app"], json!("FixtureApp"));
+}
+
+/// A session with its own settings; returns the session.create payload.
+fn session_with(cfg: ClientConfig, private: bool) -> (Client<MemTransport>, Brain, FakeHandles, Value) {
+    let (client_end, brain_end) = mem_pair();
+    let (backends, handles) = fakes::backends(private.then_some(APP));
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    let mut c = Client::new(cfg, client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    let create = brain.expect("session.create");
+    (c, brain, handles, create)
+}
+
+#[test]
+fn draw_capabilities_follow_full_screen_and_drawings_visibility() {
+    let (_, _, _, create) = session_with(ClientConfig::new("freefall-test/0.1"), false);
+    assert_eq!(create["capabilities"], json!(["ax.query", "draw", "draw.visible"]));
+    // Private mode never lets the drawing layer into the frames.
+    let (_, _, _, create) = session_with(ClientConfig::new("freefall-test/0.1"), true);
+    assert_eq!(create["capabilities"], json!(["ax.query", "ax.elements", "draw"]));
+    // Drawings hidden from the model: draw, but no draw.visible.
+    let mut cfg = ClientConfig::new("freefall-test/0.1");
+    cfg.drawings_visible = false;
+    let (_, _, _, create) = session_with(cfg, false);
+    assert_eq!(create["capabilities"], json!(["ax.query", "draw"]));
+}
+
+#[test]
+fn guide_draws_and_points_with_zero_posted_input() {
+    let mut cfg = ClientConfig::new("freefall-windows/0.1");
+    cfg.mode = Mode::Guide;
+    cfg.platform = Some("windows".into());
+    let (mut c, mut brain, h, create) = session_with(cfg, false);
+    assert_eq!(create["capabilities"], json!(["ax.query", "draw", "draw.visible"]));
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+
+    // A Guide scenario: a pointer, a box, an arrow, a step, ink and the
+    // written answer. All are acknowledged on the overlay; none posts input.
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "g1", "line": "point 640 360 \"Save here\"", "frame_seq": 1},
+            {"cmd_id": "g2", "line": "box 100 150 300 120 \"Save\" @save color=red keep", "frame_seq": 1},
+            {"cmd_id": "g3", "line": "arrow 700 200 500 400", "frame_seq": 1},
+            {"cmd_id": "g4", "line": "step 1 900 300 \"Then this\"", "frame_seq": 1},
+            {"cmd_id": "g5", "line": "pen 200 500 20 0 0 20 20 0", "frame_seq": 1},
+            {"cmd_id": "g6", "line": "answer \"The Save button is at the top.\"", "frame_seq": 1},
+        ]),
+    );
+    for res in &r {
+        assert_eq!(res["ok"], json!(true), "{res}");
+        assert_eq!(res["observed"]["via"], json!("overlay"), "{res}");
+    }
+    assert!(h.posted.borrow().is_empty(), "Guide never posts input");
+    assert_eq!(c.board().items.len(), 5);
+    let view = h.overlay_views.borrow().last().cloned().unwrap();
+    assert_eq!(view.items.len(), 5);
+    assert!(view.pointer.as_ref().is_some_and(|p| p.label.as_deref() == Some("Save here")));
+    assert!(view.drawings && view.visible_to_model);
+    assert_eq!(view.companion.state, CompanionState::Idle);
+
+    // Out of the frame, or two equal points: a bad command, nothing added.
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "g7", "line": "box 1250 700 100 50", "frame_seq": 1},
+            {"cmd_id": "g8", "line": "arrow 10 10 10 10", "frame_seq": 1},
+            {"cmd_id": "g9", "line": "point 1280 10", "frame_seq": 1},
+            {"cmd_id": "g10", "line": "circle #1", "frame_seq": 1},
+        ]),
+    );
+    assert!(
+        r[0]["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("bad_command: box 1250,700 100x50 runs outside screenshot"),
+        "{r:?}"
+    );
+    assert!(
+        r[1]["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("bad_command: arrow needs two different points"),
+        "{r:?}"
+    );
+    assert_eq!(r[2]["error"], json!("bad_command: point outside the frame"));
+    assert_eq!(r[3]["error"], json!("bad_command: element line without a table"));
+    assert_eq!(c.board().items.len(), 5);
+
+    // The model's own `clear` clears the overlay (no draw.event: the model did it).
+    let r = command(&mut brain, &mut c, json!([{"cmd_id": "g11", "line": "clear", "frame_seq": 1}]));
+    assert_eq!(r[0]["observed"], json!({"via": "overlay", "cleared": 5}));
+    assert!(c.board().is_empty());
+    assert!(brain.idle());
+    assert!(h.posted.borrow().is_empty());
+
+    // One Esc clears every drawing and tells the brain; Esc twice still
+    // stops everything, and Guide never posts input.
+    let r = command(&mut brain, &mut c, json!([{"cmd_id": "g12", "line": "circle 600 400 80 @ring", "frame_seq": 1}]));
+    assert_eq!(r[0]["observed"]["via"], json!("overlay"));
+    let kill = |t| UserEvent {
+        kind: UserEventKind::KeyDown { escape: true },
+        tag: 0,
+        t,
+    };
+    assert_eq!(c.on_user_event(kill(1.0)).unwrap(), Decision::Ignore);
+    assert_eq!(brain.expect("draw.event"), json!({"kind": "cleared", "ids": ["ring"], "by": "user"}));
+    assert!(c.board().is_empty());
+    assert!(h.posted.borrow().is_empty());
+    assert_eq!(c.on_user_event(kill(1.1)).unwrap(), Decision::KillAll);
+    assert!(c.stopped());
+    assert!(h.posted.borrow().is_empty(), "Guide never posts input, even stopped");
+}
+
+#[test]
+fn drawings_never_cover_password_fields_and_pause_when_turned_off() {
+    let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    // Full-screen drawings ask the app under the drawing for its password
+    // fields (frames only) and never draw over one.
+    *h.desktop_at.borrow_mut() = Some(APP);
+    *h.secure.borrow_mut() = vec![[100.0, 200.0, 300.0, 40.0]];
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "s1", "line": "box 100 150 400 150", "frame_seq": 1},
+            {"cmd_id": "s2", "line": "box 600 500 100 80", "frame_seq": 1},
+        ]),
+    );
+    assert_eq!(r[0]["error"], json!("draw_secure_field: never drawn over a password field"));
+    assert_eq!(r[1]["observed"]["via"], json!("overlay"));
+    assert_eq!(c.board().items.len(), 1);
+
+    // Drawing turned off by the user: drawing lines are refused draw_paused
+    // (erase still works).
+    let mut cfg = ClientConfig::new("freefall-test/0.1");
+    cfg.drawings = false;
+    let (mut c2, mut brain2, _h2, _) = session_with(cfg, false);
+    assert!(c2.capture_once().unwrap());
+    brain2.expect("media");
+    brain2.expect("media.frame.meta");
+    let r = command(
+        &mut brain2,
+        &mut c2,
+        json!([
+            {"cmd_id": "p1", "line": "box 100 150 300 120", "frame_seq": 1},
+            {"cmd_id": "p2", "line": "erase @gone", "frame_seq": 1},
+        ]),
+    );
+    assert_eq!(r[0]["error"], json!("draw_paused: the user turned drawing off"));
+    assert_eq!(r[1]["observed"]["via"], json!("overlay"));
+}
+
+#[test]
+fn the_board_limits_kept_and_old_drawings() {
+    let (mut c, mut brain, _h) = session(Mode::DryRun, false);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    let mut cmds = Vec::new();
+    for i in 0..9 {
+        cmds.push(json!({"cmd_id": format!("k{i}"), "line": "box 100 150 40 40 keep", "frame_seq": 1}));
+    }
+    let r = command(&mut brain, &mut c, json!(cmds));
+    for res in &r[..8] {
+        assert_eq!(res["ok"], json!(true), "{res}");
+    }
+    assert!(
+        r[8]["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("draw_limit: at most 8 kept drawings"),
+        "{r:?}"
+    );
+    assert_eq!(c.board().items.len(), 8);
+}
+
+#[test]
+fn answer_copy_and_insert_go_through_the_safety_gate_and_private_target() {
+    let mut cfg = ClientConfig::new("freefall-test/0.1");
+    cfg.mode = Mode::Drive;
+    cfg.drive_consent = true;
+    cfg.scope = CaptureScope::Private {
+        display: 1,
+        binding: APP,
+        name: "FixtureApp".into(),
+    };
+    let (mut c, mut brain, h, _) = session_with(cfg, true);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    brain.expect("ax.elements");
+
+    // The answer card on the private target.
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "a1", "line": "answer \"Hello\\n  world [docs](https://example.com)\" @ans", "frame_seq": 1},
+        ]),
+    );
+    assert_eq!(r[0]["observed"]["via"], json!("overlay"), "{r:?}");
+    let id = c.board().items.last().unwrap().id.clone();
+    assert_eq!(id, "d001");
+    assert_eq!(
+        c.board().items.last().unwrap().spec.text.as_deref(),
+        Some("Hello\n  world docs")
+    );
+
+    // Copy puts the exact text on the clipboard; Insert sends answer.insert
+    // with the flattened single line and waits for its type line.
+    *h.overlay_events.borrow_mut() = vec![
+        OverlayEvent::Copy(id.clone()),
+        OverlayEvent::Insert(id.clone()),
+    ];
+    assert_eq!(c.poll_overlay().unwrap(), 2);
+    assert_eq!(h.clipboard_texts.borrow().as_slice(), ["Hello\n  world docs"]);
+    assert_eq!(brain.expect("answer.insert"), json!({"text": "Hello world docs"}));
+    assert!(c.insert_pending());
+
+    // Private Drive inserts only into the shared app: when it is frontmost
+    // the type line posts, through the same mode and target checks.
+    *h.frontmost.borrow_mut() = Some(APP);
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "t1", "line": "type \"Hello world docs\"", "mode": "drive", "frame_seq": 1}]),
+    );
+    assert_eq!(r[0]["observed"]["via"], json!("hid-events"), "{r:?}");
+    assert!(!c.insert_pending());
+    assert!(!h.posted.borrow().is_empty());
+
+    // With another app in front, Insert's type line is refused before any
+    // backend is picked: nothing is posted.
+    h.posted.borrow_mut().clear();
+    assert!(c.insert_answer("Hello again").unwrap());
+    assert_eq!(brain.expect("answer.insert"), json!({"text": "Hello again"}));
+    *h.frontmost.borrow_mut() = Some(TargetBinding { pid: 9, start_time: 9 });
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "t2", "line": "type \"Hello again\"", "mode": "drive", "frame_seq": 1},
+        ]),
+    );
+    assert_eq!(
+        r[0]["error"],
+        json!("off_target_app: Private mode inserts only into FixtureApp; switch to it and try again")
+    );
+    assert!(h.posted.borrow().is_empty(), "the refused Insert posts nothing");
+    assert!(!c.insert_pending(), "an Insert waits for one type line only");
+
+    // Dismissing the card on the overlay tells the brain; the answer is free
+    // to be copied without an @id too.
+    *h.overlay_events.borrow_mut() = vec![OverlayEvent::Close(id.clone())];
+    assert_eq!(c.poll_overlay().unwrap(), 1);
+    assert_eq!(brain.expect("draw.event"), json!({"kind": "dismissed", "ids": ["ans"], "by": "user"}));
+    assert!(c.board().is_empty());
+
+    // The brain's error for an Insert that will not come down clears the wait.
+    assert!(c.insert_answer("Third time").unwrap());
+    assert_eq!(brain.expect("answer.insert"), json!({"text": "Third time"}));
+    brain.say("error", json!({"code": "insert", "message": "could not type"}));
+    c.pump(T).unwrap();
+    assert!(!c.insert_pending());
+}
+
+#[test]
+fn element_drawings_follow_the_bound_app_and_its_password_fields() {
+    let (mut c, mut brain, h) = session(Mode::Background, true);
+    h.tree.borrow_mut().push(button("Save", [600, 300, 80, 30], true));
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    let meta = brain.expect("media.frame.meta");
+    assert_eq!(meta["region"], json!([92.0, 92.0, 816.0, 516.0]));
+    let table = brain.expect("ax.elements");
+    assert_eq!(table["table"], json!("t1"));
+
+    h.secure.borrow_mut().push([100.0, 200.0, 100.0, 40.0]);
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "e1", "line": "box #1 \"Save\" @save", "frame_seq": 1, "element": {"table": "t1", "n": 1}},
+            {"cmd_id": "e2", "line": "circle #1", "frame_seq": 1, "element": {"table": "t9", "n": 1}},
+            {"cmd_id": "e3", "line": "point #1 \"Here\"", "frame_seq": 1, "element": {"table": "t1", "n": 1}},
+            {"cmd_id": "e4", "line": "erase @save", "frame_seq": 1},
+        ]),
+    );
+    assert_eq!(r[0]["observed"]["via"], json!("overlay"), "{r:?}");
+    let item = c.board().items.last().unwrap();
+    assert!(item.on_element && item.name() == Some("save"));
+    // The element box sits around the button's frame in global points.
+    assert!((item.place.rect.w - 80.0 * 816.0 / 1280.0 - 8.0).abs() < 1e-6, "{:?}", item.place.rect);
+    assert_eq!(r[1]["error"], json!("stale_target"));
+    assert_eq!(r[2]["observed"]["via"], json!("overlay"));
+    assert_eq!(r[3]["observed"]["via"], json!("overlay"));
+    assert_eq!(c.board().items.len(), 0, "erase by name had no @save to erase");
 }

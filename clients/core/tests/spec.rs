@@ -151,6 +151,31 @@ fn client_payloads_fit_the_spec() {
     );
     keys_fit(
         &s,
+        "AnswerInsert",
+        &AnswerInsert {
+            text: "The meeting is at 3 pm.".into(),
+        },
+    );
+    keys_fit(
+        &s,
+        "DrawEvent",
+        &DrawEvent {
+            kind: "cleared".into(),
+            ids: Some(vec!["save".into()]),
+            by: Some("user".into()),
+        },
+    );
+    keys_fit(
+        &s,
+        "DrawEvent",
+        &DrawEvent {
+            kind: "cleared".into(),
+            ids: None,
+            by: None,
+        },
+    );
+    keys_fit(
+        &s,
         "ClientState",
         &ClientState {
             held: vec![],

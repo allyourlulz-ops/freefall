@@ -1,6 +1,7 @@
 //! The OS seams. Each client implements these for its platform; `fakes`
 //! implements them for tests on any OS.
 
+use crate::draw::DrawItem;
 use crate::plan::{PlannedEvent, PointerSpeed};
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};
@@ -81,6 +82,12 @@ pub trait Accessibility {
     fn replace_selection(&mut self, _target: TargetBinding, _text: &str) -> Result<(), String> {
         Err("replacement_unverified".into())
     }
+    /// The password fields' frames of `target` in global points
+    /// (`[x, y, w, h]`): frames only, never their values, so nothing is
+    /// drawn over one. Windows: UI Automation `IsPassword`.
+    fn secure_fields(&mut self, _target: TargetBinding) -> Result<Vec<[f64; 4]>, String> {
+        Ok(Vec::new())
+    }
 }
 
 pub trait Input {
@@ -154,12 +161,20 @@ pub trait Desktop {
     fn frontmost(&self) -> Option<TargetBinding> {
         None
     }
+    /// The app instance owning the topmost window at a global point (for
+    /// the password-field check of full-screen drawings).
+    fn target_at(&self, _point: [f64; 2]) -> Option<TargetBinding> {
+        None
+    }
 }
 
-/// The clipboard: `copy X Y W H` puts the brain's picture on it.
+/// The clipboard: `copy X Y W H` puts the brain's picture on it, and the
+/// answer card's Copy puts the answer's text on it.
 pub trait Clipboard {
     /// Put the PNG on the clipboard, replacing what was there.
     fn write_png(&mut self, png: &[u8]) -> Result<(), String>;
+    /// Put plain text on the clipboard, replacing what was there.
+    fn write_text(&mut self, text: &str) -> Result<(), String>;
 }
 
 /// A client without a desktop (the Linux preview): no app or folder opens and
@@ -181,6 +196,86 @@ impl Clipboard for NoClipboard {
     fn write_png(&mut self, _png: &[u8]) -> Result<(), String> {
         Err("copy_failed".into())
     }
+    fn write_text(&mut self, _text: &str) -> Result<(), String> {
+        Err("clipboard: refused".into())
+    }
+}
+
+/// The overlay: the click-through drawing layer, the companion and Guide's
+/// pointer, one panel per display. Every drawing, pointer and card is placed
+/// by [`crate::draw`]; the overlay draws it and reports clicks back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CompanionState {
+    #[default]
+    Idle,
+    Working,
+    Paused,
+    Listening,
+    Waiting,
+    Error,
+    Confirm,
+    Done,
+}
+
+/// The companion's status: its animation and line, and a confirmation
+/// waiting for Now or Cancel.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Companion {
+    pub state: CompanionState,
+    pub label: String,
+    pub confirm: Option<String>,
+    pub remaining_s: f64,
+}
+
+/// Where Guide pointed: a ring and an optional label, until when.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GuidePointer {
+    pub x: f64,
+    pub y: f64,
+    pub label: Option<String>,
+    pub until: f64,
+}
+
+/// One overlay frame: the drawings on screen (global points), the companion,
+/// a guide pointer, the clock, and whether the drawing layer reaches the
+/// model's frames (`draw.visible`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OverlayView {
+    pub items: Vec<DrawItem>,
+    pub companion: Companion,
+    pub pointer: Option<GuidePointer>,
+    pub now: f64,
+    pub visible_to_model: bool,
+    pub drawings: bool,
+}
+
+/// What a click on the overlay asks the session to do: Copy the answer to
+/// the clipboard, Insert it (through `answer.insert`), or dismiss a drawing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OverlayEvent {
+    Copy(String),
+    Insert(String),
+    Close(String),
+}
+
+pub trait Overlay {
+    /// Show this frame (`now` is session time; animations are computed from
+    /// the items' times and the companion's state).
+    fn show(&mut self, view: &OverlayView) -> Result<(), String>;
+    /// Clicks on the overlay since the last call.
+    fn poll(&mut self) -> Vec<OverlayEvent> {
+        Vec::new()
+    }
+}
+
+/// A client without an overlay (the Linux preview): drawings are
+/// acknowledged and shown nowhere.
+pub struct NoOverlay;
+
+impl Overlay for NoOverlay {
+    fn show(&mut self, _view: &OverlayView) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Every OS seam a client needs, boxed so the session is OS-neutral.
@@ -191,4 +286,5 @@ pub struct Backends {
     pub probe: Box<dyn ProcessProbe>,
     pub desktop: Box<dyn Desktop>,
     pub clipboard: Box<dyn Clipboard>,
+    pub overlay: Box<dyn Overlay>,
 }

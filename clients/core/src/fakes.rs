@@ -6,7 +6,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::backend::{Accessibility, AxAction, Backends, Capture, Change, Clipboard, Desktop, Frame, Input, OpenKind};
+use crate::backend::{
+    Accessibility, AxAction, Backends, Capture, Change, Clipboard, Desktop, Frame, Input, OpenKind, Overlay,
+    OverlayEvent, OverlayView,
+};
 use crate::plan::{Held, PlannedEvent, PointerSpeed};
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};
@@ -86,6 +89,8 @@ pub struct FakeAccessibility {
     /// What `replace_selection` replaced, and the switch to refuse it.
     pub replaced: Rc<RefCell<Vec<String>>>,
     pub replace_fail: Rc<RefCell<Option<String>>>,
+    /// The password fields `secure_fields` reports (global points).
+    pub secure: Rc<RefCell<Vec<[f64; 4]>>>,
 }
 
 impl Accessibility for FakeAccessibility {
@@ -115,6 +120,9 @@ impl Accessibility for FakeAccessibility {
         }
         self.replaced.borrow_mut().push(text.to_string());
         Ok(())
+    }
+    fn secure_fields(&mut self, _target: TargetBinding) -> Result<Vec<[f64; 4]>, String> {
+        Ok(self.secure.borrow().clone())
     }
 }
 
@@ -211,6 +219,8 @@ pub struct FakeDesktop {
     pub pointer: Rc<RefCell<Option<[f64; 2]>>>,
     /// The frontmost app instance.
     pub frontmost: Rc<RefCell<Option<TargetBinding>>>,
+    /// The app instance owning the window at a global point (None elsewhere).
+    pub at: Rc<RefCell<Option<TargetBinding>>>,
 }
 
 impl Desktop for FakeDesktop {
@@ -237,12 +247,16 @@ impl Desktop for FakeDesktop {
     fn frontmost(&self) -> Option<TargetBinding> {
         *self.frontmost.borrow()
     }
+    fn target_at(&self, _point: [f64; 2]) -> Option<TargetBinding> {
+        *self.at.borrow()
+    }
 }
 
 /// A fake clipboard: what was written, and a switch to refuse writes.
 #[derive(Default)]
 pub struct FakeClipboard {
     pub written: Rc<RefCell<Vec<Vec<u8>>>>,
+    pub texts: Rc<RefCell<Vec<String>>>,
     pub fail: Rc<RefCell<bool>>,
 }
 
@@ -253,6 +267,31 @@ impl Clipboard for FakeClipboard {
         }
         self.written.borrow_mut().push(png.to_vec());
         Ok(())
+    }
+    fn write_text(&mut self, text: &str) -> Result<(), String> {
+        if *self.fail.borrow() {
+            return Err("clipboard: refused".into());
+        }
+        self.texts.borrow_mut().push(text.to_string());
+        Ok(())
+    }
+}
+
+/// A fake overlay: every frame shown (and the clock), and clicks to hand
+/// back to the session.
+#[derive(Default)]
+pub struct FakeOverlay {
+    pub views: Rc<RefCell<Vec<OverlayView>>>,
+    pub events: Rc<RefCell<Vec<OverlayEvent>>>,
+}
+
+impl Overlay for FakeOverlay {
+    fn show(&mut self, view: &OverlayView) -> Result<(), String> {
+        self.views.borrow_mut().push(view.clone());
+        Ok(())
+    }
+    fn poll(&mut self) -> Vec<OverlayEvent> {
+        std::mem::take(&mut *self.events.borrow_mut())
     }
 }
 
@@ -274,10 +313,15 @@ pub struct FakeHandles {
     pub pointer: Rc<RefCell<Option<[f64; 2]>>>,
     pub frontmost: Rc<RefCell<Option<TargetBinding>>>,
     pub clipboard: Rc<RefCell<Vec<Vec<u8>>>>,
+    pub clipboard_texts: Rc<RefCell<Vec<String>>>,
     pub clipboard_fail: Rc<RefCell<bool>>,
     pub select_all: Rc<RefCell<bool>>,
     pub replaced: Rc<RefCell<Vec<String>>>,
     pub replace_fail: Rc<RefCell<Option<String>>>,
+    pub secure: Rc<RefCell<Vec<[f64; 4]>>>,
+    pub desktop_at: Rc<RefCell<Option<TargetBinding>>>,
+    pub overlay_views: Rc<RefCell<Vec<OverlayView>>>,
+    pub overlay_events: Rc<RefCell<Vec<OverlayEvent>>>,
 }
 
 /// Fake backends. `target` makes the fake capture report frames from that
@@ -298,6 +342,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
     let input = FakeInput::default();
     let desktop = FakeDesktop::default();
     let clipboard = FakeClipboard::default();
+    let overlay = FakeOverlay::default();
     let handles = FakeHandles {
         grabs: capture.grabs.clone(),
         tree: ax.tree.clone(),
@@ -315,10 +360,15 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         pointer: desktop.pointer.clone(),
         frontmost: desktop.frontmost.clone(),
         clipboard: clipboard.written.clone(),
+        clipboard_texts: clipboard.texts.clone(),
         clipboard_fail: clipboard.fail.clone(),
         select_all: ax.select_all.clone(),
         replaced: ax.replaced.clone(),
         replace_fail: ax.replace_fail.clone(),
+        secure: ax.secure.clone(),
+        desktop_at: desktop.at.clone(),
+        overlay_views: overlay.views.clone(),
+        overlay_events: overlay.events.clone(),
     };
     (
         Backends {
@@ -328,6 +378,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
             probe: Box::new(probe),
             desktop: Box::new(desktop),
             clipboard: Box::new(clipboard),
+            overlay: Box::new(overlay),
         },
         handles,
     )

@@ -8,6 +8,7 @@
 
 pub mod backend;
 pub mod clipboard;
+pub mod draw;
 pub mod fakes;
 pub mod gate;
 pub mod lines;

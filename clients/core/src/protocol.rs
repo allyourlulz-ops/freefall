@@ -27,9 +27,10 @@ pub mod ev {
     pub const AX_ELEMENTS: &str = "ax.elements";
     /// macOS app companion events; this skeleton does not send them yet.
     pub const MEMORY_SET: &str = "memory.set";
+    /// Type an answer into the focused field (safety gate and mode apply).
     pub const ANSWER_INSERT: &str = "answer.insert";
-    /// TODO(draw): drawing feedback (docs/draw.md); sent only by clients with
-    /// the `draw` capability, which this client does not have yet.
+    /// The user cleared or dismissed a drawing, a drawing moved, or the user
+    /// paused or resumed drawing (x-draw).
     pub const DRAW_EVENT: &str = "draw.event";
     // brain -> client
     pub const SESSION_CREATED: &str = "session.created";
@@ -87,8 +88,13 @@ pub const BRAIN_TO_CLIENT: [&str; 15] = [
     ev::AX_QUERY,
 ];
 
-/// Capabilities this skeleton implements. `live` and `voice.out` come later.
-pub const CAPABILITIES: [&str; 2] = ["ax.query", "ax.elements"];
+/// Capabilities this client implements: reading the tree (`ax.query`),
+/// element tables on a bound target (`ax.elements`) and drawings on the
+/// overlay (`draw`). `live` and `voice.out` come later.
+pub const CAPABILITIES: [&str; 3] = ["ax.query", "ax.elements", "draw"];
+/// Lets the drawing layer into the frames the model sees (FullScreen capture
+/// only, with drawings visible).
+pub const CAP_DRAW_VISIBLE: &str = "draw.visible";
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -236,6 +242,27 @@ pub struct InputNack {
 pub struct ConfirmReply {
     pub confirm_id: String,
     pub approved: bool,
+}
+
+/// Type an answer into the focused field: one `type` line through the
+/// safety gate in the session's mode (whitespace collapsed, control and
+/// format characters removed, at most 2000 chars).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AnswerInsert {
+    pub text: String,
+}
+
+/// Something happened to the model's drawings that it did not do: the user
+/// cleared or dismissed them, a drawing moved with its window, or the user
+/// paused or resumed drawing.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct DrawEvent {
+    /// cleared, dismissed, moved, paused or resumed.
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]

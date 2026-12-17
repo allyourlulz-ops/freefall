@@ -11,14 +11,17 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::backend::{AxAction, Backends, Change};
+use crate::backend::{
+    AxAction, Backends, Change, Companion, CompanionState, GuidePointer, OverlayEvent, OverlayView,
+};
 use crate::clipboard;
+use crate::draw::{self, DrawBoard, DrawItem, DrawPlacement, DrawShape, DrawSpec, Rect};
 use crate::lines::{self, Line};
 use crate::media::{self, MediaKind};
 use crate::plan::{self, Mapping, PointerSpeed};
 use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
 use crate::protocol::*;
-use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent};
+use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent, UserEventKind};
 use crate::transport::{Incoming, Transport};
 
 #[derive(Debug, Clone)]
@@ -34,6 +37,12 @@ pub struct ClientConfig {
     pub confirm_countdown: f64,
     /// How fast the agent's pointer moves in Drive mode.
     pub pointer_speed: PointerSpeed,
+    /// Drawing on screen (Settings: "Let Freefall draw on my screen"). On by
+    /// default; off refuses drawing lines with `draw_paused`.
+    pub drawings: bool,
+    /// The drawing layer reaches the model's frames (`draw.visible`, full
+    /// screen only; never in Private mode).
+    pub drawings_visible: bool,
     /// `platform` in session.create (macos, windows, linux): the brain plans
     /// ctrl shortcuts on Windows and Linux. From the client name by default.
     pub platform: Option<String>,
@@ -49,6 +58,8 @@ impl ClientConfig {
             confirm: ConfirmPolicy::Deny,
             confirm_countdown: 10.0,
             pointer_speed: PointerSpeed::Normal,
+            drawings: true,
+            drawings_visible: true,
             platform: platform_of(client_name).map(str::to_string),
         }
     }
@@ -81,6 +92,17 @@ pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 const KEEP_FRAMES: usize = 16;
 const KEEP_TABLES: usize = 8;
 
+/// One element table the brain was sent: its elements in the pixels of the
+/// frame `seq` (size `frame`), for the bound `target`. Draw lines with `#N`
+/// name it.
+struct ElementTable {
+    name: String,
+    elements: Vec<AxElement>,
+    seq: u32,
+    frame: [u32; 2],
+    target: TargetBinding,
+}
+
 pub struct Client<T: Transport> {
     pub cfg: ClientConfig,
     t: T,
@@ -91,7 +113,7 @@ pub struct Client<T: Transport> {
     seq: u32,
     frames: VecDeque<(u32, Mapping)>,
     guard: FrameGuard,
-    tables: VecDeque<(String, Vec<AxElement>)>,
+    tables: VecDeque<ElementTable>,
     last_table: Option<(Vec<AxElement>, [u32; 2])>,
     table_serial: u32,
     arbiter: InputArbiter,
@@ -102,6 +124,13 @@ pub struct Client<T: Transport> {
     selected_all: Option<TargetBinding>,
     /// The confirmation the page is showing, if one waits for Now or Cancel.
     pending: Option<PendingConfirm>,
+    /// Drawings on screen (the overlay shows them), Guide's pointer, the
+    /// companion's status, and an Insert waiting for its `type` line.
+    board: DrawBoard,
+    pointer: Option<GuidePointer>,
+    companion: Companion,
+    insert_pending: bool,
+    overlay_error: Option<String>,
     /// What `client.state` last sent.
     last_state: Option<StateKey>,
     /// The OS user-input monitor (low-level hooks on Windows), polled between
@@ -137,6 +166,11 @@ impl<T: Transport> Client<T> {
             stopped: false,
             selected_all: None,
             pending: None,
+            board: DrawBoard::new(),
+            pointer: None,
+            companion: Companion::default(),
+            insert_pending: false,
+            overlay_error: None,
             last_state: None,
             monitor: None,
             log: Vec::new(),
@@ -184,6 +218,12 @@ impl<T: Transport> Client<T> {
         if target_app.is_some() {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
         }
+        capabilities.push(CAPABILITIES[2].to_string()); // drawings on the overlay
+        if self.cfg.drawings_visible && matches!(self.cfg.scope, CaptureScope::FullScreen { .. }) {
+            // The drawing layer reaches the model's frames (full screen only,
+            // never Private); the overlay excludes itself from capture otherwise.
+            capabilities.push(CAP_DRAW_VISIBLE.to_string());
+        }
         // The brain uses the first display until the frame metadata arrives:
         // the picked display goes first.
         let mut displays = self.b.capture.displays();
@@ -230,6 +270,7 @@ impl<T: Transport> Client<T> {
     /// (never left unanswered).
     pub fn finish_task(&mut self, task_id: &str) -> Result<(), String> {
         self.release_input();
+        self.insert_pending = false;
         if self.pending.is_some() {
             self.answer_confirm(false)?;
         }
@@ -321,9 +362,9 @@ impl<T: Transport> Client<T> {
         let tree = self.b.ax.tree(target, region, size)?;
         let (elements, truncated) = privacy::element_table(&tree, target, size);
         if self.last_table.as_ref() == Some(&(elements.clone(), size))
-            && let Some((table, _)) = self.tables.back()
+            && let Some(last) = self.tables.back()
         {
-            let table = table.clone();
+            let table = last.name.clone();
             return self.send(
                 ev::AX_ELEMENTS,
                 &AxElements {
@@ -338,7 +379,13 @@ impl<T: Transport> Client<T> {
         }
         self.table_serial += 1;
         let table = format!("t{}", self.table_serial);
-        self.tables.push_back((table.clone(), elements.clone()));
+        self.tables.push_back(ElementTable {
+            name: table.clone(),
+            elements: elements.clone(),
+            seq,
+            frame: size,
+            target,
+        });
         while self.tables.len() > KEEP_TABLES {
             self.tables.pop_front();
         }
@@ -360,22 +407,50 @@ impl<T: Transport> Client<T> {
     pub fn pump(&mut self, timeout: Duration) -> Result<Option<BrainEvent>, String> {
         // A confirmation whose countdown ran out is denied before anything else.
         self.expire_confirm()?;
+        self.expire_overlay();
+        self.poll_overlay()?;
         let text = match self.t.recv(timeout)? {
-            None | Some(Incoming::Binary(_)) => return Ok(None), // agent voice: not in this skeleton
+            None | Some(Incoming::Binary(_)) => {
+                // The overlay keeps animating between messages.
+                self.refresh_overlay();
+                return Ok(None);
+            }
             Some(Incoming::Closed) => return Err("brain closed the session".into()),
             Some(Incoming::Text(t)) => t,
         };
         let event = BrainEvent::parse(&text)?;
         self.handle(&event)?;
+        self.refresh_overlay();
         Ok(Some(event))
     }
 
     fn handle(&mut self, event: &BrainEvent) -> Result<(), String> {
         match event {
             BrainEvent::SessionCreated(c) => self.session = Some(c.session.clone()),
-            BrainEvent::Label(l) => self.labels.push(l.label.clone()),
+            BrainEvent::Label(l) => {
+                self.labels.push(l.label.clone());
+                let lower = l.label.to_lowercase();
+                self.companion.state = if lower.contains("paused") {
+                    CompanionState::Paused
+                } else if lower.contains("listening") {
+                    CompanionState::Listening
+                } else if lower.contains("waiting") || lower.contains("confirm") {
+                    CompanionState::Waiting
+                } else {
+                    CompanionState::Working
+                };
+                self.companion.label = l.label.clone();
+            }
             BrainEvent::Say(s) => self.said.push(s.text.clone()),
-            BrainEvent::Error(e) => self.log.push(format!("brain error {}: {}", e.code, e.message)),
+            BrainEvent::Error(e) => {
+                self.log.push(format!("brain error {}: {}", e.code, e.message));
+                if e.code == "insert" || e.code == "bad_event" {
+                    // That Insert will not come down.
+                    self.insert_pending = false;
+                    self.companion.state = CompanionState::Error;
+                    self.companion.label = e.message.clone();
+                }
+            }
             BrainEvent::Commands(c) => {
                 let mut results: Vec<CommandResult> = Vec::new();
                 for (i, cmd) in c.cmds.iter().enumerate() {
@@ -431,6 +506,8 @@ impl<T: Transport> Client<T> {
                         countdown_s,
                         at: self.now(),
                     });
+                    self.companion.state = CompanionState::Confirm;
+                    self.companion.label = r.summary.clone();
                 }
             }
             BrainEvent::AxQuery(q) => {
@@ -460,6 +537,24 @@ impl<T: Transport> Client<T> {
                 // A task that ended will not wait for a confirmation any more.
                 if matches!(t.state.as_str(), "done" | "stopped") {
                     self.pending = None;
+                    self.insert_pending = false;
+                    self.companion.state = if t.state == "done" {
+                        CompanionState::Done
+                    } else {
+                        CompanionState::Idle
+                    };
+                    self.companion.label = if t.state == "done" {
+                        "Done".into()
+                    } else {
+                        "Stopped".into()
+                    };
+                } else if t.state == "active" {
+                    self.companion.state = CompanionState::Working;
+                    self.companion.label = if t.title.is_empty() {
+                        "Working".into()
+                    } else {
+                        t.title.clone()
+                    };
                 }
             }
             BrainEvent::Other(_) => {}
@@ -493,6 +588,27 @@ impl<T: Transport> Client<T> {
             return Err("bad_command: stopped by the user".into());
         }
         let line = lines::parse(&c.line).map_err(|e| format!("bad_command: {e}"))?;
+        // An Insert's `type` line, checked before any backend is picked.
+        if self.insert_pending && matches!(line, Line::Type { .. }) {
+            self.insert_pending = false;
+            if let Some(refusal) = self.insert_refusal() {
+                return Err(refusal);
+            }
+        }
+        // Drawings and Guide's pointer only land on the overlay: they never
+        // post input, in every mode (Guide included).
+        match &line {
+            Line::Draw(spec) => return self.run_draw(c, spec),
+            Line::ClearInk => {
+                let n = self.board.clear();
+                self.pointer = None;
+                self.refresh_overlay();
+                return Ok(json!({ "via": "overlay", "cleared": n }));
+            }
+            Line::Point { x, y, label } => return self.point(c, *x, *y, label.clone(), None),
+            Line::PointElement { n, label } => return self.point_element(c, *n, label.clone()),
+            _ => {}
+        }
         if !line.posts_input() {
             return Ok(json!({ "via": "noop" }));
         }
@@ -657,6 +773,353 @@ impl<T: Transport> Client<T> {
         Ok(json!({ "via": "clipboard", "copied": "picture" }))
     }
 
+    /// Ask the brain to type `text` into the focused field (`answer.insert`).
+    /// The brain runs it as a `type` command through the safety gate in the
+    /// session's mode. Returns whether anything was sent.
+    pub fn insert_answer(&mut self, text: &str) -> Result<bool, String> {
+        let Some(t) = draw::for_insert(text) else {
+            return Ok(false);
+        };
+        self.insert_pending = true;
+        self.send(ev::ANSWER_INSERT, &AnswerInsert { text: t })?;
+        Ok(true)
+    }
+
+    /// True while an Insert waits for its `type` line (or for the brain's
+    /// error that it will not come down).
+    pub fn insert_pending(&self) -> bool {
+        self.insert_pending
+    }
+
+    /// Private mode in Drive: Insert types only into the shared app, so that
+    /// app must be frontmost. Background types into that app's own windows;
+    /// Dry run and Guide never act.
+    fn insert_refusal(&self) -> Option<String> {
+        if self.cfg.mode != Mode::Drive {
+            return None;
+        }
+        let CaptureScope::Private { name, .. } = &self.cfg.scope else {
+            return None;
+        };
+        let front = self.binding().is_some_and(|b| self.b.desktop.frontmost() == Some(b));
+        if front {
+            None
+        } else {
+            Some(format!(
+                "off_target_app: Private mode inserts only into {name}; switch to it and try again"
+            ))
+        }
+    }
+
+    /// Put plain text (the answer card's Copy) on the clipboard. Returns an
+    /// error when nothing was on the clipboard; never sent to the brain.
+    pub fn copy_text(&mut self, text: &str) -> Result<(), String> {
+        let plain = draw::plain_answer(text);
+        if plain.is_empty() {
+            return Err("copy_failed".into());
+        }
+        match self.b.clipboard.write_text(&plain) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                self.log.push(format!("copy failed: {e}"));
+                Err(e)
+            }
+        }
+    }
+
+    fn send_draw_event(&mut self, kind: &str, ids: Option<Vec<String>>, by: &str) -> Result<(), String> {
+        self.send(
+            ev::DRAW_EVENT,
+            &DrawEvent {
+                kind: kind.into(),
+                ids,
+                by: Some(by.into()),
+            },
+        )
+    }
+
+    /// One Esc or the menu: clear every drawing and tell the brain
+    /// (`draw.event cleared`, by `by`). Returns how many were cleared.
+    pub fn clear_drawings(&mut self, by: &str) -> Result<usize, String> {
+        let ids = self.board.names();
+        let n = self.board.clear();
+        self.pointer = None;
+        if n > 0 {
+            self.send_draw_event("cleared", (!ids.is_empty()).then_some(ids), by)?;
+            self.refresh_overlay();
+        }
+        Ok(n)
+    }
+
+    fn expire_overlay(&mut self) {
+        let now = self.now();
+        self.board.expire(now);
+        if self.pointer.as_ref().is_some_and(|p| p.until <= now) {
+            self.pointer = None;
+        }
+    }
+
+    /// Show the overlay's next frame: the drawings on screen, the companion
+    /// and Guide's pointer, and whether the drawing layer reaches the model's
+    /// frames. Errors are logged once, never fatal.
+    pub fn refresh_overlay(&mut self) {
+        let now = self.now();
+        let mut companion = self.companion.clone();
+        if let Some(p) = &self.pending {
+            companion.state = CompanionState::Confirm;
+            companion.confirm = Some(p.summary.clone());
+            companion.remaining_s = p.remaining(now);
+            companion.label = p.summary.clone();
+        } else {
+            companion.confirm = None;
+            companion.remaining_s = 0.0;
+        }
+        let view = OverlayView {
+            items: self.board.items.clone(),
+            companion,
+            pointer: self.pointer.clone().filter(|p| p.until > now),
+            now,
+            visible_to_model: self.cfg.drawings_visible
+                && matches!(self.cfg.scope, CaptureScope::FullScreen { .. }),
+            drawings: self.cfg.drawings,
+        };
+        match self.b.overlay.show(&view) {
+            Ok(()) => self.overlay_error = None,
+            Err(e) => {
+                if self.overlay_error.as_deref() != Some(e.as_str()) {
+                    self.log.push(format!("overlay: {e}"));
+                    self.overlay_error = Some(e);
+                }
+            }
+        }
+    }
+
+    /// Clicks on the overlay since the last call: Copy puts the answer on
+    /// the clipboard, Insert sends `answer.insert`, Close dismisses the
+    /// drawing and tells the brain (`draw.event dismissed`). Returns how
+    /// many were handled.
+    pub fn poll_overlay(&mut self) -> Result<usize, String> {
+        let events = self.b.overlay.poll();
+        let mut n = 0;
+        for ev in events {
+            match ev {
+                OverlayEvent::Copy(id) => {
+                    let Some(item) = self.board.items.iter().find(|i| i.id == id) else {
+                        continue;
+                    };
+                    let text = item.spec.text.clone().unwrap_or_default();
+                    if !text.is_empty() && self.copy_text(&text).is_ok() {
+                        n += 1;
+                    }
+                }
+                OverlayEvent::Insert(id) => {
+                    let Some(item) = self.board.items.iter().find(|i| i.id == id) else {
+                        continue;
+                    };
+                    let text = item.spec.text.clone().unwrap_or_default();
+                    if self.insert_answer(&text)? {
+                        n += 1;
+                    }
+                }
+                OverlayEvent::Close(id) => {
+                    let Some(item) = self.board.dismiss(&id) else {
+                        continue;
+                    };
+                    let ids = item.name().map(|s| vec![s.to_string()]);
+                    self.send_draw_event("dismissed", ids, "user")?;
+                    n += 1;
+                }
+            }
+        }
+        if n > 0 {
+            self.refresh_overlay();
+        }
+        Ok(n)
+    }
+
+    /// The drawings on screen (for tests and the tray).
+    pub fn board(&self) -> &DrawBoard {
+        &self.board
+    }
+
+    /// An element of a table the brain named: its frame in global points
+    /// (mapped from the pixels of the frame that produced the table) and the
+    /// bound target it belongs to.
+    fn table_element(&self, c: &WireCommand, n: u32) -> Result<(Rect, TargetBinding), String> {
+        let r = c
+            .element
+            .as_ref()
+            .ok_or("bad_command: element line without a table")?;
+        if r.n != n {
+            return Err("bad_command: element id differs from the table reference".into());
+        }
+        let table = self
+            .tables
+            .iter()
+            .rev()
+            .find(|t| t.name == r.table)
+            .ok_or("stale_target")?;
+        let el = table
+            .elements
+            .iter()
+            .find(|e| e.n == Some(n))
+            .ok_or("stale_target")?;
+        if table.frame[0] == 0 || table.frame[1] == 0 {
+            return Err("no_frame_mapping".into());
+        }
+        let m = self
+            .frames
+            .iter()
+            .find(|(s, _)| *s == table.seq)
+            .map(|(_, m)| *m)
+            .ok_or("no_frame_mapping")?;
+        let sx = m.region[2] / table.frame[0] as f64;
+        let sy = m.region[3] / table.frame[1] as f64;
+        let rect = Rect::new(
+            m.region[0] + el.x as f64 * sx,
+            m.region[1] + el.y as f64 * sy,
+            el.w as f64 * sx,
+            el.h as f64 * sy,
+        );
+        Ok((rect, table.target))
+    }
+
+    /// `point X Y ["label"]` (or `point #N` at an element's centre): show
+    /// Guide's ring and label on the overlay (never input), then ack it.
+    fn point(
+        &mut self,
+        c: &WireCommand,
+        x: i64,
+        y: i64,
+        label: Option<String>,
+        at: Option<[f64; 2]>,
+    ) -> Result<Value, String> {
+        let g = match at {
+            Some(p) => p,
+            None => {
+                let seq = c.frame_seq.or(c.seq).ok_or("no_frame_mapping")?;
+                let m = self
+                    .frames
+                    .iter()
+                    .find(|(s, _)| *s == seq)
+                    .map(|(_, m)| *m)
+                    .ok_or("no_frame_mapping")?;
+                let (gx, gy) = m.to_global(x, y)?;
+                [gx, gy]
+            }
+        };
+        self.pointer = Some(GuidePointer {
+            x: g[0],
+            y: g[1],
+            label,
+            until: self.now() + draw::GUIDE_LIFE,
+        });
+        self.refresh_overlay();
+        Ok(json!({ "via": "overlay" }))
+    }
+
+    fn point_element(&mut self, c: &WireCommand, n: u32, label: Option<String>) -> Result<Value, String> {
+        let (rect, _) = self.table_element(c, n)?;
+        self.point(c, 0, 0, label, Some(rect.mid()))
+    }
+
+    /// A draw line: place it, check it (drawing paused, password fields,
+    /// limits), show it on the overlay, then acknowledge with `observed.via`
+    /// overlay. A refusal is an ordinary error (`draw_secure_field`,
+    /// `draw_limit`, `draw_paused`); the brain tells the model and the run
+    /// goes on. A draw line never posts input.
+    fn run_draw(&mut self, c: &WireCommand, spec: &DrawSpec) -> Result<Value, String> {
+        let seq = c.frame_seq.or(c.seq);
+        let mapping = match seq {
+            Some(s) => self.frames.iter().find(|(q, _)| *q == s).map(|(_, m)| *m),
+            None => self.frames.back().map(|(_, m)| *m),
+        };
+        let mut element_rect: Option<Rect> = None;
+        let mut element_target: Option<TargetBinding> = None;
+        if let Some(n) = spec.element {
+            let (rect, target) = self.table_element(c, n)?;
+            element_rect = Some(rect);
+            element_target = Some(target);
+        }
+        if spec.shape == DrawShape::Erase {
+            if let Some(name) = &spec.id {
+                self.board.erase_name(name);
+            } else if let Some(m) = mapping
+                && let Some(place) = draw::place(spec, Some(&m), None, None)
+            {
+                self.board.erase_touching(&place.rect);
+            }
+            self.refresh_overlay();
+            return Ok(json!({ "via": "overlay" }));
+        }
+        if !self.cfg.drawings {
+            return Err("draw_paused: the user turned drawing off".into());
+        }
+        if element_rect.is_none()
+            && let Some(m) = mapping
+        {
+            draw::check_bounds(spec, m.frame[0] as i64, m.frame[1] as i64).map_err(|e| format!("bad_command: {e}"))?;
+        }
+        let pointer = self.b.desktop.pointer().unwrap_or([0.0, 0.0]);
+        let displays = self.b.capture.displays();
+        let mut guess = pointer;
+        if let Some(r) = &element_rect {
+            guess = r.mid();
+        } else if let Some(m) = mapping
+            && spec.nums.len() >= 2
+        {
+            let sx = m.region[2] / m.frame[0] as f64;
+            let sy = m.region[3] / m.frame[1] as f64;
+            guess = [
+                m.region[0] + (spec.nums[0] as f64 + 0.5) * sx,
+                m.region[1] + (spec.nums[1] as f64 + 0.5) * sy,
+            ];
+        }
+        let bounds = draw::display_for(guess, &displays).map(draw::display_bounds);
+        let free = spec.shape == DrawShape::Answer && spec.nums.is_empty() && spec.element.is_none();
+        let placed = match draw::place(spec, mapping.as_ref(), element_rect, bounds) {
+            Some(p) => p,
+            None if spec.shape == DrawShape::Answer => {
+                DrawPlacement::new(Rect::new(pointer[0], pointer[1], 0.0, 0.0), Vec::new(), Some(pointer))
+            }
+            None => return Err("no_frame_mapping".into()),
+        };
+        // The password fields of the app the drawing sits on: frames only,
+        // never values, and nothing is drawn over one.
+        let target = self.binding().or(element_target).or_else(|| {
+            if free {
+                None
+            } else {
+                self.b.desktop.target_at(placed.rect.mid())
+            }
+        });
+        let fields = if free {
+            Vec::new()
+        } else {
+            match target {
+                Some(t) => self.b.ax.secure_fields(t).unwrap_or_default(),
+                None => Vec::new(),
+            }
+        };
+        if draw::secure_covers(&placed, spec.shape, &fields) {
+            return Err("draw_secure_field: never drawn over a password field".into());
+        }
+        let mut draw_time = 0.45;
+        if spec.shape.is_ink() || spec.shape == DrawShape::Stroke {
+            let speed = spec.speed.unwrap_or(match spec.shape {
+                DrawShape::Marker => 900,
+                DrawShape::Stroke => 1400,
+                _ => 700,
+            }) as f64;
+            draw_time = draw::polyline_duration(&placed.points, speed);
+        }
+        let mut item = DrawItem::new("", spec.clone(), placed, self.now(), draw_time);
+        item.on_element = spec.element.is_some();
+        self.board.add(item)?;
+        self.refresh_overlay();
+        Ok(json!({ "via": "overlay" }))
+    }
+
     fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {
         let target = self.binding().ok_or("no_target_app")?;
         let r = c.element.as_ref().ok_or("bad_command: element line without a table")?;
@@ -667,7 +1130,13 @@ impl<T: Transport> Client<T> {
         if n != r.n {
             return Err("bad_command: element id differs from the table reference".into());
         }
-        let (_, table) = self.tables.iter().find(|(t, _)| *t == r.table).ok_or("stale_target")?;
+        let (_, table) = self
+            .tables
+            .iter()
+            .rev()
+            .find(|t| t.name == r.table)
+            .map(|t| (t.name.clone(), t.elements.clone()))
+            .ok_or("stale_target")?;
         let el = table.iter().find(|e| e.n == Some(n)).cloned().ok_or("stale_target")?;
         // Re-read: the element must still be there with the same role, name and frame.
         let m = self.frames.back().map(|(_, m)| *m).ok_or("no_frame_mapping")?;
@@ -725,6 +1194,11 @@ impl<T: Transport> Client<T> {
         let interrupts = !matches!(self.cfg.mode, Mode::Background | Mode::Guide);
         let busy = interrupts && (!self.in_flight.is_empty() || !self.b.input.held().is_empty());
         let d = self.arbiter.observe(e, busy);
+        // One Esc clears every drawing (the brain hears `draw.event
+        // cleared`); Esc twice still stops everything.
+        if e.tag != safety::EVENT_TAG && matches!(e.kind, UserEventKind::KeyDown { escape: true }) {
+            self.clear_drawings("user")?;
+        }
         let scope = match d {
             Decision::Ignore => return Ok(d),
             Decision::Interrupt => NackScope::UserInput,
@@ -738,6 +1212,7 @@ impl<T: Transport> Client<T> {
             }
         };
         self.selected_all = None;
+        self.insert_pending = false;
         let released = self.release_input();
         let nack = InputNack {
             scope,
