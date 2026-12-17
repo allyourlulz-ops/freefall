@@ -151,8 +151,10 @@ function Summary({ status, className = '' }: { status?: Status; className?: stri
 const TABS = ['Agent', 'What is sent', 'Permissions', 'Voice']
 const PAGES = ['Agent', 'What is sent', 'Permissions', 'Voice', 'Practice, optional']
 
-// The providers a key or a local server can be set up for by hand.
-const MANUAL = ['OpenAI', 'Anthropic', 'Gemini', 'OpenRouter', 'Local']
+// The providers a key or a local server can be set up for by hand: the
+// API-key paths for Claude (Anthropic) and Antigravity (Gemini) land here,
+// and so does every other provider Freefall offers, the ChatGPT plan included.
+const MANUAL = ['OpenAI', 'Anthropic', 'Gemini', 'OpenRouter', 'DeepSeek', 'Local', 'ChatGPT plan']
 
 const AGENT_ROWS: { id: string; name: string; line: string; button: string; pick: string }[] = [
   {
