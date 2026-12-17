@@ -263,6 +263,22 @@ fn monitors() -> Vec<Monitor> {
         .collect()
 }
 
+/// The displays as the capture sees them (global points and scale): for the
+/// tray picker. Reads the monitors only (no device or capture session).
+pub fn display_list() -> Vec<DisplayInfo> {
+    monitors()
+        .iter()
+        .enumerate()
+        .map(|(i, m)| DisplayInfo {
+            id: i as u32 + 1,
+            width_pt: m.width_pt(),
+            height_pt: m.height_pt(),
+            scale: m.scale,
+            origin: m.origin_pt(),
+        })
+        .collect()
+}
+
 pub struct WinCapture {
     d3d: D3d,
     jpeg: Jpeg,

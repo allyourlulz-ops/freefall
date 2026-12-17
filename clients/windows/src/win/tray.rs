@@ -307,6 +307,31 @@ fn pick_target(name: &str) -> Option<TargetBinding> {
     crate::win::find_target(name).ok()
 }
 
+const CMD_DISPLAY_BASE: u32 = 1100;
+const CMD_APP_BASE: u32 = 1200;
+
+/// The displays the picker offers: "Display N (W×H)" in points.
+fn picker_displays() -> Vec<(u32, String)> {
+    super::capture::display_list()
+        .into_iter()
+        .map(|d| {
+            (
+                d.id,
+                format!("Display {} ({}×{})", d.id, d.width_pt.round(), d.height_pt.round()),
+            )
+        })
+        .collect()
+}
+
+/// The running apps the picker offers, topmost first (their executable names).
+fn picker_apps() -> Vec<String> {
+    crate::winlist::running_apps(&super::probe::windows(), &super::probe::image_path)
+        .into_iter()
+        .map(|(name, _)| name)
+        .take(8)
+        .collect()
+}
+
 fn launch(cmd: &tray::BrainCommand) -> Result<std::process::Child, String> {
     super::brain::spawn(cmd)
 }
@@ -565,6 +590,27 @@ impl TrayApp {
         self.status_window = Some(hwnd);
         self.refresh_windows();
         present(hwnd);
+        Ok(())
+    }
+
+    /// The tray picker: share another display, or Private for one running app
+    /// (its executable name). Saved in settings.ini; the session restarts with it.
+    fn pick_scope(&mut self, display: Option<u32>, private: Option<String>) -> Result<(), String> {
+        let mut settings = self.settings.clone();
+        if let Some(n) = display {
+            settings.display = n.max(1);
+            settings.private_app.clear();
+        }
+        if let Some(name) = private {
+            settings.private_app = name;
+        }
+        crate::tray::save_settings(&self.settings_path, &settings)?;
+        self.settings = settings.clone();
+        set_capture(&settings);
+        let keys = crate::credentials::keys(&settings);
+        self.status.phase = Phase::Starting;
+        self.status.line = "Starting".into();
+        self.worker.start_session(self.status.demo, None, settings, keys);
         Ok(())
     }
 
@@ -1205,6 +1251,14 @@ fn show_menu(app: &Rc<RefCell<TrayApp>>, tray: HWND) {
             }
             CMD_RETRY => a.worker.retry(),
             CMD_STOP => a.worker.stop_task(),
+            id if (CMD_DISPLAY_BASE..CMD_DISPLAY_BASE + 64).contains(&id) => {
+                let _ = a.pick_scope(Some(id - CMD_DISPLAY_BASE), None);
+            }
+            id if (CMD_APP_BASE..CMD_APP_BASE + 16).contains(&id) => {
+                if let Some(name) = picker_apps().get((id - CMD_APP_BASE) as usize).cloned() {
+                    let _ = a.pick_scope(None, Some(name));
+                }
+            }
             _ => {}
         }
     }
@@ -1213,8 +1267,9 @@ fn show_menu(app: &Rc<RefCell<TrayApp>>, tray: HWND) {
 fn build_menu(app: &Rc<RefCell<TrayApp>>) -> Result<HMENU, String> {
     let a = app.borrow();
     let s = &a.status;
+    let settings = a.settings.clone();
     let menu = unsafe { CreatePopupMenu() }.map_err(|e| format!("cannot create the tray menu: {e}"))?;
-    let result = fill_menu(menu, s);
+    let result = fill_menu(menu, s, &settings);
     if let Err(e) = result {
         let _ = unsafe { DestroyMenu(menu) };
         return Err(e);
@@ -1222,7 +1277,7 @@ fn build_menu(app: &Rc<RefCell<TrayApp>>) -> Result<HMENU, String> {
     Ok(menu)
 }
 
-fn fill_menu(menu: HMENU, s: &Status) -> Result<(), String> {
+fn fill_menu(menu: HMENU, s: &Status, settings: &crate::tray::Settings) -> Result<(), String> {
     append_menu(menu, MF_STRING | MF_GRAYED, 0, &s.menu_status())?;
     append_menu(
         menu,
@@ -1232,6 +1287,24 @@ fn fill_menu(menu: HMENU, s: &Status) -> Result<(), String> {
     )?;
     append_menu(menu, MF_STRING, CMD_STATUS, "Status…")?;
     append_menu(menu, MF_STRING, CMD_SETUP, "Set up…")?;
+    append_menu(menu, MF_SEPARATOR, 0, "")?;
+    // The scope picker: a whole display, or Private for one running app.
+    for (id, label) in picker_displays() {
+        let flags = if settings.private_app.is_empty() && settings.display == id {
+            MF_STRING | MF_CHECKED
+        } else {
+            MF_STRING
+        };
+        append_menu(menu, flags, CMD_DISPLAY_BASE + id, &label)?;
+    }
+    for (i, name) in picker_apps().iter().enumerate() {
+        let flags = if settings.private_app.eq_ignore_ascii_case(name) {
+            MF_STRING | MF_CHECKED
+        } else {
+            MF_STRING
+        };
+        append_menu(menu, flags, CMD_APP_BASE + i as u32, &format!("Private: {name}"))?;
+    }
     append_menu(menu, MF_SEPARATOR, 0, "")?;
     append_menu(
         menu,
