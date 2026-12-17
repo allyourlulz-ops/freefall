@@ -188,6 +188,7 @@ fn ellipse_sdf(px: f32, py: f32, cx: f32, cy: f32, rx: f32, ry: f32) -> f32 {
     (f.sqrt() - 1.0) / g
 }
 
+#[allow(clippy::too_many_arguments)]
 fn stroke_ellipse(cv: &mut Canvas, cx: f32, cy: f32, rx: f32, ry: f32, width: f32, c: [f32; 3], alpha: f32) {
     if rx <= 0.0 || ry <= 0.0 || alpha <= 0.0 {
         return;
@@ -323,14 +324,16 @@ impl Masker {
             if dc.0.is_null() {
                 return Err("overlay: CreateCompatibleDC failed".into());
             }
-            let mut bmi = BITMAPINFO::default();
-            bmi.bmiHeader = BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: SCRATCH_W,
-                biHeight: -SCRATCH_H,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
+            let bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: SCRATCH_W,
+                    biHeight: -SCRATCH_H,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
                 ..Default::default()
             };
             let mut bits: *mut c_void = ptr::null_mut();
@@ -450,6 +453,7 @@ impl Drop for Masker {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_mask(
     cv: &mut Canvas,
     masker: &Masker,
@@ -538,14 +542,16 @@ impl Panel {
                 let _ = DestroyWindow(hwnd);
                 return Err("overlay: CreateCompatibleDC failed".into());
             }
-            let mut bmi = BITMAPINFO::default();
-            bmi.bmiHeader = BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -h,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
+            let bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
                 ..Default::default()
             };
             let mut bits: *mut c_void = ptr::null_mut();
@@ -827,12 +833,6 @@ fn answer_rows(text: &str, s: f64) -> Vec<Row> {
             (format!("• {}", plain_inline(rest)), 13.0 * s as f32, 400)
         } else if let Some(rest) = line.strip_prefix("• ") {
             (format!("• {}", plain_inline(rest)), 13.0 * s as f32, 400)
-        } else if line.chars().take_while(|c| c.is_ascii_digit()).count() > 0
-            && line
-                .find(['.', ')'])
-                .is_some_and(|i| i <= 3 && line[i + 1..].starts_with(' '))
-        {
-            (plain_inline(line), 13.0 * s as f32, 400)
         } else {
             (plain_inline(line), 13.0 * s as f32, 400)
         };
@@ -1364,10 +1364,8 @@ impl WinOverlay {
         register_class(h);
         let mut panels = Vec::with_capacity(displays.len());
         for d in displays {
-            match Panel::create(d, h) {
-                Ok(p) => panels.push(p),
-                Err(e) => return Err(e),
-            }
+            let p = Panel::create(d, h)?;
+            panels.push(p);
         }
         self.panels = panels;
         Ok(())

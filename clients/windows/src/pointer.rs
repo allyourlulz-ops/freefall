@@ -52,7 +52,7 @@ pub fn lane(events: &[PlannedEvent], from: (f64, f64), speed: PointerSpeed) -> V
 }
 
 /// The display a physical pixel is on.
-fn display_at<'a>(x_px: f64, y_px: f64, displays: &'a [DisplayInfo]) -> Option<&'a DisplayInfo> {
+fn display_at(x_px: f64, y_px: f64, displays: &[DisplayInfo]) -> Option<&DisplayInfo> {
     displays.iter().find(|d| {
         let left = d.origin[0] * d.scale;
         let top = d.origin[1] * d.scale;
