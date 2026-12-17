@@ -19,17 +19,18 @@ use freefall_client_core::protocol::DisplayInfo;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
-    CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection, CreateFontW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CALCRECT,
-    DT_EDITCONTROL, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DT_WORDBREAK, DeleteDC, DeleteObject, DrawTextW,
-    FF_DONTCARE, HBITMAP, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection, CreateFontW, DEFAULT_CHARSET, DIB_RGB_COLORS,
+    DT_CALCRECT, DT_EDITCONTROL, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DT_WORDBREAK, DeleteDC, DeleteObject,
+    DrawTextW, FF_DONTCARE, HBITMAP, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, SelectObject, SetBkMode, SetTextColor,
+    TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowLongPtrW, GWL_EXSTYLE, RegisterClassExW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW, RegisterClassExW,
     SW_HIDE, SW_SHOWNOACTIVATE, SetWindowDisplayAffinity, SetWindowLongPtrW, ShowWindow, ULW_ALPHA,
-    UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_EX_STYLE, WNDCLASSEXW, WNDCLASS_STYLES, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_EX_STYLE, WNDCLASS_STYLES, WNDCLASSEXW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::w;
 
@@ -272,7 +273,10 @@ fn stroke_polyline(cv: &mut Canvas, pts: &[(f32, f32)], width: f32, c: [f32; 3],
 }
 
 fn smooth_local(pts: &[[f64; 2]], origin: [f64; 2], s: f64) -> Vec<(f32, f32)> {
-    let local: Vec<[f64; 2]> = pts.iter().map(|p| [(p[0] - origin[0]) * s, (p[1] - origin[1]) * s]).collect();
+    let local: Vec<[f64; 2]> = pts
+        .iter()
+        .map(|p| [(p[0] - origin[0]) * s, (p[1] - origin[1]) * s])
+        .collect();
     if local.len() < 2 {
         return local.iter().map(|p| (p[0] as f32, p[1] as f32)).collect();
     }
@@ -411,7 +415,11 @@ impl Masker {
             let flags = DT_LEFT
                 | DT_TOP
                 | DT_NOPREFIX
-                | if wrap { DT_WORDBREAK | DT_EDITCONTROL } else { DT_SINGLELINE };
+                | if wrap {
+                    DT_WORDBREAK | DT_EDITCONTROL
+                } else {
+                    DT_SINGLELINE
+                };
             let mut rect = RECT {
                 left: 0,
                 top: 0,
@@ -492,7 +500,11 @@ fn paint_mask(
 }
 
 fn mask_size(masker: &Masker, idx: usize) -> (f32, f32) {
-    masker.masks.get(idx).map(|m| (m.w as f32, m.h as f32)).unwrap_or((0.0, 0.0))
+    masker
+        .masks
+        .get(idx)
+        .map(|m| (m.w as f32, m.h as f32))
+        .unwrap_or((0.0, 0.0))
 }
 
 // ------------------------------------------------------------------ panels
@@ -700,15 +712,7 @@ fn rgb(c: draw::Color) -> ([f32; 3], f32) {
     ([c.r as f32 * 255.0, c.g as f32 * 255.0, c.b as f32 * 255.0], c.a as f32)
 }
 
-fn draw_button(
-    cv: &mut Canvas,
-    masker: &mut Masker,
-    r: &Rect,
-    label: &str,
-    origin: [f64; 2],
-    s: f64,
-    opacity: f32,
-) {
+fn draw_button(cv: &mut Canvas, masker: &mut Masker, r: &Rect, label: &str, origin: [f64; 2], s: f64, opacity: f32) {
     let (x, y, w, h) = local_rect(r, origin, s);
     fill_round_rect(cv, (x, y, w, h), h / 2.0, [255.0, 255.0, 255.0], 0.12 * opacity);
     let px = 11.0 * s as f32;
@@ -735,8 +739,22 @@ fn draw_close(cv: &mut Canvas, r: &Rect, origin: [f64; 2], s: f64, opacity: f32)
     stroke_circle(cv, cx, cy, rad, 1.0 * s as f32, [255.0, 255.0, 255.0], 0.22 * opacity);
     let k = rad * 0.38;
     let w = 1.6 * s as f32;
-    stroke_segment(cv, (cx - k, cy - k), (cx + k, cy + k), w, [245.0, 245.0, 248.0], 0.95 * opacity);
-    stroke_segment(cv, (cx - k, cy + k), (cx + k, cy - k), w, [245.0, 245.0, 248.0], 0.95 * opacity);
+    stroke_segment(
+        cv,
+        (cx - k, cy - k),
+        (cx + k, cy + k),
+        w,
+        [245.0, 245.0, 248.0],
+        0.95 * opacity,
+    );
+    stroke_segment(
+        cv,
+        (cx - k, cy + k),
+        (cx + k, cy - k),
+        w,
+        [245.0, 245.0, 248.0],
+        0.95 * opacity,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -757,16 +775,39 @@ fn draw_label_pill(
     }
     let rad = 9.0 * s as f32;
     fill_round_rect(cv, (x, y, w, h), rad, [22.0, 22.0, 26.0], 0.88 * opacity);
-    stroke_round_rect(cv, (x, y, w, h), rad, 1.0 * s as f32, [255.0, 255.0, 255.0], 0.16 * opacity);
+    stroke_round_rect(
+        cv,
+        (x, y, w, h),
+        rad,
+        1.0 * s as f32,
+        [255.0, 255.0, 255.0],
+        0.16 * opacity,
+    );
     let mark_x = x + (10.0 + draw::MARK / 2.0) as f32 * s as f32;
-    fill_circle(cv, mark_x, y + h / 2.0, (draw::MARK / 2.0) as f32 * s as f32, colour, 0.96 * opacity);
+    fill_circle(
+        cv,
+        mark_x,
+        y + h / 2.0,
+        (draw::MARK / 2.0) as f32 * s as f32,
+        colour,
+        0.96 * opacity,
+    );
     let tx = x + (10.0 + draw::MARK_SPAN) as f32 * s as f32 + if icon.is_some() { 18.0 * s as f32 } else { 0.0 };
     let max_w = (x + w - 8.0 * s as f32 - tx).max(8.0);
     let px = 12.5 * s as f32;
     if let Some(i) = masker.get(text, px, 600, max_w, false) {
         let (_, mh) = mask_size(masker, i);
         let clip = (x as i32, y as i32, (x + w) as i32, (y + h) as i32);
-        paint_mask(cv, masker, i, tx, y + (h - mh) / 2.0, [245.0, 245.0, 248.0], 0.97 * opacity, clip);
+        paint_mask(
+            cv,
+            masker,
+            i,
+            tx,
+            y + (h - mh) / 2.0,
+            [245.0, 245.0, 248.0],
+            0.97 * opacity,
+            clip,
+        );
     }
 }
 
@@ -828,7 +869,11 @@ fn answer_rows(text: &str, s: f64) -> Vec<Row> {
         let heading = line.chars().take_while(|c| *c == '#').count();
         let (body, px, weight) = if (1..=3).contains(&heading) && line[heading..].starts_with(' ') {
             let size = [16.5, 14.5, 13.0][heading - 1];
-            (line[heading..].trim().to_string(), size * s as f32, if heading == 1 { 700 } else { 600 })
+            (
+                line[heading..].trim().to_string(),
+                size * s as f32,
+                if heading == 1 { 700 } else { 600 },
+            )
         } else if let Some(rest) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
             (format!("• {}", plain_inline(rest)), 13.0 * s as f32, 400)
         } else if let Some(rest) = line.strip_prefix("• ") {
@@ -917,7 +962,14 @@ fn draw_card_for(
     let (x, y, w, h) = local_rect(&layout.rect, origin, s);
     let rad = 14.0 * s as f32;
     fill_round_rect(cv, (x, y, w, h), rad, [26.0, 26.0, 31.0], 0.94 * opacity);
-    stroke_round_rect(cv, (x, y, w, h), rad, 1.0 * s as f32, [255.0, 255.0, 255.0], 0.18 * opacity);
+    stroke_round_rect(
+        cv,
+        (x, y, w, h),
+        rad,
+        1.0 * s as f32,
+        [255.0, 255.0, 255.0],
+        0.18 * opacity,
+    );
     // Header: the Freefall mark and name.
     let accent = [255.0, 98.0, 51.0];
     fill_circle(
@@ -946,7 +998,15 @@ fn draw_card_for(
         let text = item.spec.text.as_deref().unwrap_or("");
         let copied_now = copied.is_some_and(|(id, until)| id == &item.id && *until > now);
         if let Some(r) = &layout.copy {
-            draw_button(cv, masker, r, if copied_now { "Copied" } else { "Copy" }, origin, s, opacity);
+            draw_button(
+                cv,
+                masker,
+                r,
+                if copied_now { "Copied" } else { "Copy" },
+                origin,
+                s,
+                opacity,
+            );
         }
         if let Some(r) = &layout.insert {
             draw_button(cv, masker, r, "Insert", origin, s, opacity);
@@ -1079,7 +1139,15 @@ fn draw_item(
             let (cx, cy) = local_point(item.place.anchor, origin, s);
             let r = (draw::BADGE / 2.0 * s) as f32;
             fill_circle(cv, cx, cy, r, c, colour_alpha * pop);
-            stroke_circle(cv, cx, cy, r, 1.5 * s as f32, [255.0, 255.0, 255.0], 0.7 * opacity * pop);
+            stroke_circle(
+                cv,
+                cx,
+                cy,
+                r,
+                1.5 * s as f32,
+                [255.0, 255.0, 255.0],
+                0.7 * opacity * pop,
+            );
             let num = item.spec.step.unwrap_or(1).to_string();
             if let Some(i) = masker.get(&num, 13.0 * s as f32, 700, r * 1.8, false) {
                 let (mw, mh) = mask_size(masker, i);
@@ -1097,13 +1165,33 @@ fn draw_item(
             if let Some(text) = item.spec.text.as_deref().filter(|t| !t.is_empty()) {
                 let at = draw::label_anchor(item, Some(bounds));
                 let rect = draw::label_rect(text, item.spec.icon.as_deref(), at);
-                draw_label_pill(cv, masker, text, item.spec.icon.as_deref(), &rect, origin, s, c, opacity * pop);
+                draw_label_pill(
+                    cv,
+                    masker,
+                    text,
+                    item.spec.icon.as_deref(),
+                    &rect,
+                    origin,
+                    s,
+                    c,
+                    opacity * pop,
+                );
             }
         }
         DrawShape::Label => {
             if let Some(text) = item.spec.text.as_deref().filter(|t| !t.is_empty()) {
                 let rect = draw::label_rect(text, item.spec.icon.as_deref(), item.place.anchor);
-                draw_label_pill(cv, masker, text, item.spec.icon.as_deref(), &rect, origin, s, c, opacity * pop);
+                draw_label_pill(
+                    cv,
+                    masker,
+                    text,
+                    item.spec.icon.as_deref(),
+                    &rect,
+                    origin,
+                    s,
+                    c,
+                    opacity * pop,
+                );
             }
         }
         DrawShape::Text => {
@@ -1113,9 +1201,21 @@ fn draw_item(
                 if let Some(i) = masker.get(text, 15.0 * s as f32, 600, max_w, false) {
                     let (mw, mh) = mask_size(masker, i);
                     let mark = (draw::MARK_SPAN * s) as f32;
-                    let pill = (ax - 6.0 * s as f32, ay - mh / 2.0 - 4.0 * s as f32, mark + mw + 14.0 * s as f32, mh + 8.0 * s as f32);
+                    let pill = (
+                        ax - 6.0 * s as f32,
+                        ay - mh / 2.0 - 4.0 * s as f32,
+                        mark + mw + 14.0 * s as f32,
+                        mh + 8.0 * s as f32,
+                    );
                     fill_round_rect(cv, pill, 8.0 * s as f32, [20.0, 20.0, 24.0], 0.70 * opacity * pop);
-                    fill_circle(cv, ax + (draw::MARK / 2.0 * s) as f32, ay, (draw::MARK / 2.0 * s) as f32, c, 0.96 * opacity * pop);
+                    fill_circle(
+                        cv,
+                        ax + (draw::MARK / 2.0 * s) as f32,
+                        ay,
+                        (draw::MARK / 2.0 * s) as f32,
+                        c,
+                        0.96 * opacity * pop,
+                    );
                     paint_mask(
                         cv,
                         masker,
@@ -1204,7 +1304,15 @@ fn draw_companion(cv: &mut Canvas, masker: &mut Masker, c: &Companion, now: f64,
     fill_circle(cv, cx, cy, 4.8 * s as f32, dot, 0.96);
     if c.state == CompanionState::Confirm {
         let ring = 9.0 * s as f32 + ((now * 2.0).fract() as f32) * 12.0 * s as f32;
-        stroke_circle(cv, cx, cy, ring, 1.5 * s as f32, glow, 0.35 * (1.0 - (now * 2.0).fract() as f32));
+        stroke_circle(
+            cv,
+            cx,
+            cy,
+            ring,
+            1.5 * s as f32,
+            glow,
+            0.35 * (1.0 - (now * 2.0).fract() as f32),
+        );
     }
     paint_mask(
         cv,
@@ -1229,7 +1337,15 @@ fn draw_pointer(cv: &mut Canvas, masker: &mut Masker, pt: &GuidePointer, now: f6
     let colour = [255.0, 98.0, 51.0];
     // An expanding ripple plus the steady ring and centre.
     let phase = (now * 1.6).fract() as f32;
-    stroke_circle(cv, lx, ly, r + phase * 14.0 * s as f32, 2.0 * s as f32, colour, 0.45 * (1.0 - phase) * fade);
+    stroke_circle(
+        cv,
+        lx,
+        ly,
+        r + phase * 14.0 * s as f32,
+        2.0 * s as f32,
+        colour,
+        0.45 * (1.0 - phase) * fade,
+    );
     stroke_circle(cv, lx, ly, r, 3.0 * s as f32, colour, 0.95 * fade);
     fill_circle(cv, lx, ly, 5.0 * s as f32, colour, 0.95 * fade);
     if let Some(label) = pt.label.as_deref().filter(|l| !l.is_empty()) {
@@ -1296,11 +1412,7 @@ fn render_panel(
 }
 
 fn displays_match(a: &DisplayInfo, b: &DisplayInfo) -> bool {
-    a.id == b.id
-        && a.origin == b.origin
-        && a.width_pt == b.width_pt
-        && a.height_pt == b.height_pt
-        && a.scale == b.scale
+    a.id == b.id && a.origin == b.origin && a.width_pt == b.width_pt && a.height_pt == b.height_pt && a.scale == b.scale
 }
 
 /// Overlay panels take no messages: they are click-through and read the
@@ -1403,7 +1515,8 @@ impl Overlay for WinOverlay {
         // SAFETY: plain key-state queries.
         let left = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0;
         let right = unsafe { GetAsyncKeyState(VK_RBUTTON.0 as i32) } < 0;
-        if left && !self.left_down
+        if left
+            && !self.left_down
             && let Some(h) = &hit
         {
             match h {

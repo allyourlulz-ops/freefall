@@ -105,7 +105,10 @@ impl DrawShape {
     }
 
     fn needs_text(self) -> bool {
-        matches!(self, DrawShape::Label | DrawShape::Card | DrawShape::Text | DrawShape::Answer)
+        matches!(
+            self,
+            DrawShape::Label | DrawShape::Card | DrawShape::Text | DrawShape::Answer
+        )
     }
 
     fn takes_width(self) -> bool {
@@ -124,7 +127,10 @@ impl DrawShape {
     }
 
     fn takes_icon(self) -> bool {
-        matches!(self, DrawShape::Label | DrawShape::Card | DrawShape::Step | DrawShape::Answer)
+        matches!(
+            self,
+            DrawShape::Label | DrawShape::Card | DrawShape::Step | DrawShape::Answer
+        )
     }
 
     fn paced(self) -> bool {
@@ -295,7 +301,8 @@ fn element_ref(t: &str) -> Option<u32> {
 }
 
 fn printable(s: &str, allow_newlines: bool) -> bool {
-    !s.chars().any(|c| c.is_control() && !(allow_newlines && matches!(c, '\n' | '\t')))
+    !s.chars()
+        .any(|c| c.is_control() && !(allow_newlines && matches!(c, '\n' | '\t')))
 }
 
 fn secret_refusal(shape: DrawShape) -> String {
@@ -309,8 +316,8 @@ fn secret_refusal(shape: DrawShape) -> String {
 /// (the mirror of `draw._ASKS_SECRET`). No regex crate: the patterns are
 /// ASCII keywords between word boundaries.
 const SECRET_VERBS: [&str; 17] = [
-    "enter", "type", "give", "send", "share", "tell", "provide", "paste", "input", "write", "re-enter",
-    "reenter", "confirm", "submit", "say", "read out", "what",
+    "enter", "type", "give", "send", "share", "tell", "provide", "paste", "input", "write", "re-enter", "reenter",
+    "confirm", "submit", "say", "read out", "what",
 ];
 const SECRET_NOUNS: [&str; 12] = [
     "password",
@@ -435,7 +442,10 @@ pub fn strip_links(s: &str) -> String {
             let mut j = i + 1;
             if chars.get(j).is_some_and(|c| c.is_ascii_alphabetic()) {
                 j += 1;
-                while chars.get(j).is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-')) {
+                while chars
+                    .get(j)
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+                {
                     j += 1;
                 }
                 if chars.get(j) == Some(&':') {
@@ -551,7 +561,10 @@ fn options(spec: &mut DrawSpec, opts: &[String]) -> Result<(), String> {
             Some((k, v)) => (k.to_ascii_lowercase(), true, v.to_string()),
             None => (o.to_ascii_lowercase(), false, String::new()),
         };
-        if let Some(name) = o.strip_prefix('@').or_else(|| eq.then_some(value.as_str()).filter(|_| key == "id")) {
+        if let Some(name) = o
+            .strip_prefix('@')
+            .or_else(|| eq.then_some(value.as_str()).filter(|_| key == "id"))
+        {
             if !valid_id(name) {
                 return Err(format!("bad id '{o}': 1-24 letters, digits, - or _"));
             }
@@ -608,9 +621,7 @@ fn options(spec: &mut DrawSpec, opts: &[String]) -> Result<(), String> {
             match preset.or_else(|| number(&value)) {
                 Some(s) if (MIN_SPEED..=MAX_SPEED).contains(&s) => spec.speed = Some(s),
                 _ => {
-                    return Err(format!(
-                        "speed must be slow, normal, fast or {MIN_SPEED}-{MAX_SPEED}"
-                    ));
+                    return Err(format!("speed must be slow, normal, fast or {MIN_SPEED}-{MAX_SPEED}"));
                 }
             }
         } else {
@@ -780,7 +791,10 @@ pub fn parse(verb: &str, rest: &str) -> Result<DrawSpec, String> {
     let mut i = 0;
     let mut nums: Vec<i64> = Vec::new();
     if shape == DrawShape::Step {
-        let k = first_num.then(|| number(&first)).flatten().ok_or(needs(DrawShape::Step))?;
+        let k = first_num
+            .then(|| number(&first))
+            .flatten()
+            .ok_or(needs(DrawShape::Step))?;
         if !(1..=MAX_STEP).contains(&k) {
             return Err(format!("step number must be 1-{MAX_STEP}"));
         }
@@ -958,7 +972,12 @@ fn scale_delta(m: &Mapping, dx: i64, dy: i64) -> [f64; 2] {
 /// Where `spec` lands. `mapping`: the frame the line was written for.
 /// `element`: the element's frame now (global points) for `#N` lines.
 /// `bounds`: the display the drawing is on (arrows to an element start in it).
-pub fn place(spec: &DrawSpec, mapping: Option<&Mapping>, element: Option<Rect>, bounds: Option<Rect>) -> Option<DrawPlacement> {
+pub fn place(
+    spec: &DrawSpec,
+    mapping: Option<&Mapping>,
+    element: Option<Rect>,
+    bounds: Option<Rect>,
+) -> Option<DrawPlacement> {
     if let Some(el) = element {
         return place_on_element(spec, &el, bounds);
     }
@@ -989,7 +1008,11 @@ pub fn place(spec: &DrawSpec, mapping: Option<&Mapping>, element: Option<Rect>, 
             }
             let c = g(n[0], n[1]);
             let r = n[2] as f64 * m.region[2] / m.frame[0] as f64;
-            Some(DrawPlacement::new(Rect::new(c[0] - r, c[1] - r, 2.0 * r, 2.0 * r), Vec::new(), None))
+            Some(DrawPlacement::new(
+                Rect::new(c[0] - r, c[1] - r, 2.0 * r, 2.0 * r),
+                Vec::new(),
+                None,
+            ))
         }
         DrawShape::Line | DrawShape::Arrow => {
             if n.len() != 4 {
@@ -1025,7 +1048,11 @@ pub fn place(spec: &DrawSpec, mapping: Option<&Mapping>, element: Option<Rect>, 
                 return None;
             }
             let p = g(n[0], n[1]);
-            Some(DrawPlacement::new(Rect::new(p[0] - 13.0, p[1] - 13.0, 26.0, 26.0), Vec::new(), Some(p)))
+            Some(DrawPlacement::new(
+                Rect::new(p[0] - 13.0, p[1] - 13.0, 26.0, 26.0),
+                Vec::new(),
+                Some(p),
+            ))
         }
     }
 }
@@ -1037,7 +1064,11 @@ fn place_on_element(spec: &DrawSpec, el: &Rect, bounds: Option<Rect>) -> Option<
         DrawShape::Ellipse => Some(DrawPlacement::new(el.expand(10.0, 8.0), Vec::new(), None)),
         DrawShape::Circle => {
             let r = (el.w * el.w + el.h * el.h).sqrt() / 2.0 + 4.0;
-            Some(DrawPlacement::new(Rect::new(c[0] - r, c[1] - r, 2.0 * r, 2.0 * r), Vec::new(), None))
+            Some(DrawPlacement::new(
+                Rect::new(c[0] - r, c[1] - r, 2.0 * r, 2.0 * r),
+                Vec::new(),
+                None,
+            ))
         }
         DrawShape::Arrow => {
             let (a, b) = arrow_to_element(el, bounds, 90.0);
@@ -1046,12 +1077,18 @@ fn place_on_element(spec: &DrawSpec, el: &Rect, bounds: Option<Rect>) -> Option<
         DrawShape::Step => {
             // Pinned to the element's left edge, like a margin number.
             let p = [el.min_x() - 4.0, c[1]];
-            Some(DrawPlacement::new(Rect::new(p[0] - 13.0, p[1] - 13.0, 26.0, 26.0), Vec::new(), Some(p)))
+            Some(DrawPlacement::new(
+                Rect::new(p[0] - 13.0, p[1] - 13.0, 26.0, 26.0),
+                Vec::new(),
+                Some(p),
+            ))
         }
         DrawShape::Label => Some(DrawPlacement::new(*el, Vec::new(), Some([c[0], el.max_y() + 6.0]))),
-        DrawShape::Card | DrawShape::Answer => {
-            Some(DrawPlacement::new(*el, Vec::new(), Some([el.max_x() + 12.0, el.min_y()])))
-        }
+        DrawShape::Card | DrawShape::Answer => Some(DrawPlacement::new(
+            *el,
+            Vec::new(),
+            Some([el.max_x() + 12.0, el.min_y()]),
+        )),
         _ => None,
     }
 }
@@ -1084,8 +1121,16 @@ pub fn edge_point(r: &Rect, p: [f64; 2], c: [f64; 2]) -> [f64; 2] {
     if dx == 0.0 && dy == 0.0 {
         return c;
     }
-    let tx = if dx == 0.0 { f64::INFINITY } else { (r.w / 2.0) / dx.abs() };
-    let ty = if dy == 0.0 { f64::INFINITY } else { (r.h / 2.0) / dy.abs() };
+    let tx = if dx == 0.0 {
+        f64::INFINITY
+    } else {
+        (r.w / 2.0) / dx.abs()
+    };
+    let ty = if dy == 0.0 {
+        f64::INFINITY
+    } else {
+        (r.h / 2.0) / dy.abs()
+    };
     let t = tx.min(ty).min(1.0);
     [c[0] + dx * t, c[1] + dy * t]
 }
@@ -1159,7 +1204,9 @@ pub fn smooth_segments(pts: &[[f64; 2]]) -> Vec<Segment> {
 }
 
 pub fn polyline_length(pts: &[[f64; 2]]) -> f64 {
-    pts.windows(2).map(|p| ((p[1][0] - p[0][0]).powi(2) + (p[1][1] - p[0][1]).powi(2)).sqrt()).sum()
+    pts.windows(2)
+        .map(|p| ((p[1][0] - p[0][0]).powi(2) + (p[1][1] - p[0][1]).powi(2)).sqrt())
+        .sum()
 }
 
 /// The point `fraction` (0...1) of the way along.
@@ -1319,7 +1366,11 @@ fn is_format_char(c: char) -> bool {
 pub fn for_insert(text: &str) -> Option<String> {
     let words: Vec<String> = text
         .split_whitespace()
-        .map(|w| w.chars().filter(|c| !c.is_control() && !is_format_char(*c)).collect::<String>())
+        .map(|w| {
+            w.chars()
+                .filter(|c| !c.is_control() && !is_format_char(*c))
+                .collect::<String>()
+        })
         .filter(|w| !w.is_empty())
         .collect();
     let t = words.join(" ");
@@ -1611,7 +1662,10 @@ fn estimate_lines(text: &str, width: f64, char_w: f64, row_h: f64) -> (f64, f64)
 pub fn card_size(text: &str) -> (f64, f64) {
     let extra = 28.0 + 8.0;
     let (tw, th) = estimate_lines(text, CARD_WIDTH - extra, 6.6, 16.0);
-    ((CARD_WIDTH + 20.0).min((tw + extra).max(120.0)), th + 22.0 + CARD_HEADER)
+    (
+        (CARD_WIDTH + 20.0).min((tw + extra).max(120.0)),
+        th + 22.0 + CARD_HEADER,
+    )
 }
 
 /// The written answer card's estimated size (up to 420 high).
@@ -1642,9 +1696,7 @@ pub fn place_card(
         let right = Rect::new(a.max_x() + 14.0, a.min_y(), size.0, size.1);
         let left = Rect::new(a.min_x() - 14.0 - size.0, a.min_y(), size.0, size.1);
         let below = Rect::new(a.min_x(), a.max_y() + 14.0, size.0, size.1);
-        let fits = |c: Rect| {
-            area.contains([c.min_x(), c.min_y()]) && area.contains([c.max_x(), c.min_y()])
-        };
+        let fits = |c: Rect| area.contains([c.min_x(), c.min_y()]) && area.contains([c.max_x(), c.min_y()]);
         r = [right, left, below].into_iter().find(|c| fits(*c)).unwrap_or(right);
     } else {
         // No target: the top-right corner of the display with the pointer.
@@ -1860,9 +1912,11 @@ fn near_outline(item: &DrawItem, p: [f64; 2], band: f64) -> bool {
             }
             distance_to_segment(p, a, b) <= band
         }
-        DrawShape::Stroke | DrawShape::Pen | DrawShape::Marker => {
-            item.place.points.windows(2).any(|seg| distance_to_segment(p, seg[0], seg[1]) <= band)
-        }
+        DrawShape::Stroke | DrawShape::Pen | DrawShape::Marker => item
+            .place
+            .points
+            .windows(2)
+            .any(|seg| distance_to_segment(p, seg[0], seg[1]) <= band),
         _ => false,
     }
 }
@@ -2089,11 +2143,20 @@ mod tests {
             Err("box 1250,700 100x50 runs outside screenshot".into())
         );
         let s = parse("circle", "1280 10 5").unwrap();
-        assert_eq!(check_bounds(&s, 1280, 800), Err("circle centre 1280,10 outside screenshot".into()));
+        assert_eq!(
+            check_bounds(&s, 1280, 800),
+            Err("circle centre 1280,10 outside screenshot".into())
+        );
         let s = parse("circle", "640 400 1500").unwrap();
-        assert_eq!(check_bounds(&s, 1280, 800), Err("circle R larger than the screenshot".into()));
+        assert_eq!(
+            check_bounds(&s, 1280, 800),
+            Err("circle R larger than the screenshot".into())
+        );
         let s = parse("pen", "10 10 1300 0").unwrap();
-        assert_eq!(check_bounds(&s, 1280, 800), Err("pen runs outside screenshot at 1310,10".into()));
+        assert_eq!(
+            check_bounds(&s, 1280, 800),
+            Err("pen runs outside screenshot at 1310,10".into())
+        );
     }
 
     #[test]
@@ -2180,7 +2243,10 @@ mod tests {
             height_pt: h,
             scale,
         };
-        let ds = [d(1, [0.0, 0.0], 1280.0, 800.0, 1.0), d(2, [1280.0, 0.0], 1280.0, 800.0, 1.5)];
+        let ds = [
+            d(1, [0.0, 0.0], 1280.0, 800.0, 1.0),
+            d(2, [1280.0, 0.0], 1280.0, 800.0, 1.5),
+        ];
         // Physical window rects put each panel on its monitor's pixel grid,
         // including the negative-origin left monitor case.
         assert_eq!(physical_rect(&ds[0]), [0, 0, 1280, 800]);
@@ -2228,7 +2294,13 @@ mod tests {
             let mut s = spec(shape);
             s.id = Some(id.into());
             s.keep = keep;
-            board.add(DrawItem::new("", s, DrawPlacement::new(Rect::new(10.0, 10.0, 20.0, 20.0), Vec::new(), None), t, 0.45))
+            board.add(DrawItem::new(
+                "",
+                s,
+                DrawPlacement::new(Rect::new(10.0, 10.0, 20.0, 20.0), Vec::new(), None),
+                t,
+                0.45,
+            ))
         };
         let mut ids = Vec::new();
         for i in 0..MAX_ON_SCREEN {
@@ -2279,8 +2351,14 @@ mod tests {
         let mut b = DrawBoard::new();
         let mut s = spec("box 100 100 200 100 @one");
         s.id = Some("one".into());
-        b.add(DrawItem::new("", s, place(&spec("box 100 100 200 100"), Some(&mapping()), None, None).unwrap(), 0.0, 0.45))
-            .unwrap();
+        b.add(DrawItem::new(
+            "",
+            s,
+            place(&spec("box 100 100 200 100"), Some(&mapping()), None, None).unwrap(),
+            0.0,
+            0.45,
+        ))
+        .unwrap();
         b.add(DrawItem::new(
             "",
             spec("box 600 600 20 20"),
@@ -2323,10 +2401,19 @@ mod tests {
             ))
             .unwrap();
         let b = bounds();
-        assert!(hit_test([250.0, 200.0], &board, 1.0, b).is_none(), "inside is click-through");
-        assert_eq!(hit_test([100.0, 200.0], &board, 1.0, b), Some(Hit::Shape(board.items[0].id.clone())));
+        assert!(
+            hit_test([250.0, 200.0], &board, 1.0, b).is_none(),
+            "inside is click-through"
+        );
+        assert_eq!(
+            hit_test([100.0, 200.0], &board, 1.0, b),
+            Some(Hit::Shape(board.items[0].id.clone()))
+        );
         let cr = close_rect(&board.items[0]);
-        assert_eq!(hit_test(cr.mid(), &board, 1.0, b), Some(Hit::Close(board.items[0].id.clone())));
+        assert_eq!(
+            hit_test(cr.mid(), &board, 1.0, b),
+            Some(Hit::Close(board.items[0].id.clone()))
+        );
         // While fading out below 0.3 it takes no click.
         assert!(hit_test([100.0, 200.0], &board, board.items[0].until + 0.6, b).is_none());
 
@@ -2342,12 +2429,18 @@ mod tests {
         board.add(item).unwrap();
         let id = board.items[0].id.clone();
         assert_eq!(hit_test(layout.rect.mid(), &board, 1.0, b), Some(Hit::Card(id.clone())));
-        assert_eq!(hit_test(layout.close.mid(), &board, 1.0, b), Some(Hit::Close(id.clone())));
+        assert_eq!(
+            hit_test(layout.close.mid(), &board, 1.0, b),
+            Some(Hit::Close(id.clone()))
+        );
         assert_eq!(
             hit_test(layout.copy.unwrap().mid(), &board, 1.0, b),
             Some(Hit::Copy(id.clone()))
         );
-        assert_eq!(hit_test(layout.insert.unwrap().mid(), &board, 1.0, b), Some(Hit::Insert(id.clone())));
+        assert_eq!(
+            hit_test(layout.insert.unwrap().mid(), &board, 1.0, b),
+            Some(Hit::Insert(id.clone()))
+        );
     }
 
     #[test]
@@ -2368,7 +2461,10 @@ mod tests {
         assert_eq!(polyline_length(&pts), 120.0);
         let mid = polyline_point(&pts, 0.5).unwrap();
         assert!((mid[0] - 40.0).abs() < 1e-9 && (mid[1] - 40.0).abs() < 1e-9);
-        assert_eq!(polyline_duration(&pts, 700.0), 0.2_f64.max(120.0 / 700.0).clamp(0.2, 6.0));
+        assert_eq!(
+            polyline_duration(&pts, 700.0),
+            0.2_f64.max(120.0 / 700.0).clamp(0.2, 6.0)
+        );
         assert_eq!(polyline_duration(&pts, 1.0), 6.0);
         assert_eq!(smooth_segments(&pts).len(), 2);
         // A curved arrow bends up the screen; straight has no control point.

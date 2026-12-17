@@ -1006,7 +1006,11 @@ fn guide_draws_and_points_with_zero_posted_input() {
     assert_eq!(c.board().items.len(), 5);
     let view = h.overlay_views.borrow().last().cloned().unwrap();
     assert_eq!(view.items.len(), 5);
-    assert!(view.pointer.as_ref().is_some_and(|p| p.label.as_deref() == Some("Save here")));
+    assert!(
+        view.pointer
+            .as_ref()
+            .is_some_and(|p| p.label.as_deref() == Some("Save here"))
+    );
     assert!(view.drawings && view.visible_to_model);
     assert_eq!(view.companion.state, CompanionState::Idle);
 
@@ -1040,7 +1044,11 @@ fn guide_draws_and_points_with_zero_posted_input() {
     assert_eq!(c.board().items.len(), 5);
 
     // The model's own `clear` clears the overlay (no draw.event: the model did it).
-    let r = command(&mut brain, &mut c, json!([{"cmd_id": "g11", "line": "clear", "frame_seq": 1}]));
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "g11", "line": "clear", "frame_seq": 1}]),
+    );
     assert_eq!(r[0]["observed"], json!({"via": "overlay", "cleared": 5}));
     assert!(c.board().is_empty());
     assert!(brain.idle());
@@ -1048,7 +1056,11 @@ fn guide_draws_and_points_with_zero_posted_input() {
 
     // One Esc clears every drawing and tells the brain; Esc twice still
     // stops everything, and Guide never posts input.
-    let r = command(&mut brain, &mut c, json!([{"cmd_id": "g12", "line": "circle 600 400 80 @ring", "frame_seq": 1}]));
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "g12", "line": "circle 600 400 80 @ring", "frame_seq": 1}]),
+    );
     assert_eq!(r[0]["observed"]["via"], json!("overlay"));
     let kill = |t| UserEvent {
         kind: UserEventKind::KeyDown { escape: true },
@@ -1056,7 +1068,10 @@ fn guide_draws_and_points_with_zero_posted_input() {
         t,
     };
     assert_eq!(c.on_user_event(kill(1.0)).unwrap(), Decision::Ignore);
-    assert_eq!(brain.expect("draw.event"), json!({"kind": "cleared", "ids": ["ring"], "by": "user"}));
+    assert_eq!(
+        brain.expect("draw.event"),
+        json!({"kind": "cleared", "ids": ["ring"], "by": "user"})
+    );
     assert!(c.board().is_empty());
     assert!(h.posted.borrow().is_empty());
     assert_eq!(c.on_user_event(kill(1.1)).unwrap(), Decision::KillAll);
@@ -1082,7 +1097,10 @@ fn drawings_never_cover_password_fields_and_pause_when_turned_off() {
             {"cmd_id": "s2", "line": "box 600 500 100 80", "frame_seq": 1},
         ]),
     );
-    assert_eq!(r[0]["error"], json!("draw_secure_field: never drawn over a password field"));
+    assert_eq!(
+        r[0]["error"],
+        json!("draw_secure_field: never drawn over a password field")
+    );
     assert_eq!(r[1]["observed"]["via"], json!("overlay"));
     assert_eq!(c.board().items.len(), 1);
 
@@ -1164,10 +1182,7 @@ fn answer_copy_and_insert_go_through_the_safety_gate_and_private_target() {
 
     // Copy puts the exact text on the clipboard; Insert sends answer.insert
     // with the flattened single line and waits for its type line.
-    *h.overlay_events.borrow_mut() = vec![
-        OverlayEvent::Copy(id.clone()),
-        OverlayEvent::Insert(id.clone()),
-    ];
+    *h.overlay_events.borrow_mut() = vec![OverlayEvent::Copy(id.clone()), OverlayEvent::Insert(id.clone())];
     assert_eq!(c.poll_overlay().unwrap(), 2);
     assert_eq!(h.clipboard_texts.borrow().as_slice(), ["Hello\n  world docs"]);
     assert_eq!(brain.expect("answer.insert"), json!({"text": "Hello world docs"}));
@@ -1209,7 +1224,10 @@ fn answer_copy_and_insert_go_through_the_safety_gate_and_private_target() {
     // to be copied without an @id too.
     *h.overlay_events.borrow_mut() = vec![OverlayEvent::Close(id.clone())];
     assert_eq!(c.poll_overlay().unwrap(), 1);
-    assert_eq!(brain.expect("draw.event"), json!({"kind": "dismissed", "ids": ["ans"], "by": "user"}));
+    assert_eq!(
+        brain.expect("draw.event"),
+        json!({"kind": "dismissed", "ids": ["ans"], "by": "user"})
+    );
     assert!(c.board().is_empty());
 
     // The brain's error for an Insert that will not come down clears the wait.
@@ -1245,10 +1263,18 @@ fn element_drawings_follow_the_bound_app_and_its_password_fields() {
     let item = c.board().items.last().unwrap();
     assert!(item.on_element && item.name() == Some("save"));
     // The element box sits around the button's frame in global points.
-    assert!((item.place.rect.w - 80.0 * 816.0 / 1280.0 - 8.0).abs() < 1e-6, "{:?}", item.place.rect);
+    assert!(
+        (item.place.rect.w - 80.0 * 816.0 / 1280.0 - 8.0).abs() < 1e-6,
+        "{:?}",
+        item.place.rect
+    );
     assert_eq!(r[1]["error"], json!("stale_target"));
     assert_eq!(r[2]["observed"]["via"], json!("overlay"));
-    let r = command(&mut brain, &mut c, json!([{"cmd_id": "e4", "line": "erase @save", "frame_seq": 1}]));
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "e4", "line": "erase @save", "frame_seq": 1}]),
+    );
     assert_eq!(r[0]["observed"]["via"], json!("overlay"));
     assert_eq!(c.board().items.len(), 0, "erase @save removed the box");
 }

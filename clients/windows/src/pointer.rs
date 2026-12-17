@@ -73,7 +73,12 @@ pub fn pointer_points(x_px: f64, y_px: f64, displays: &[DisplayInfo]) -> Option<
 /// their own scale).
 pub fn pointer_rect(left: f64, top: f64, w: f64, h: f64, displays: &[DisplayInfo]) -> Option<[f64; 4]> {
     let display = display_at(left + w / 2.0, top + h / 2.0, displays)?;
-    Some([left / display.scale, top / display.scale, w / display.scale, h / display.scale])
+    Some([
+        left / display.scale,
+        top / display.scale,
+        w / display.scale,
+        h / display.scale,
+    ])
 }
 
 #[cfg(test)]
@@ -163,7 +168,13 @@ mod tests {
         assert_eq!(pointer_points(0.0, 800.0, &displays), None);
         assert_eq!(pointer_points(3840.0, 0.0, &displays), None);
         // A password field's frame on display 2 maps through display 2's scale.
-        assert_eq!(pointer_rect(1920.0, 0.0, 300.0, 60.0, &displays), Some([1280.0, 0.0, 200.0, 40.0]));
-        assert_eq!(pointer_rect(100.0, 50.0, 30.0, 20.0, &displays), Some([100.0, 50.0, 30.0, 20.0]));
+        assert_eq!(
+            pointer_rect(1920.0, 0.0, 300.0, 60.0, &displays),
+            Some([1280.0, 0.0, 200.0, 40.0])
+        );
+        assert_eq!(
+            pointer_rect(100.0, 50.0, 30.0, 20.0, &displays),
+            Some([100.0, 50.0, 30.0, 20.0])
+        );
     }
 }

@@ -286,9 +286,7 @@ fn next_word(rest: &str) -> (Option<&str>, &str) {
     if rest.is_empty() {
         return (None, "");
     }
-    let end = rest
-        .find(|c: char| c.is_whitespace() || c == ',')
-        .unwrap_or(rest.len());
+    let end = rest.find(|c: char| c.is_whitespace() || c == ',').unwrap_or(rest.len());
     (Some(&rest[..end]), &rest[end..])
 }
 
@@ -361,9 +359,7 @@ pub fn parse(line: &str) -> Result<Line, String> {
         verb = subverb;
         rest = tail.trim();
     }
-    if verb == "focus"
-        || (matches!(verb.as_str(), "press" | "click" | "type") && rest.starts_with('#'))
-    {
+    if verb == "focus" || (matches!(verb.as_str(), "press" | "click" | "type") && rest.starts_with('#')) {
         return element(&verb, right, rest);
     }
     if verb == "point" {
@@ -661,7 +657,11 @@ mod tests {
         // the pointer lane `point "..."` stays a noop.
         assert_eq!(
             parse("point 100 200").unwrap(),
-            Line::Point { x: 100, y: 200, label: None }
+            Line::Point {
+                x: 100,
+                y: 200,
+                label: None
+            }
         );
         assert_eq!(
             parse("point 100 200 \"Save here\"").unwrap(),
@@ -679,7 +679,10 @@ mod tests {
                 label: Some("Save".into())
             }
         );
-        assert_eq!(parse(r#"point "Show the button""#).unwrap(), Line::NoInput { verb: "point".into() });
+        assert_eq!(
+            parse(r#"point "Show the button""#).unwrap(),
+            Line::NoInput { verb: "point".into() }
+        );
         assert!(parse("point 100 200 label").is_err());
         // Draw lines never post input and have no single pointer point.
         assert_eq!(boxed.point(), None);

@@ -11,9 +11,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::backend::{
-    AxAction, Backends, Change, Companion, CompanionState, GuidePointer, OverlayEvent, OverlayView,
-};
+use crate::backend::{AxAction, Backends, Change, Companion, CompanionState, GuidePointer, OverlayEvent, OverlayView};
 use crate::clipboard;
 use crate::draw::{self, DrawBoard, DrawItem, DrawPlacement, DrawShape, DrawSpec, Rect};
 use crate::lines::{self, Line};
@@ -879,8 +877,7 @@ impl<T: Transport> Client<T> {
             companion,
             pointer: self.pointer.clone().filter(|p| p.until > now),
             now,
-            visible_to_model: self.cfg.drawings_visible
-                && matches!(self.cfg.scope, CaptureScope::FullScreen { .. }),
+            visible_to_model: self.cfg.drawings_visible && matches!(self.cfg.scope, CaptureScope::FullScreen { .. }),
             drawings: self.cfg.drawings,
         };
         match self.b.overlay.show(&view) {
@@ -946,10 +943,7 @@ impl<T: Transport> Client<T> {
     /// (mapped from the pixels of the frame that produced the table) and the
     /// bound target it belongs to.
     fn table_element(&self, c: &WireCommand, n: u32) -> Result<(Rect, TargetBinding), String> {
-        let r = c
-            .element
-            .as_ref()
-            .ok_or("bad_command: element line without a table")?;
+        let r = c.element.as_ref().ok_or("bad_command: element line without a table")?;
         if r.n != n {
             return Err("bad_command: element id differs from the table reference".into());
         }
@@ -959,11 +953,7 @@ impl<T: Transport> Client<T> {
             .rev()
             .find(|t| t.name == r.table)
             .ok_or("stale_target")?;
-        let el = table
-            .elements
-            .iter()
-            .find(|e| e.n == Some(n))
-            .ok_or("stale_target")?;
+        let el = table.elements.iter().find(|e| e.n == Some(n)).ok_or("stale_target")?;
         if table.frame[0] == 0 || table.frame[1] == 0 {
             return Err("no_frame_mapping".into());
         }
