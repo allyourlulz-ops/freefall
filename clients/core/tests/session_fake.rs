@@ -595,6 +595,8 @@ fn stop_releases_held_input_and_denies_a_pending_confirmation() {
     let mut c = Client::new(cfg, client_end, backends);
     c.start(Duration::from_secs(1)).unwrap();
     brain.expect("session.create");
+    assert!(c.capture_once().unwrap());
+    while !brain.idle() {}
     let r = command(&mut brain, &mut c, json!([cmd("c1", "hold control")]));
     assert!(r.iter().all(|r| r["ok"] == json!(true)), "{r:?}");
     brain.say(
