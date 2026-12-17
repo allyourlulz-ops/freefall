@@ -338,6 +338,8 @@ pub(crate) fn first_run(hwnd: HWND, text: &str, settings: &Settings) {
         "confirm": settings.confirm,
         "countdown": settings.countdown,
         "pointer_speed": settings.pointer_speed.as_str(),
+        "drawings": settings.drawings,
+        "drawings_visible": settings.drawings_visible,
         "displays": displays,
         "apps": apps,
         "disclosure": {

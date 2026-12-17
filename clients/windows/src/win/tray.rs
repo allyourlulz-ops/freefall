@@ -905,6 +905,12 @@ fn selection_from_page(value: Option<&serde_json::Value>, base: &Settings) -> Re
             s.pointer_speed = PointerSpeed::parse(p).ok_or("That pointer speed is not one Freefall offers.")?;
         }
     }
+    if let Some(b) = obj.get("drawings").and_then(|v| v.as_bool()) {
+        s.drawings = b;
+    }
+    if let Some(b) = obj.get("drawings_visible").and_then(|v| v.as_bool()) {
+        s.drawings_visible = b;
+    }
     // Drive moves the real pointer: without its opt-in the mode is refused
     // (never quietly a dry run).
     if s.mode == Mode::Drive && !s.drive_consent {

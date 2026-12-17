@@ -36,6 +36,8 @@ type OnboardingInfo = {
   confirm?: boolean
   countdown?: number
   pointer_speed?: string
+  drawings?: boolean
+  drawings_visible?: boolean
   displays?: { id: number; width: number; height: number; scale: number }[]
   apps?: string[]
   disclosure: Disclosure
@@ -321,6 +323,8 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
   const [confirm, setConfirm] = useState(info?.confirm ?? true)
   const [countdown, setCountdown] = useState(info?.countdown ?? 3)
   const [pointerSpeed, setPointerSpeed] = useState(info?.pointer_speed ?? 'normal')
+  const [drawings, setDrawings] = useState(info?.drawings ?? true)
+  const [drawingsVisible, setDrawingsVisible] = useState(info?.drawings_visible ?? true)
   const [accepted, setAccepted] = useState<string[] | null>(info?.accepted ?? null)
   const [keysSaved, setKeysSaved] = useState<string[]>(info?.keysSaved ?? [])
   const [checks, setChecks] = useState<CheckReport | undefined>(undefined)
@@ -353,11 +357,13 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
     setConfirm(info.confirm ?? true)
     setCountdown(Math.min(10, Math.max(1, info.countdown ?? 3)))
     setPointerSpeed(info.pointer_speed ?? 'normal')
+    setDrawings(info.drawings ?? true)
+    setDrawingsVisible(info.drawings_visible ?? true)
     setAccepted(info.accepted)
     setKeysSaved(info.keysSaved)
   }, [info])
 
-  const checkKey = `${provider}|${model}|${decider}|${stt}|${voice ? 1 : 0}|${display}|${privateApp}|${mode}|${drive ? 1 : 0}|${confirm ? 1 : 0}|${countdown}|${pointerSpeed}`
+  const checkKey = `${provider}|${model}|${decider}|${stt}|${voice ? 1 : 0}|${display}|${privateApp}|${mode}|${drive ? 1 : 0}|${confirm ? 1 : 0}|${countdown}|${pointerSpeed}|${drawings ? 1 : 0}|${drawingsVisible ? 1 : 0}`
   const checkKeyRef = useRef(checkKey)
   checkKeyRef.current = checkKey
 
@@ -383,6 +389,8 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
           confirm,
           countdown,
           pointer_speed: pointerSpeed,
+          drawings,
+          drawings_visible: drawingsVisible,
         },
       })
     }, 250)
@@ -529,6 +537,8 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
       confirm,
       countdown,
       pointer_speed: pointerSpeed,
+      drawings,
+      drawings_visible: drawingsVisible,
       ...(tunnel.trim() && tunnelToken.trim() ? { tunnelToken } : {}),
       accepted: accepted ?? [],
     }
@@ -905,6 +915,30 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
                 <p className="text-[11.5px] leading-4 text-(--ink-3)">
                   Risky actions show Now and Cancel. If you don&apos;t choose Now before the countdown ends, it is not
                   done.
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <h2 className="text-[14px] font-semibold text-(--ink)">Drawing</h2>
+                <div className="flex items-center justify-between">
+                  <button type="button" onClick={() => setDrawings(!drawings)} className={pillClass(drawings)}>
+                    Let Freefall draw on my screen: {drawings ? 'On' : 'Off'}
+                  </button>
+                </div>
+                <div className="flex items-center justify-between">
+                  <button
+                    type="button"
+                    disabled={!drawings}
+                    onClick={() => setDrawingsVisible(!drawingsVisible)}
+                    className={`${pillClass(drawingsVisible)} disabled:cursor-not-allowed disabled:opacity-40`}
+                  >
+                    Let the model see its drawings: {drawingsVisible ? 'On' : 'Off'}
+                  </button>
+                </div>
+                <p className="text-[11.5px] leading-4 text-(--ink-3)">
+                  Drawings, ink and the answer card appear on a click-through overlay and never act on their own. They
+                  are hidden from the frames the model sees unless you allow it (full screen only, never Private).
+                  Freefall never draws over a password field.
                 </p>
               </div>
 

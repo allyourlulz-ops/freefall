@@ -85,6 +85,12 @@ pub struct Settings {
     /// How fast the agent's pointer moves in Drive mode (the user's own
     /// mouse is never paced).
     pub pointer_speed: PointerSpeed,
+    /// Let Freefall draw on the screen: shapes, ink and the answer card on
+    /// the click-through overlay. On by default.
+    pub drawings: bool,
+    /// The drawing layer reaches the model's frames (`draw.visible`, full
+    /// screen only, never Private). On by default.
+    pub drawings_visible: bool,
 }
 
 impl Default for Settings {
@@ -107,6 +113,8 @@ impl Default for Settings {
             confirm: true,
             countdown: 3,
             pointer_speed: PointerSpeed::Normal,
+            drawings: true,
+            drawings_visible: true,
         }
     }
 }
@@ -298,6 +306,20 @@ pub fn parse_settings(text: &str) -> Settings {
                     s.pointer_speed = p;
                 }
             }
+            "drawings" => {
+                if value == "1" {
+                    s.drawings = true;
+                } else if value == "0" {
+                    s.drawings = false;
+                }
+            }
+            "drawings_visible" => {
+                if value == "1" {
+                    s.drawings_visible = true;
+                } else if value == "0" {
+                    s.drawings_visible = false;
+                }
+            }
             _ => {}
         }
     }
@@ -337,6 +359,8 @@ pub fn render_settings(s: &Settings) -> String {
     out.push_str(&format!("confirm={}\n", u8::from(s.confirm)));
     out.push_str(&format!("countdown={}\n", s.countdown));
     out.push_str(&format!("pointer_speed={}\n", s.pointer_speed.as_str()));
+    out.push_str(&format!("drawings={}\n", u8::from(s.drawings)));
+    out.push_str(&format!("drawings_visible={}\n", u8::from(s.drawings_visible)));
     out
 }
 
@@ -537,6 +561,8 @@ mod tests {
             confirm: false,
             countdown: 7,
             pointer_speed: PointerSpeed::Slow,
+            drawings: false,
+            drawings_visible: false,
         };
         assert_eq!(parse_settings(&render_settings(&s)), s);
         assert_eq!(parse_settings("onboarded=yes\ndemo=0\n"), Settings::default());
@@ -616,6 +642,22 @@ mod tests {
         // Unknown values leave the defaults alone.
         let p = parse_settings("mode=bogus\ndrive=yes\nconfirm=yes\ncountdown=0\npointer_speed=warp\n");
         assert_eq!(p, Settings::default());
+    }
+
+    #[test]
+    fn drawing_settings_default_on_and_round_trip() {
+        let d = Settings::default();
+        assert!(d.drawings && d.drawings_visible);
+        let s = Settings {
+            drawings: false,
+            drawings_visible: false,
+            ..Settings::default()
+        };
+        assert_eq!(parse_settings(&render_settings(&s)), s);
+        let p = parse_settings("drawings=0\ndrawings_visible=yes\ndrawings=bogus\n");
+        assert_eq!((p.drawings, p.drawings_visible), (false, true));
+        let p = parse_settings("drawings=1\ndrawings_visible=0\n");
+        assert_eq!((p.drawings, p.drawings_visible), (true, false));
     }
 
     #[test]

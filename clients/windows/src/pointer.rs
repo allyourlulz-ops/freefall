@@ -51,16 +51,29 @@ pub fn lane(events: &[PlannedEvent], from: (f64, f64), speed: PointerSpeed) -> V
     out
 }
 
+/// The display a physical pixel is on.
+fn display_at<'a>(x_px: f64, y_px: f64, displays: &'a [DisplayInfo]) -> Option<&'a DisplayInfo> {
+    displays.iter().find(|d| {
+        let left = d.origin[0] * d.scale;
+        let top = d.origin[1] * d.scale;
+        x_px >= left && x_px < left + d.width_pt * d.scale && y_px >= top && y_px < top + d.height_pt * d.scale
+    })
+}
+
 /// A physical pixel of the virtual desktop (`GetCursorPos`) to global
 /// points, through the display that shows it (its own DPI scale): None when
 /// no display holds the pixel.
 pub fn pointer_points(x_px: f64, y_px: f64, displays: &[DisplayInfo]) -> Option<[f64; 2]> {
-    let display = displays.iter().find(|d| {
-        let left = d.origin[0] * d.scale;
-        let top = d.origin[1] * d.scale;
-        x_px >= left && x_px < left + d.width_pt * d.scale && y_px >= top && y_px < top + d.height_pt * d.scale
-    })?;
+    let display = display_at(x_px, y_px, displays)?;
     Some([x_px / display.scale, y_px / display.scale])
+}
+
+/// A physical pixel rectangle (a UI Automation frame) to global points,
+/// through the display holding its centre (mixed-DPI monitors keep each
+/// their own scale).
+pub fn pointer_rect(left: f64, top: f64, w: f64, h: f64, displays: &[DisplayInfo]) -> Option<[f64; 4]> {
+    let display = display_at(left + w / 2.0, top + h / 2.0, displays)?;
+    Some([left / display.scale, top / display.scale, w / display.scale, h / display.scale])
 }
 
 #[cfg(test)]
@@ -149,5 +162,8 @@ mod tests {
         assert_eq!(pointer_points(-1.0, 0.0, &displays), None);
         assert_eq!(pointer_points(0.0, 800.0, &displays), None);
         assert_eq!(pointer_points(3840.0, 0.0, &displays), None);
+        // A password field's frame on display 2 maps through display 2's scale.
+        assert_eq!(pointer_rect(1920.0, 0.0, 300.0, 60.0, &displays), Some([1280.0, 0.0, 200.0, 40.0]));
+        assert_eq!(pointer_rect(100.0, 50.0, 30.0, 20.0, &displays), Some([100.0, 50.0, 30.0, 20.0]));
     }
 }

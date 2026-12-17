@@ -508,6 +508,15 @@ impl Session {
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             }
+            // Clicks on the overlay (Copy, Insert, dismiss) and its next frame
+            // (drawings, the companion's animation, Guide's pointer).
+            let overlay_err = self.client.as_mut().and_then(|c| c.poll_overlay().err());
+            if let Some(e) = overlay_err {
+                self.set_error("Brain connection lost", e);
+            }
+            if let Some(client) = self.client.as_mut() {
+                client.refresh_overlay();
+            }
             // The confirmation prompt (Now/Cancel, its countdown) and the
             // pointer, held keys and frontmost app for instant commands.
             self.sync_confirm();
@@ -766,6 +775,8 @@ impl Session {
         cfg.confirm = self.settings.confirm_policy();
         cfg.confirm_countdown = self.settings.countdown as f64;
         cfg.pointer_speed = self.settings.pointer_speed;
+        cfg.drawings = self.settings.drawings;
+        cfg.drawings_visible = self.settings.drawings_visible;
         match self.scope() {
             Ok(scope) => cfg.scope = scope,
             Err(e) => {

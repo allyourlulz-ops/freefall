@@ -35,6 +35,7 @@ use windows::Win32::UI::Accessibility::{
 use windows::core::BSTR;
 
 use super::probe;
+use crate::pointer::pointer_rect;
 use crate::uia::{self, Patterns, UiaAct, UiaElement, property};
 use crate::winlist;
 
@@ -212,6 +213,50 @@ impl WinAx {
             Some((all, selected))
         }
     }
+
+    /// Walk the cached tree reading only password fields' frames: never a
+    /// value, and never below a password field.
+    fn secure_walk(
+        e: &IUIAutomationElement,
+        out: &mut Vec<[f64; 4]>,
+        displays: &[freefall_client_core::protocol::DisplayInfo],
+        seen: &mut usize,
+        depth: usize,
+    ) {
+        if *seen >= MAX_NODES || depth > MAX_DEPTH {
+            return;
+        }
+        *seen += 1;
+        // SAFETY: cached property reads on a window of the bound target.
+        let password = unsafe { e.CachedIsPassword().map(|b| b.as_bool()).unwrap_or(false) };
+        if password {
+            if let Ok(r) = unsafe { e.CachedBoundingRectangle() } {
+                let w = (r.right - r.left) as f64;
+                let h = (r.bottom - r.top) as f64;
+                if w > 0.0
+                    && h > 0.0
+                    && let Some(rect) = pointer_rect(r.left as f64, r.top as f64, w, h, displays)
+                {
+                    out.push(rect);
+                }
+            }
+            return; // nothing under a password field is read
+        }
+        if depth < MAX_DEPTH
+            && *seen < MAX_NODES
+            && let Ok(children) = unsafe { e.GetCachedChildren() }
+        {
+            let n = children.Length().unwrap_or(0);
+            for i in 0..n {
+                if *seen >= MAX_NODES {
+                    break;
+                }
+                if let Ok(c) = children.GetElement(i) {
+                    Self::secure_walk(&c, out, displays, seen, depth + 1);
+                }
+            }
+        }
+    }
 }
 
 fn map_rects(e: &mut UiaElement, region: [f64; 4], frame: [u32; 2]) {
@@ -376,5 +421,31 @@ impl Accessibility for WinAx {
             }
         }
         Ok(())
+    }
+
+    fn secure_fields(&mut self, target: TargetBinding) -> Result<Vec<[f64; 4]>, String> {
+        if probe::start_time(target.pid) != Some(target.start_time) {
+            return Err("uia: the target app exited".into());
+        }
+        let displays = super::capture::display_list();
+        let windows = probe::windows();
+        let mut out = Vec::new();
+        let mut seen = 0usize;
+        for (hwnd, _) in winlist::paint_order(&windows, target).into_iter().rev() {
+            let (pid, root) = probe::owner_of(probe::hwnd(hwnd));
+            if pid != target.pid {
+                continue; // changed owner between the list and the read
+            }
+            // SAFETY: a window of the target, checked just above.
+            let root = match unsafe { self.uia.ElementFromHandleBuildCache(probe::hwnd(root), &self.cache) } {
+                Ok(r) => r,
+                Err(_) => continue, // closed between the list and the read
+            };
+            Self::secure_walk(&root, &mut out, &displays, &mut seen, 0);
+            if seen >= MAX_NODES {
+                break;
+            }
+        }
+        Ok(out)
     }
 }

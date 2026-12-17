@@ -1,6 +1,9 @@
 //! The clipboard on Windows: `copy X Y W H` puts the brain's PNG on it as the
-//! registered "PNG" format (what browsers, chat and image apps paste). The
-//! picture is validated by the session (`clients/core/src/clipboard.rs`).
+//! registered "PNG" format (what browsers, chat and image apps paste), and the
+//! answer card's Copy puts plain text on it (CF_UNICODETEXT). The picture is
+//! validated by the session (`clients/core/src/clipboard.rs`).
+
+use std::time::Duration;
 
 use freefall_client_core::backend::Clipboard;
 use windows::Win32::Foundation::HANDLE;
@@ -10,13 +13,16 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::core::w;
 
+/// CF_UNICODETEXT (winuser.h / winbase.h).
+const CF_UNICODETEXT: u32 = 13;
+
 pub struct WinClipboard;
 
-/// Put `png` on the clipboard, replacing what was there. Another app may
-/// hold the clipboard for a moment: it is retried a few times.
-fn write_png(png: &[u8]) -> Result<(), String> {
-    if png.is_empty() {
-        return Err("clipboard: no picture".into());
+/// Put `bytes` on the clipboard in `format`, replacing what was there.
+/// Another app may hold the clipboard for a moment: it is retried a few times.
+fn put(format: u32, bytes: &[u8]) -> Result<(), String> {
+    if bytes.is_empty() {
+        return Err("clipboard: nothing to copy".into());
     }
     let mut opened = false;
     for _ in 0..10 {
@@ -25,7 +31,7 @@ fn write_png(png: &[u8]) -> Result<(), String> {
             opened = true;
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(20));
     }
     if !opened {
         return Err("clipboard: could not open the clipboard".into());
@@ -35,16 +41,12 @@ fn write_png(png: &[u8]) -> Result<(), String> {
     unsafe {
         let r = (|| -> Result<(), String> {
             EmptyClipboard().map_err(|e| format!("clipboard: empty: {e}"))?;
-            let format = RegisterClipboardFormatW(w!("PNG"));
-            if format == 0 {
-                return Err("clipboard: no PNG format".into());
-            }
-            let h = GlobalAlloc(GMEM_MOVEABLE, png.len()).map_err(|e| format!("clipboard: alloc: {e}"))?;
+            let h = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).map_err(|e| format!("clipboard: alloc: {e}"))?;
             let p = GlobalLock(h);
             if p.is_null() {
                 return Err("clipboard: lock".into());
             }
-            std::ptr::copy_nonoverlapping(png.as_ptr(), p as *mut u8, png.len());
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), p as *mut u8, bytes.len());
             let _ = GlobalUnlock(h);
             // Once set, the clipboard owns the memory handle.
             SetClipboardData(format, Some(HANDLE(h.0))).map_err(|e| format!("clipboard: set: {e}"))?;
@@ -55,8 +57,35 @@ fn write_png(png: &[u8]) -> Result<(), String> {
     }
 }
 
+fn write_png(png: &[u8]) -> Result<(), String> {
+    if png.is_empty() {
+        return Err("clipboard: no picture".into());
+    }
+    // SAFETY: a constant format name.
+    let format = unsafe { RegisterClipboardFormatW(w!("PNG")) };
+    if format == 0 {
+        return Err("clipboard: no PNG format".into());
+    }
+    put(format, png)
+}
+
+fn write_text(text: &str) -> Result<(), String> {
+    if text.is_empty() {
+        return Err("clipboard: no text".into());
+    }
+    // UTF-16, null-terminated (CF_UNICODETEXT).
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: `wide` outlives the byte view, which `put` copies before
+    // returning.
+    let bytes = unsafe { std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2) };
+    put(CF_UNICODETEXT, bytes)
+}
+
 impl Clipboard for WinClipboard {
     fn write_png(&mut self, png: &[u8]) -> Result<(), String> {
         write_png(png)
+    }
+    fn write_text(&mut self, text: &str) -> Result<(), String> {
+        write_text(text)
     }
 }
