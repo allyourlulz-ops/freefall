@@ -338,6 +338,10 @@ fn at_boundary(chars: &[char], i: usize) -> bool {
     }
 }
 
+fn before_boundary(chars: &[char], i: usize) -> bool {
+    i == 0 || !is_word(chars[i - 1])
+}
+
 fn starts_at(chars: &[char], i: usize, word: &str) -> bool {
     let w: Vec<char> = word.chars().collect();
     if i + w.len() > chars.len() || chars[i..i + w.len()] != w[..] {
@@ -350,7 +354,7 @@ fn starts_at(chars: &[char], i: usize, word: &str) -> bool {
 pub fn asks_for_secret(s: &str) -> bool {
     let chars: Vec<char> = s.chars().flat_map(|c| c.to_lowercase()).collect();
     for i in 0..chars.len() {
-        if !at_boundary(&chars, i) {
+        if !before_boundary(&chars, i) {
             continue;
         }
         let mut verb_end = None;
@@ -381,7 +385,7 @@ pub fn asks_for_secret(s: &str) -> bool {
             if k > start && matches!(chars[k - 1], '.' | '\n') {
                 break;
             }
-            if !at_boundary(&chars, k) {
+            if !before_boundary(&chars, k) {
                 continue;
             }
             for n in SECRET_NOUNS {
@@ -436,7 +440,6 @@ pub fn strip_links(s: &str) -> String {
                 }
                 if chars.get(j) == Some(&':') {
                     j += 1;
-                    let addr = j;
                     let mut ok = true;
                     while j < chars.len() && chars[j] != '>' {
                         if chars[j].is_whitespace() {
@@ -446,7 +449,7 @@ pub fn strip_links(s: &str) -> String {
                         j += 1;
                     }
                     if ok && j < chars.len() && chars[j] == '>' {
-                        out.extend(&chars[addr..j]);
+                        out.extend(&chars[i + 1..j]);
                         i = j + 1;
                         continue;
                     }
@@ -2047,7 +2050,7 @@ mod tests {
             ("circle 10 10 0", "circle needs a positive R"),
             ("line 10 10 10 10", "line needs two different points"),
             ("stroke 1 2 3", "stroke needs 2-48 points: X1 Y1 X2 Y2 ..."),
-            ("pen 1 2", "pen needs X Y then moves DX DY"),
+            ("pen 1 2", "pen needs X Y then 1-64 moves DX DY"),
             ("step 100 10 20", "step number must be 1-99"),
             ("box #0 1 2 3", "no element #0 in the table"),
             ("pen #1", "pen takes coordinates, not #N"),
@@ -2366,10 +2369,10 @@ mod tests {
         assert_eq!(spec("box 1 2 3 4").line_width(), 3.0);
 
         let pts = [[0.0, 0.0], [30.0, 40.0], [100.0, 40.0]];
-        assert_eq!(polyline_length(&pts), 110.0);
+        assert_eq!(polyline_length(&pts), 120.0);
         let mid = polyline_point(&pts, 0.5).unwrap();
-        assert!((mid[0] - 55.0).abs() < 1e-9 && mid[1].abs() < 1e-9);
-        assert_eq!(polyline_duration(&pts, 700.0), 0.2_f64.max(110.0 / 700.0).clamp(0.2, 6.0));
+        assert!((mid[0] - 40.0).abs() < 1e-9 && (mid[1] - 40.0).abs() < 1e-9);
+        assert_eq!(polyline_duration(&pts, 700.0), 0.2_f64.max(120.0 / 700.0).clamp(0.2, 6.0));
         assert_eq!(polyline_duration(&pts, 1.0), 6.0);
         assert_eq!(smooth_segments(&pts).len(), 2);
         // A curved arrow bends up the screen; straight has no control point.
