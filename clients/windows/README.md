@@ -392,7 +392,17 @@ onboarding Agent page's Share pickers (**Whole screen**, shares display 1)
 and the status summary's sharing scope line (`Sharing: Stays on this PC`),
 with the new unit tests for the scope line, the exclusion and running-app
 lists, `blacken` and the settings round trip, all went through the same
-eight steps. The proof
+eight steps. The proof passed again on the MSI with the input modes
+(sha256 `5DBE42F8BD5FD2EED1A46A698356B52536A00D09F8A3149B889CAD22DC216C88`):
+the onboarding Agent page showed **Input mode** with **Dry run** planning
+only, **Drive** disabled until **Allow Drive mode** was turned on and
+disabled again when it was turned off, **Pointer speed** and **Ask before
+acting: On**, through the same eight steps. On that PC the core tests (29
+unit, 6 brain, 23 session and 3 spec tests), the 84 Windows library
+tests (open on Windows paths, the pointer lane and display scale, UIPI
+integrity, the pointer speed and confirmation settings, the mode line and
+the status prompt), clippy with warnings denied, rustfmt, the UI typecheck
+and the pytest and ruff checks all passed. The proof
 drives the WebView2 pages over the WebView2 DevTools
 protocol on a loopback port the tray app adds for that run
 (`FREEFALL_UI_BROWSER_ARGS`), and reads the installed CLI's output, so it
@@ -402,9 +412,12 @@ needs the WebView2 Evergreen runtime (here 159.0.4402.55).
 Still first tested on a real desktop by `FREEFALL_WINDOWS_E2E=1` (the
 `windows-latest` CI job): capture (monitor and per-window, the first-frame
 wait, resize handling), the WIC JPEG settings, the UIA cache request and
-pattern calls, posted background messages, SendInput, the hooks, and the
-fixture's element numbering. The OS-neutral modules listed above are fully
-tested on any OS.
+pattern calls (including the new TextPattern select-all and ValuePattern
+replacement), posted background messages and the assertion that the
+fixture keeps the pointer and the foreground window where they are,
+SendInput with the pointer lane, the hooks, and the fixture's element
+numbering; the integrity refusal against a protected target is first
+tried there too. The OS-neutral modules listed above are fully tested on any OS.
 
 ## Packaging
 
