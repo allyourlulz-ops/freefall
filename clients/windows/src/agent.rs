@@ -530,16 +530,18 @@ impl Session {
             // chunks go to the brain; releasing sends the release pointer.
             // In an idle stopped session, holding them connects again.
             let held = !self.demo && self.talk.is_some_and(|f| f(self.settings.talk_key));
-            if held && self.client.is_none() && self.status.phase != Phase::Starting {
-                if self.ensure_connected() && self.status.phase != Phase::Running {
-                    self.status.phase = Phase::Ready;
-                    self.status.line = "Ready".into();
-                }
+            if held
+                && self.client.is_none()
+                && self.status.phase != Phase::Starting
+                && self.ensure_connected()
+                && self.status.phase != Phase::Running
+            {
+                self.status.phase = Phase::Ready;
+                self.status.line = "Ready".into();
             }
             let talk = self.client.as_mut().map(|c| c.poll_talk(held));
-            match talk {
-                Some(Err(e)) => self.set_error("Brain connection lost", e),
-                Some(Ok(())) | None => {}
+            if let Some(Err(e)) = talk {
+                self.set_error("Brain connection lost", e);
             }
             if self.client.is_some() {
                 self.step_connected();

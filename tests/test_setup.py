@@ -175,6 +175,18 @@ def test_report_has_no_secret_values_and_asks_again():
     assert r["selected"]["needs_key"] is False and r["mcp"]["issue"] is None
 
 
+def test_microphone_permission_reflects_the_windows_privacy_setting():
+    blocked = setup.microphone_permission("Deny", platform="win32")
+    assert blocked["name"] == "Microphone" and blocked["status"] == "blocked"
+    assert "Let desktop apps access your microphone" in blocked["note"]
+    ok = setup.microphone_permission("Allow", platform="win32")
+    assert ok["status"] == "ok" and "hold the talk key" in ok["note"]
+    # Never set on Windows (None) allows desktop apps; macOS has its own prompt.
+    assert setup.microphone_permission(None, platform="darwin")["status"] == "ok"
+    row = setup.permissions()[2]
+    assert row["name"] == "Microphone" and row["status"] != "not yet"
+
+
 def test_cli_setup_json_and_plain(monkeypatch, capsys):
     monkeypatch.setattr(accounts, "detect", lambda *a, **k: dict(NO_AGENTS))
     monkeypatch.setattr(accounts, "cloudflared", lambda env=None, home=None: None)

@@ -385,6 +385,157 @@ def test_windows_drawings_companion_and_answer_cards():
         assert needle in readme, needle
 
 
+def test_windows_voice_push_to_talk_spoken_replies_and_speech_models():
+    voice = (ROOT / "clients/core/src/voice.rs").read_text(encoding="utf-8")
+    for needle in [
+        "pub fn audio_level",
+        "pub fn classify_brain_error",
+        "pub fn audio_line",
+        "pub enum AudioStartError",
+        "pub enum SpeechModelState",
+        "pub struct SpeechModels",
+        "LOCAL_SPEECH_MODELS",
+        "CLOUD_VOICES",
+        "MAX_TALK_S",
+        "removal_error",
+    ]:
+        assert needle in voice, needle
+    protocol = (ROOT / "clients/core/src/protocol.rs").read_text(encoding="utf-8")
+    assert "pub struct InputAudioEnd" in protocol
+    assert '"voice.out"' in protocol
+    spec = (ROOT / "protocol/freefall-protocol.v1.json").read_text(encoding="utf-8")
+    assert '"InputAudioEnd"' in spec and '"pointer"' in spec
+    backend = (ROOT / "clients/core/src/backend.rs").read_text(encoding="utf-8")
+    for needle in ["pub trait Speech", "pub trait AudioInput", "pub struct NoSpeech", "pub struct NoAudio", "pub mic_level"]:
+        assert needle in backend, needle
+    session = (ROOT / "clients/core/src/session.rs").read_text(encoding="utf-8")
+    for needle in [
+        "pub fn poll_talk",
+        "pub fn talking",
+        "pub fn take_voice_note",
+        "pub fn test_voice",
+        "INPUT_AUDIO_END",
+        "cfg.voice",
+        "cfg.microphone",
+    ]:
+        assert needle in session, needle
+    fake = (ROOT / "clients/core/tests/session_fake.rs").read_text(encoding="utf-8")
+    for needle in [
+        "fn push_to_talk_sends_audio_frames_ends_with_the_pointer_and_shows_the_level",
+        "fn spoken_replies_are_off_by_default_and_speak_when_turned_on",
+        "fn microphone_permission_and_missing_device_read_distinctly_and_keep_typed_ask",
+        "fn an_empty_push_to_talk_still_ends_and_silence_and_failures_read_distinctly",
+        "fn spoken_and_typed_requests_share_one_session_and_never_drop_a_running_task",
+        "fn a_stopped_session_ignores_the_talk_key_and_stops_release_audio",
+    ]:
+        assert needle in fake, needle
+    tray = (ROOT / "clients/windows/src/tray.rs").read_text(encoding="utf-8")
+    for needle in [
+        "pub enum TalkKey",
+        "pub enum VoiceEngine",
+        "pub talk_key",
+        "pub microphone",
+        "pub voice_engine",
+        "pub voice_name",
+        "pub fn speech_model_command",
+        "pub const TEST_REPLY_TEXT",
+        "fn voice_settings_default_off_and_round_trip",
+        "fn the_speech_model_command_runs_status_install_and_remove",
+    ]:
+        assert needle in tray, needle
+    hooks = (ROOT / "clients/windows/src/hooks.rs").read_text(encoding="utf-8")
+    for needle in ["pub struct TalkFilter", "fn the_talk_chord_is_not_user_input_but_ctrl_c_and_esc_still_are"]:
+        assert needle in hooks, needle
+    audio = (ROOT / "clients/windows/src/win/audio.rs").read_text(encoding="utf-8")
+    for needle in [
+        "impl AudioInput for WinAudioInput",
+        "microphone_allowed",
+        "pub fn talk_held",
+        "pub fn input_devices",
+        "pub fn local_voices",
+        "pub fn open_microphone_settings",
+        "ConsentStore",
+        "waveInOpen",
+        "GetAsyncKeyState",
+    ]:
+        assert needle in audio, needle
+    speech = (ROOT / "clients/windows/src/win/speech.rs").read_text(encoding="utf-8")
+    for needle in [
+        "impl Speech for WinSpeech",
+        "pub fn play_once",
+        "SPF_PURGEBEFORESPEAK",
+        "WinHttpOpenRequest",
+        "api.openai.com",
+        "gpt-4o-mini-tts",
+        "waveOutOpen",
+        "waveOutReset",
+    ]:
+        assert needle in speech, needle
+    speechmodel = (ROOT / "clients/windows/src/win/speechmodel.rs").read_text(encoding="utf-8")
+    for needle in ["pub fn start", "pub fn poll", "pub fn cancel"]:
+        assert needle in speechmodel, needle
+    agent = (ROOT / "clients/windows/src/agent.rs").read_text(encoding="utf-8")
+    for needle in ["TalkPoll", "poll_talk(held)", "fn sync_voice", "voice_note", "talk_key"]:
+        assert needle in agent, needle
+    wtray = (ROOT / "clients/windows/src/win/tray.rs").read_text(encoding="utf-8")
+    for needle in [
+        "fn sync_speech",
+        "fn start_speech_job",
+        "speechCancel",
+        "openMicSettings",
+        "testVoice",
+        "play_once",
+    ]:
+        assert needle in wtray, needle
+    web = (ROOT / "clients/windows/src/win/web.rs").read_text(encoding="utf-8")
+    for needle in ['"listening"', '"talk_key"', '"voice_note"', '"cloud_voices"', "speech.snapshot_json()", "pub(crate) fn speech"]:
+        assert needle in web, needle
+    app = (ROOT / "clients/windows/ui/src/app.tsx").read_text(encoding="utf-8")
+    for needle in [
+        "Hold to talk",
+        "Microphone",
+        "Speech to text",
+        "Whisper on this PC",
+        "Also speak replies",
+        "Play a test reply",
+        "Open microphone settings",
+        "speechInstalled",
+        "talk_key: talkKey",
+        "voice_engine: voiceEngine",
+        "voice_name: voiceName",
+        "Hold ${status?.talk_key ?? 'Ctrl+Space'} to talk",
+    ]:
+        assert needle in app, needle
+    setup = (ROOT / "src/freefall/setup.py").read_text(encoding="utf-8")
+    for needle in ["def microphone_permission", "ConsentStore", "NonPackaged", "hold the talk key"]:
+        assert needle in setup, needle
+    build = (ROOT / "clients/windows/packaging/build-msi.ps1").read_text(encoding="utf-8")
+    for needle in ["$Root[local-stt]", "import freefall, numpy, onnx_asr, onnxruntime"]:
+        assert needle in build, needle
+    check = CHECK.read_text(encoding="utf-8")
+    for needle in [
+        "Hold to talk",
+        "Parakeet v3",
+        "Whisper on this PC",
+        "Open microphone settings",
+        "Also speak replies",
+        "Play a test reply",
+        "spoken replies to turn off again",
+    ]:
+        assert needle in check, needle
+    readme = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
+    for needle in [
+        "Voice: push to talk and spoken replies",
+        "talk_key",
+        "speech-model install",
+        "voice.out",
+        "TEST_REPLY_TEXT",
+        "input.audio.end",
+        "local-stt",
+    ]:
+        assert needle in readme, needle
+
+
 def test_the_readme_names_the_tray_lifecycle():
     text = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
     assert "freefall-tray" in text

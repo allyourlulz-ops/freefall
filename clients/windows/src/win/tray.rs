@@ -681,7 +681,7 @@ impl TrayApp {
         )?;
         self.onboarding = Some(hwnd);
         present(hwnd);
-        // Read what speech models are on disk (or uploading).
+        // Read what speech models are on disk (or being removed).
         self.start_speech_job(SpeechJob::Status);
         Ok(())
     }

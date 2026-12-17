@@ -73,7 +73,6 @@ fn wide(text: &str) -> Vec<u16> {
 /// directly.
 pub struct WinSpeech {
     tx: Option<Sender<Job>>,
-    cloud_tx: Sender<CloudMsg>,
     worker: Option<JoinHandle<()>>,
     busy: Arc<AtomicBool>,
 }
@@ -90,14 +89,13 @@ impl WinSpeech {
         let (cloud_tx, cloud_rx) = mpsc::channel();
         let busy = Arc::new(AtomicBool::new(false));
         let worker_busy = Arc::clone(&busy);
-        let worker_cloud_tx = cloud_tx.clone();
         let worker = thread::Builder::new()
             .name("freefall-speech".into())
             .spawn(move || {
                 let w = Worker {
                     jobs: jobs_rx,
                     cloud_rx,
-                    cloud_tx: worker_cloud_tx,
+                    cloud_tx,
                     engine: VoiceEngine::System,
                     voice: String::new(),
                     key: None,
@@ -116,7 +114,6 @@ impl WinSpeech {
             .ok();
         WinSpeech {
             tx: worker.as_ref().map(|_| jobs_tx),
-            cloud_tx,
             worker,
             busy,
         }

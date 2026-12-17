@@ -229,10 +229,82 @@ Esc twice/takeover and a finished task clear the wait. One Esc clears every
 drawing and sends `draw.event cleared` (with the `@id`s); Esc twice still
 stops everything. The background model can `clear` its own drawings.
 
+### Voice: push to talk and spoken replies
+
+Hold **Ctrl+Space** (or the shortcut picked under **Hold to talk** in the
+Voice step: Ctrl+Shift+Space, Alt+Space, Ctrl+Alt+Space, F8 or F9) in any app
+to talk. Releasing samples the pointer at that moment (whole global points)
+and sends it with `input.audio.end`, so a spoken instant command ("click",
+"scroll down") lands where the user pointed; typed Ask sends no pointer.
+While the keys are held the microphone's chunks go to the brain as media
+kind 2 (PCM16 24 kHz mono, 40 ms buffers through WinMM waveIn); a tap with
+no audio still ends with its pointer, and the brain's `audio_empty` reads
+as "No speech heard". The talk key's own chord is filtered out of the
+user-input monitor (`hooks::TalkFilter`), so holding it to talk never takes
+over the agent or NACKs a command. One session accepts typed and spoken
+requests; one that arrives while a task runs gets "A task is running. Press
+Stop first." and never drops the running task. Holding the talk keys in an
+idle stopped session connects again.
+
+The **Microphone** picker picks an input device by name or **System default**;
+a device that is unplugged falls back to the system default. The Windows
+microphone privacy setting (Settings > Privacy & security > Microphone, the
+per-user `ConsentStore\microphone\NonPackaged` value) is checked before
+opening: blocked access, no microphone at all and a device that cannot open
+each read as their own plain line (`AudioStartError::line` in core
+`voice.rs`), shown in Ask and beside the companion, while typed Ask keeps
+working. **Open microphone settings** opens the Windows Settings page.
+
+**Speech to text** offers **Cloud** (the brain's default: your voice goes
+with your request to the companies you agreed to), **Whisper on this PC**
+(`whisper-local`: a loopback Whisper server on `127.0.0.1:8178`, your voice
+stays on this PC), and the same on-device models as the macOS app
+(`parakeet:v3`, recommended, 670 MB; `canary:180m-flash`, 580 MB;
+`whisper:small`, 250 MB; `whisper:turbo`, 1.1 GB). The MSI ships the
+`local-stt` extra (onnxruntime, onnx-asr, numpy) in its brain. The setup
+page reads what is on disk (`freefall speech-model status`), downloads one
+model at a time with progress and Cancel (`speech-model install <model>`,
+every file hash checked by the brain), and removes one (`speech-model
+remove <model>`). `SpeechModels` in `clients/core/src/voice.rs` is the pure
+state machine; the background child lives in `win/speechmodel.rs`, so
+status, download and removal work during first-run setup before any brain
+server exists.
+
+**Also speak replies** is off by default (`voice=0`); answers are always
+written in Ask. When it is on, each `say` line is read out loud by the
+on-device SAPI voice (**On this PC**, the default: nothing leaves the PC and
+it needs no key) or by **OpenAI** (`voice_engine=openai`: `gpt-4o-mini-tts`
+streamed over WinHTTP as PCM and played through WinMM waveOut; it needs a
+saved OpenAI key and falls back to the on-device voice without one, or when
+the cloud fails before playing). The voice picker lists the installed SAPI
+voices (from the registry, per-user tokens too) or the cloud voices (`alloy`
+… `shimmer`, default `alloy`). **Play a test reply** reads one sample line
+in the picked voice (`TEST_REPLY_TEXT`, `win/speech.rs::play_once`), even
+before Continue and without a session. The talk key, Esc, Stop and exit
+silence playback at once. The brain's audio errors read distinctly
+(`voice::classify_brain_error`: silence, busy transcription, busy task,
+missing key, past 120 s, missing on-device model, transcription failed),
+shown as `Voice: ...` in the Ask and Status summaries, the tray menu and
+tooltip and the companion, never as a task error.
+
+`settings.ini` gains `talk_key` (`ctrl+space`, the default; also
+`ctrl+shift+space`, `alt+space`, `ctrl+alt+space`, `f8`, `f9`), `microphone`
+(device name; empty = the system default), `voice_engine` (`system`, the
+default, or `openai`) and `voice_name` (a SAPI voice id or a cloud voice;
+empty = the default). The setup catalog sends `talk_key`, `talk_keys`,
+`microphone`, `microphones`, `voice_engine`, `voice_name`, `voices`,
+`cloud_voices` and `speech` (the models with their state and progress); the
+page posts `speech` (action `status`, `install` or `remove`, with `model`),
+`speechCancel`, `openMicSettings` and `testVoice` (`voice_engine`,
+`voice_name`). `session.create` lists `voice.out` in `capabilities` when the
+client can speak, and `input.audio.end` carries the release `pointer`
+(protocol v1).
+
 ### Models, keys and sharing
 
 `settings.ini` holds `onboarded=1`, `demo=1`, the picked `provider`, `model`,
-`decider`, `stt`, `voice` (spoken replies, off by default), `accepted` (who
+`decider`, `stt`, `voice` (spoken replies, off by default), `talk_key`,
+`microphone`, `voice_engine`, `voice_name`, `accepted` (who
 the user agreed to), the MCP `tunnel` address, the shared `display` (1 = the
 primary monitor, written only when it is not 1), the `private` app name,
 the comma-separated `exclude` list of apps hidden from capture, the input
@@ -256,8 +328,10 @@ Demo keeps `fake:demo`, `fake` and `fake:` and gets no key.
 
 The first run sends the page the first-run text plus the setup catalog
 (`firstRun` and `onboarding`: providers, decider choices, saved key names, the
-disclosure, the settings so far, the displays (`displays`) and the running
-apps (`apps`)). The page posts `check` with its choices;
+disclosure, the settings so far, the displays (`displays`), the running
+apps (`apps`) and the voice catalog (`talk_key`, `talk_keys`, `microphone`,
+`microphones`, `voice_engine`, `voice_name`, `voices`, `cloud_voices` and
+`speech`)). The page posts `check` with its choices;
 the app runs the brain's `freefall setup --json` in the background (agent
 categories, a trusted cloudflared, permissions and the tunnel check, no key in
 its arguments) and posts `checks` (or `checksError`) for that selection. The
@@ -412,7 +486,9 @@ its Share pickers (Whole screen, shares display 1) and its Input mode
 picker (**Drive** waits for **Allow Drive mode**), **Pointer speed**,
 **Ask before acting** and the **Drawing** toggles (turning drawing off
 disables their visibility), that Continue waits for the disclosure to be accepted, steps through the
-Permissions and Voice tabs (spoken replies off by default) and picks another
+Permissions and Voice tabs (hold-to-talk keys, the microphone picker,
+on-device speech models and their state, spoken replies off by default,
+then turned on for a test reply and off again) and picks another
 model to see the new recipient ask again, runs the offline Demo, proves one
 tray instance, typed Ask, Status, Stop, Retry and Quit, checks Demo makes
 only loopback connections and the status summary shows its sharing scope
@@ -455,7 +531,19 @@ testing, colours and ink pacing (`draw.rs`), the draw/clear/point lines
 (`lines.rs`), and in `tests/session_fake.rs` a Guide scenario with zero
 posted input, drawings refused over password fields and while paused, the
 board limits, Copy and Insert through the private target and mode rules,
-element drawings and the capabilities. The real Windows probes
+element drawings and the capabilities. Voice has its own tests: audio
+levels and the distinct microphone and brain-error lines, the model
+catalog, status parsing, removal errors and the download/cancel/remove
+state machine (`voice.rs`), talk-key chords filtered out of the monitor
+while Ctrl+C, a plain Ctrl tap and Esc while talking still go through
+(`hooks.rs`), settings defaults and the round trip (`tray.rs`), the status
+voice note (`agent.rs`), and in `tests/session_fake.rs` audio frames (odd
+bytes trimmed, levels on the rings), the release pointer, spoken replies
+off by default and on, the test reply, distinct microphone start errors
+with typed Ask still working, an empty push to talk, every brain audio
+error, spoken and typed requests sharing one session without dropping a
+running task, and the talk key ignored after Esc twice. The real Windows
+probes
 (`win/probe.rs`) check the integrity read on the PC; the overlay and
 `secure_fields`/`target_at` type-check for Windows and are driven on the
 installed app's Agent page by the proof below.
@@ -530,8 +618,12 @@ page in `bin\ui\` (Node.js builds `clients/windows/ui` with `npm ci`,
 `npm run typecheck` and `vite build`), the Inter typeface in `bin\fonts\` with its OFL licence, a
 Start menu shortcut to `freefall-tray.exe`, a standalone CPython in
 `brain\python\` checked against the SHA-256 you pass, the brain installed into
-it from this checkout with its exactly pinned dependencies (wheels only), and
-`freefall-brain.cmd` to start it on loopback. No path of the build machine
+it from this checkout with its `local-stt` extra and exactly pinned
+dependencies (wheels only, so the on-device speech runtime ships in the
+MSI as it does in the DMG), and
+`freefall-brain.cmd` to start it on loopback. After installing, the build
+imports `freefall`, `numpy`, `onnx_asr` and `onnxruntime` in the staged
+brain (a broken engine fails the build). No path of the build machine
 ships: the client is built with `--remap-path-prefix` for the checkout and
 the cargo home, pip installs with `--no-compile`, `direct_url.json` and the
 `Scripts\` launchers are removed, byte-code is compiled once with

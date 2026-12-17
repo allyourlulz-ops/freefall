@@ -210,18 +210,10 @@ struct Buffer {
 /// WinMM waveIn capture: four 40 ms buffers armed while the microphone is
 /// open. `poll` copies each finished buffer and arms it again; `stop`
 /// resets the device and returns what was captured last.
+#[derive(Default)]
 pub struct WinAudioInput {
     handle: Option<HWAVEIN>,
-    buffers: Vec<Box<Buffer>>,
-}
-
-impl Default for WinAudioInput {
-    fn default() -> Self {
-        WinAudioInput {
-            handle: None,
-            buffers: Vec::new(),
-        }
-    }
+    buffers: Vec<Buffer>,
 }
 
 fn arm(handle: HWAVEIN, buf: &mut Buffer) -> u32 {
@@ -312,17 +304,17 @@ impl AudioInput for WinAudioInput {
         if r != MMSYSERR_NOERROR {
             return Err(AudioStartError::Unavailable);
         }
-        let mut buffers: Vec<Box<Buffer>> = Vec::with_capacity(BUFFERS);
+        let mut buffers: Vec<Buffer> = Vec::with_capacity(BUFFERS);
         for _ in 0..BUFFERS {
             let data = vec![0u8; BUFFER_BYTES].into_boxed_slice();
-            let mut buf = Box::new(Buffer {
+            let mut buf = Buffer {
                 data,
                 header: Box::new(WAVEHDR {
                     lpData: PSTR(null_mut()),
                     dwBufferLength: BUFFER_BYTES as u32,
                     ..Default::default()
                 }),
-            });
+            };
             if arm(handle, &mut buf) != MMSYSERR_NOERROR {
                 for b in buffers.iter_mut() {
                     // SAFETY: prepared on this handle above.
