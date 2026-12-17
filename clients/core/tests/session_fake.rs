@@ -1720,25 +1720,27 @@ fn live_turns_off_and_closes_the_microphone_when_the_microphone_fails() {
 }
 
 #[test]
-fn live_opens_the_microphone_when_the_brain_reports_it_on() {
+fn live_reports_the_brain_state_without_opening_the_microphone_on_its_own() {
     let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    // The brain starts a live session (a bench, or another client): this
+    // client shows it and sends screen frames, but never opens the user's
+    // microphone for a session it did not ask for.
     brain.say(
         "live.state",
         json!({"on": true, "provider": "gemini-live:gemini-4-live", "fps": 1.0}),
     );
     c.pump(T).unwrap();
-    assert!(c.live() && c.live_on() && *h.audio_running.borrow());
+    assert!(c.live() && c.live_on() && !*h.audio_running.borrow());
     assert_eq!(c.live_detail(), Some("gemini-4-live · 1 fps"));
-    // If the microphone cannot open then, the session is ended at once.
-    brain.say("live.state", json!({"on": false}));
+    c.poll_live().unwrap();
+    assert_eq!(brain.expect("media")["kind"], json!(1), "a screen frame");
+    assert_eq!(brain.expect("media.frame.meta")["width"], json!(1280));
+    assert!(brain.idle(), "no microphone audio was sent");
+    // The brain ends it: no microphone was open and the voice is flushed.
+    brain.say("live.state", json!({"on": false, "provider": "gemini-live:gemini-4-live"}));
     c.pump(T).unwrap();
-    assert!(!c.live() && !*h.audio_running.borrow());
-    *h.audio_fail.borrow_mut() = Some(AudioStartError::Permission);
-    brain.say("live.state", json!({"on": true, "provider": "gemini-live:gemini-4-live"}));
-    c.pump(T).unwrap();
-    assert_eq!(brain.expect("live.stop"), json!({}));
-    assert!(!c.live() && !*h.audio_running.borrow());
-    assert!(c.take_voice_note().unwrap().contains("Microphone permission"));
+    assert!(!c.live() && !c.live_on() && !*h.audio_running.borrow());
+    assert!(*h.audio_out_stops.borrow() >= 1);
 }
 
 #[test]

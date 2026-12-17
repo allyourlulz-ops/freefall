@@ -270,8 +270,20 @@ fn client_payloads_fit_the_spec() {
         &AxResult {
             query_id: "q".into(),
             app: None,
-            elements: els,
+            elements: els.clone(),
+            windows: Some(vec![[0, 0, 10, 10]]),
             frame: Some([10, 10]),
+        },
+    );
+    keys_fit(
+        &s,
+        "AXResult",
+        &AxResult {
+            query_id: "q".into(),
+            app: Some("FixtureApp".into()),
+            elements: els,
+            windows: None,
+            frame: None,
         },
     );
     assert_eq!(serde_json::to_value(NackScope::UserInput).unwrap(), json!("user-input"));

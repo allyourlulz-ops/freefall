@@ -599,7 +599,7 @@ impl<T: Transport> Client<T> {
         let due = self
             .live_frame_at
             .is_none_or(|t| t.elapsed().as_secs_f64() >= LIVE_FRAME_S);
-        if due {
+        if self.live_on && due {
             self.live_frame_at = Some(Instant::now());
             if let Err(e) = self.capture_once() {
                 // The live session stays up: the next frame may work.
@@ -904,12 +904,21 @@ impl<T: Transport> Client<T> {
             }
             BrainEvent::AxQuery(q) => {
                 // Only the bound target's elements; without one, nothing (no other app is read).
-                let (elements, frame) = match (self.binding(), self.frames.back().map(|(_, m)| *m)) {
+                let (elements, frame, windows) = match (self.binding(), self.frames.back().map(|(_, m)| *m)) {
                     (Some(target), Some(m)) => {
                         let tree = self.b.ax.tree(target, m.region, m.frame)?;
-                        (privacy::element_table(&tree, target, m.frame).0, Some(m.frame))
+                        let windows: Vec<[i64; 4]> = tree
+                            .iter()
+                            .filter(|n| n.role == "window" && n.owner == Some(target))
+                            .map(|n| n.rect)
+                            .collect();
+                        (
+                            privacy::element_table(&tree, target, m.frame).0,
+                            Some(m.frame),
+                            (!windows.is_empty()).then_some(windows),
+                        )
                     }
-                    _ => (Vec::new(), None),
+                    _ => (Vec::new(), None, None),
                 };
                 let app = match &self.cfg.scope {
                     CaptureScope::Private { name, .. } => Some(name.clone()),
@@ -921,6 +930,7 @@ impl<T: Transport> Client<T> {
                         query_id: q.query_id.clone(),
                         app,
                         elements,
+                        windows,
                         frame,
                     },
                 )?;
@@ -961,24 +971,13 @@ impl<T: Transport> Client<T> {
                         provider.rsplit(':').next().unwrap_or(&provider)
                     ));
                     self.live_error = None;
-                    if !self.b.audio.running() {
-                        // The brain has a live session we did not open the
-                        // microphone for: open it now, or end the session.
-                        let device = Some(self.cfg.microphone.trim().to_string()).filter(|d| !d.is_empty());
-                        if let Err(e) = self.b.audio.start(device.as_deref()) {
-                            let line = e.line().to_string();
-                            let _ = self.send(ev::LIVE_STOP, &json!({}));
-                            self.close_live();
-                            self.live = false;
-                            self.live_on = false;
-                            self.live_detail = None;
-                            self.voice_note = Some(line);
-                        }
-                    }
-                    if self.live {
-                        self.companion.state = CompanionState::Listening;
-                        self.companion.label = "Listening".into();
-                    }
+                    self.live_frame_at = None;
+                    // The microphone is opened only when this client asked
+                    // for Live (`start_live`); a brain that starts a live
+                    // session alone (a bench) gets screen frames but never
+                    // opens the user's microphone.
+                    self.companion.state = CompanionState::Listening;
+                    self.companion.label = "Listening".into();
                 } else {
                     self.close_live();
                     self.live = false;

@@ -35,6 +35,11 @@ pub struct Args {
     pub drive_consent: bool,
     pub fake: bool,
     pub seconds: u64,
+    /// Stay connected without a request (a bench client): capture frames at
+    /// `fps` and answer the brain's commands until `--seconds` run out.
+    pub stay: bool,
+    /// Frames per second sent while staying connected (`--fps`, default 4).
+    pub fps: f64,
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -48,6 +53,8 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         drive_consent: false,
         fake: false,
         seconds: 30,
+        stay: false,
+        fps: 4.0,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -72,6 +79,14 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
                 a.exclude.push(name.trim().to_string());
             }
             "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
+            "--fps" => {
+                let fps: f64 = value()?.parse().map_err(|_| "fps must be a number")?;
+                if !(0.1..=30.0).contains(&fps) {
+                    return Err("fps must be between 0.1 and 30".into());
+                }
+                a.fps = fps;
+            }
+            "--stay" => a.stay = true,
             "--drive-consent" => a.drive_consent = true,
             "--fake" => a.fake = true,
             "--help" | "-h" => return Err(USAGE.into()),
@@ -93,7 +108,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
 
 pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] \
      [--mode dry-run|background|drive|guide] [--drive-consent] [--private NAME] \
-     [--display N] [--exclude-app NAME]... [--seconds N]";
+     [--display N] [--exclude-app NAME]... [--seconds N] [--stay] [--fps N]";
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
@@ -220,12 +235,16 @@ pub fn run_with_output(
     let created = c.start(Duration::from_secs(5))?;
     output(format!("session {} with {}", created.session, created.brain));
     c.capture_once()?;
-    let outcome = match &a.text {
-        None => Ok(()), // a connection check
-        Some(text) => {
-            c.send_text(text)?;
-            let start = Instant::now();
-            wait_for_task(&mut c, Duration::from_secs(a.seconds), || start.elapsed())
+    let outcome = if a.stay {
+        wait_for_stay(&mut c, a)
+    } else {
+        match &a.text {
+            None => Ok(()), // a connection check
+            Some(text) => {
+                c.send_text(text)?;
+                let start = Instant::now();
+                wait_for_task(&mut c, Duration::from_secs(a.seconds), || start.elapsed())
+            }
         }
     };
     // Exit: let go of anything the agent still holds (the Drop does it too,
@@ -249,6 +268,42 @@ pub fn run_with_output(
         output(format!("released: {}", released.join(", ")));
     }
     outcome
+}
+
+/// Stay connected without a request (a bench client): capture changed
+/// frames at `fps` and answer the brain's commands until `--seconds` run
+/// out or the user stops it (Esc twice). While the brain runs a live session
+/// the session's own frame pacing sends them.
+fn wait_for_stay<T: Transport>(c: &mut Client<T>, a: &Args) -> Result<(), String> {
+    let budget = Duration::from_secs(a.seconds);
+    let interval = Duration::from_secs_f64(1.0 / a.fps.max(0.1));
+    let start = Instant::now();
+    let mut last_frame = Instant::now();
+    loop {
+        c.poll_user()?;
+        if c.stopped() {
+            return Ok(());
+        }
+        c.poll_live()?;
+        if !c.live() && last_frame.elapsed() >= interval {
+            c.capture_once()?;
+            last_frame = Instant::now();
+        }
+        let event = c.pump(Duration::from_millis(50))?;
+        if c.stopped() {
+            return Ok(());
+        }
+        if let Some(BrainEvent::TaskUpdated(t)) = event
+            && t.state == "stopped"
+        {
+            // A stopped task is the brain's business: the bench client
+            // stays for the next request or live session.
+            let _ = c.release_input();
+        }
+        if start.elapsed() >= budget {
+            return Ok(());
+        }
+    }
 }
 
 /// Answer the brain until the task ends. `Ok` when it is done or the user
@@ -384,5 +439,10 @@ mod tests {
         assert_eq!(a.exclude, s(&["1password", "keepass"]));
         assert!(parse_args(&s(&["--display", "0"])).is_err());
         assert!(parse_args(&s(&["--exclude-app", " "])).is_err());
+        let a = parse_args(&s(&["--stay", "--fps", "4", "--seconds", "12"])).unwrap();
+        assert!(a.stay && a.fps == 4.0 && a.seconds == 12);
+        assert!(!parse_args(&s(&["--fps", "0"])).is_err());
+        assert!(parse_args(&s(&["--fps", "31"])).is_err());
+        assert!(parse_args(&s(&["--fps", "slow"])).is_err());
     }
 }

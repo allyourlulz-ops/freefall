@@ -336,6 +336,10 @@ pub struct AxResult {
     pub query_id: String,
     pub app: Option<String>,
     pub elements: Vec<AxElement>,
+    /// The target's top-level window rectangles in frame pixels (`[x, y, w, h]`):
+    /// the frame privacy guard keeps lit pixels inside them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows: Option<Vec<[i64; 4]>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame: Option<[u32; 2]>,
 }

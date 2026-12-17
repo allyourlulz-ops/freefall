@@ -1081,9 +1081,6 @@ def cmd_replay(args) -> int:
 
 # ----------------------------------------------------------------------- bench
 def cmd_bench(args) -> int:
-    if args.target == "live" and sys.platform == "win32":
-        print("bench live requires the macOS app", file=sys.stderr)
-        return 2
     if args.target == "live":
         from .bench_live import bench_live
 
@@ -1307,9 +1304,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     lb.add_argument("--decider", help="decider for the safety gate and check (default from config)")
     lb.add_argument("--stt", help="speech-to-text for the planner path")
-    lb.add_argument("--freefall", help="path to the native client (default app/build/freefall-client)")
-    lb.add_argument("--fixture", help="path to FixtureApp.app (default app/build/FixtureApp.app)")
-    lb.add_argument("--wav", help="request WAV (16-bit mono); default: generated with `say`")
+    lb.add_argument(
+        "--freefall",
+        help="path to the native client (default app/build/freefall-client, or on Windows freefall-windows.exe)",
+    )
+    lb.add_argument(
+        "--fixture",
+        help="path to FixtureApp.app on macOS, or freefall-fixture.exe on Windows (default under app/build or clients/target)",
+    )
+    lb.add_argument("--wav", help="request WAV (16-bit mono); default: `say` on macOS, a voiced tone on Windows")
     lb.add_argument("--timeout", type=float, default=40.0, help="seconds per run")
     lb.add_argument("--pause", type=float, default=2.0, help="seconds between runs")
     lb.add_argument("--out-dir", help="logs and results.json (default: a temp dir)")
