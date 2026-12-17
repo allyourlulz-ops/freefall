@@ -450,7 +450,6 @@ impl Capture for WinCapture {
         if self.exclude.is_empty() {
             return Vec::new();
         }
-        let list = self.refresh();
         let windows = probe::windows();
         winlist::excluded_bindings(&windows, &self.exclude, &probe::image_path)
     }
