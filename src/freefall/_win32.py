@@ -148,10 +148,13 @@ def current_user_sid() -> str | None:
         kernel32.CloseHandle(token)
 
 
-def _dacl_allows_only_trusted(dacl: int | None, trusted: set[str]) -> bool:
+def _dacl_allows_only_trusted(dacl: int | None, trusted: set[str], owner: str | None = None) -> bool:
     """True when no account outside `trusted` may write to the object itself.
     Entries marked inherit-only change only what a new child gets; a child's
-    own DACL shows them once they apply, and each CLI file is checked too."""
+    own DACL shows them once they apply, and each CLI file is checked too.
+    OWNER RIGHTS (S-1-3-4) stands for the object's owner, so it is the owner's
+    SID that decides; CREATOR OWNER (S-1-3-0) is only ever stored on a folder
+    for its future children, and those children are checked themselves."""
     if not dacl:
         return False
     try:
@@ -191,6 +194,8 @@ def _dacl_allows_only_trusted(dacl: int | None, trusted: set[str]) -> bool:
             flags = ctypes.c_uint32.from_address(ace.value + 8).value
             offset = 12 + (16 if flags & 1 else 0) + (16 if flags & 2 else 0)
             sid = _sid_string(ctypes, wintypes, advapi32, kernel32, ace.value + offset)
+        if sid in ("S-1-3-4", "S-1-3-0"):  # OWNER RIGHTS, CREATOR OWNER
+            sid = owner
         if sid is None or sid not in trusted:
             return False
     return True
@@ -230,7 +235,7 @@ def safe_owner(path) -> bool:
         sid = _sid_string(ctypes, wintypes, advapi32, kernel32, owner.value)
         if sid not in trusted:
             return False
-        return _dacl_allows_only_trusted(dacl.value, trusted)
+        return _dacl_allows_only_trusted(dacl.value, trusted, sid)
     finally:
         if sd.value:
             kernel32.LocalFree(sd)

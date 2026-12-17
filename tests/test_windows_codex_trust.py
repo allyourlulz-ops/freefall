@@ -34,9 +34,11 @@ def write(path: Path, text: str = "@echo off\n") -> Path:
     return path
 
 
-def test_windows_looks_for_the_shim_names_a_cli_is_installed_as(windows):
+def test_windows_looks_for_the_shim_names_a_cli_is_installed_as(windows, tmp_path):
     assert windows._names("codex") == ("codex.exe", "codex.cmd", "codex.bat", "codex.com")
-    assert chatgpt._names("codex") == ("codex",)  # this OS looks for the bare name
+    assert windows._is_executable(write(tmp_path / "codex.cmd"))
+    assert not windows._is_executable(write(tmp_path / "codex.js"))
+    assert not windows._is_executable(tmp_path / "missing.cmd")
 
 
 def test_windows_runs_a_cmd_shim_through_cmd_exe(windows, tmp_path, monkeypatch):
