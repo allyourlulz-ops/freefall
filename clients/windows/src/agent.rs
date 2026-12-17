@@ -14,6 +14,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use freefall_client_core::backend::Backends;
+use freefall_client_core::privacy::{CaptureScope, TargetBinding};
 use freefall_client_core::protocol::BrainEvent;
 use freefall_client_core::safety::UserEvent;
 use freefall_client_core::transport::WsTransport;
@@ -72,6 +73,9 @@ pub struct Status {
     /// Plain words about the brain in use: an external brain never gets the
     /// keys saved in the app (it keeps its own environment).
     pub brain_note: Option<String>,
+    /// The active scope and recipient: "Screen → OpenAI", "Private: Safari →
+    /// OpenAI", or while idle "Shared with OpenAI when you ask".
+    pub sharing: String,
 }
 
 impl Status {
@@ -91,6 +95,7 @@ impl Status {
                 error: None,
                 last_request: None,
                 brain_note: None,
+                sharing: String::new(),
             }
         } else {
             Status {
@@ -103,6 +108,7 @@ impl Status {
                 error: None,
                 last_request: None,
                 brain_note: None,
+                sharing: String::new(),
             }
         }
     }
@@ -127,11 +133,19 @@ impl Status {
     }
 
     pub fn menu_status(&self) -> String {
-        format!("Status: {}", one_line(&self.line, 80))
+        if self.sharing.is_empty() {
+            format!("Status: {}", one_line(&self.line, 80))
+        } else {
+            format!("Status: {} · {}", one_line(&self.line, 80), one_line(&self.sharing, 120))
+        }
     }
 
     pub fn tray_tip(&self) -> String {
-        format!("Freefall — {}", one_line(&self.line, 100))
+        if self.sharing.is_empty() {
+            format!("Freefall — {}", one_line(&self.line, 100))
+        } else {
+            format!("Freefall — {} · {}", one_line(&self.line, 100), one_line(&self.sharing, 100))
+        }
     }
 
     /// The status window and the Ask window's result area.
@@ -146,6 +160,9 @@ impl Status {
             },
             self.brain.label(),
         );
+        if !self.sharing.is_empty() {
+            out.push_str(&format!("Sharing: {}\n", one_line(&self.sharing, 300)));
+        }
         if let Some(note) = &self.brain_note {
             out.push_str(&format!("Note: {}\n", one_line(note, 500)));
         }
@@ -203,6 +220,9 @@ pub enum Command {
 
 pub type BackendsFactory = fn(bool) -> Result<Backends, String>;
 pub type BrainLauncher = fn(&BrainCommand) -> Result<Child, String>;
+/// Finds the running app instance for the Private app picker: the topmost
+/// visible window whose executable is that name (pid plus start time).
+pub type PickTarget = fn(&str) -> Option<TargetBinding>;
 /// Returns the user-input monitor's `drain` closure. It is created on the
 /// worker thread and moves into the session, which owns it.
 pub type MonitorFactory = fn() -> Result<Box<dyn FnMut() -> Vec<UserEvent>>, String>;
@@ -229,6 +249,7 @@ impl Worker {
         backends: BackendsFactory,
         launch: BrainLauncher,
         monitor: Option<MonitorFactory>,
+        pick: PickTarget,
     ) -> Worker {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (status_tx, status_rx) = mpsc::channel();
@@ -250,6 +271,7 @@ impl Worker {
                     backends,
                     launch,
                     monitor,
+                    pick,
                     demo,
                     settings,
                     keys,
@@ -388,6 +410,7 @@ struct Session {
     backends: BackendsFactory,
     launch: BrainLauncher,
     monitor: Option<MonitorFactory>,
+    pick: PickTarget,
     demo: bool,
     /// The provider, decider and speech to text picked in setup.
     settings: Settings,
@@ -445,6 +468,7 @@ impl Session {
     }
 
     fn publish(&mut self) {
+        self.status.sharing = self.settings.scope_title(self.status.phase == Phase::Running);
         if self.published.as_ref() != Some(&self.status) {
             let _ = self.tx.send(self.status.clone());
             self.published = Some(self.status.clone());
@@ -617,7 +641,14 @@ impl Session {
                 return false;
             }
         };
-        let cfg = ClientConfig::new(CLIENT_NAME);
+        let mut cfg = ClientConfig::new(CLIENT_NAME);
+        match self.scope() {
+            Ok(scope) => cfg.scope = scope,
+            Err(e) => {
+                self.set_error("Cannot share that app", e);
+                return false;
+            }
+        }
         let mut client = Client::new(cfg, transport, backends);
         if !self.demo
             && let Some(factory) = self.monitor
@@ -641,6 +672,22 @@ impl Session {
         }
         self.client = Some(client);
         true
+    }
+
+    /// The scope the settings pick: full screen on the chosen display, or
+    /// Private bound to the chosen app instance (fails closed when gone).
+    fn scope(&self) -> Result<CaptureScope, String> {
+        let display = self.settings.display.max(1);
+        let name = self.settings.private_app.trim();
+        if name.is_empty() {
+            return Ok(CaptureScope::FullScreen { display });
+        }
+        let binding = (self.pick)(name).ok_or_else(|| format!("no visible window of {name:?}; start it first"))?;
+        Ok(CaptureScope::Private {
+            display,
+            binding,
+            name: name.to_string(),
+        })
     }
 
     fn ensure_brain(&mut self) -> bool {
@@ -760,8 +807,17 @@ impl Session {
         // A fresh frame before every request: the brain needs one to plan on,
         // and the first request after Continue has not sent one yet.
         match client.capture_once() {
-            Ok(true) => {}
+            Ok(true) => {
+                if let Some(why) = client.capture_stopped().map(str::to_string) {
+                    self.set_error("Sharing stopped", why);
+                    return;
+                }
+            }
             Ok(false) => {
+                if let Some(why) = client.capture_stopped().map(str::to_string) {
+                    self.set_error("Sharing stopped", why);
+                    return;
+                }
                 self.set_error("No screen frame", "nothing was captured for this request".into());
                 return;
             }

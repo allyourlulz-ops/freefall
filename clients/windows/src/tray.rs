@@ -61,6 +61,12 @@ pub struct Settings {
     pub accepted: Option<Vec<String>>,
     /// The MCP tunnel address (wss://...), never the token.
     pub tunnel_url: String,
+    /// The display shared in full screen (`--display`); 1 = primary.
+    pub display: u32,
+    /// The app shared in Private mode (its executable name); empty = whole screen.
+    pub private_app: String,
+    /// Apps hidden from capture (executable names).
+    pub exclude: Vec<String>,
 }
 
 impl Default for Settings {
@@ -75,6 +81,9 @@ impl Default for Settings {
             voice: false,
             accepted: None,
             tunnel_url: String::new(),
+            display: 1,
+            private_app: String::new(),
+            exclude: Vec::new(),
         }
     }
 }
@@ -130,6 +139,13 @@ impl Settings {
     /// The key accounts among the brain's that hold a saved credential.
     pub fn key_accounts_saved(&self) -> Vec<String> {
         credentials::saved(&self.brain_key_accounts())
+    }
+
+    /// What the tray shows of the active scope and recipient: "Screen →
+    /// OpenAI", "Private: Safari → OpenAI", "Shared with … when you ask".
+    pub fn scope_title(&self, active: bool) -> String {
+        let private = (!self.private_app.trim().is_empty()).then_some(self.private_app.as_str());
+        sharing::menu_bar_title(private, &self.recipients(), active)
     }
 }
 
@@ -194,6 +210,27 @@ pub fn parse_settings(text: &str) -> Settings {
             "tunnel" if value.is_empty() || sharing::tunnel_url_issue(value).is_none() => {
                 s.tunnel_url = value.to_string();
             }
+            "display" => {
+                if let Ok(n) = value.parse::<u32>()
+                    && n >= 1
+                {
+                    s.display = n;
+                }
+            }
+            "private" => {
+                let v = value.trim();
+                if v.len() <= 200 && !v.chars().any(|c| c.is_control()) {
+                    s.private_app = if valid_spec(v) { v.to_string() } else { String::new() };
+                }
+            }
+            "exclude" => {
+                s.exclude = value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty() && n.len() <= 200 && valid_spec(n))
+                    .map(str::to_string)
+                    .collect();
+            }
             _ => {}
         }
     }
@@ -218,6 +255,15 @@ pub fn render_settings(s: &Settings) -> String {
     }
     if !s.tunnel_url.is_empty() {
         out.push_str(&format!("tunnel={}\n", s.tunnel_url));
+    }
+    if s.display != 1 {
+        out.push_str(&format!("display={}\n", s.display));
+    }
+    if !s.private_app.is_empty() {
+        out.push_str(&format!("private={}\n", s.private_app));
+    }
+    if !s.exclude.is_empty() {
+        out.push_str(&format!("exclude={}\n", s.exclude.join(",")));
     }
     out
 }
@@ -411,6 +457,9 @@ mod tests {
             voice: true,
             accepted: Some(vec!["Google".into(), "OpenAI".into()]),
             tunnel_url: "wss://abc.trycloudflare.com".into(),
+            display: 2,
+            private_app: "notepad".into(),
+            exclude: vec!["keepass".into()],
         };
         assert_eq!(parse_settings(&render_settings(&s)), s);
         assert_eq!(parse_settings("onboarded=yes\ndemo=0\n"), Settings::default());

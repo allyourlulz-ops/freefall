@@ -159,6 +159,23 @@ pub fn downscale(src: Bgra, max_width: u32) -> Bgra {
     }
 }
 
+/// Black out `hides` (rects in the frame's own pixels: the frame is the crop
+/// of `region`, global pixels): pixels inside each rect lose their colour.
+pub fn blacken(img: &mut Bgra, region: [f64; 4], hides: &[[f64; 4]]) {
+    for r in hides {
+        let local = [r[0] - region[0], r[1] - region[1], r[2], r[3]];
+        let Some([x, y, w, h]) = clamp_rect(local, img.width, img.height) else {
+            continue;
+        };
+        for row in y..y + h {
+            let start = (row as usize * img.width as usize + x as usize) * 4;
+            for px in img.data[start..start + w as usize * 4].chunks_exact_mut(4) {
+                px[..3].fill(0);
+            }
+        }
+    }
+}
+
 /// 24-bit BGR rows (GUID_WICPixelFormat24bppBGR), each padded to 4 bytes.
 /// Returns the stride and the buffer.
 pub fn to_bgr24(src: &Bgra) -> (u32, Vec<u8>) {

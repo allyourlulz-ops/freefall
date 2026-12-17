@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::backend::{Accessibility, AxAction, Backends, Capture, Frame, Input};
+use crate::backend::{Accessibility, AxAction, Backends, Capture, Change, Frame, Input};
 use crate::plan::{Held, PlannedEvent};
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};
@@ -71,6 +71,7 @@ impl Capture for FakeCapture {
             width: FIXTURE_SIZE[0],
             height: FIXTURE_SIZE[1],
             owner,
+            change: Change::Send(vec![]),
         })
     }
 }

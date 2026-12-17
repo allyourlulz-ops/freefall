@@ -60,9 +60,9 @@ pub fn find_target(name: &str) -> Result<TargetBinding, String> {
 
 /// Capture, UI Automation, input and the process probe. `target` is the
 /// bound instance in Private mode; None for full screen.
-pub fn backends(target: Option<TargetBinding>) -> Result<Backends, String> {
+pub fn backends(target: Option<TargetBinding>, exclude: Vec<String>) -> Result<Backends, String> {
     Ok(Backends {
-        capture: Box::new(capture::WinCapture::new(target)?),
+        capture: Box::new(capture::WinCapture::new(target, exclude)?),
         ax: Box::new(ax::WinAx::new()?),
         input: Box::new(input::WinInput::default()),
         probe: Box::new(probe::WinProbe),

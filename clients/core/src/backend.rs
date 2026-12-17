@@ -14,6 +14,24 @@ pub struct Frame {
     /// The process the pixels came from: Some(binding) for a Private-mode
     /// frame built only from that process's windows, None for full screen.
     pub owner: Option<TargetBinding>,
+    /// What the change gate says about this frame.
+    pub change: Change,
+}
+
+/// The change gate's verdict for one captured frame.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Change {
+    /// Send the frame: the changed region `[x, y, w, h]` in frame pixels
+    /// (`[]` = heartbeat, the same picture as the last frame).
+    Send(Vec<i64>),
+    /// Nothing changed and the heartbeat is not due: send nothing.
+    Quiet,
+}
+
+impl Default for Change {
+    fn default() -> Self {
+        Change::Send(Vec::new())
+    }
 }
 
 pub trait Capture {
@@ -22,9 +40,15 @@ pub trait Capture {
     fn display_bounds(&self, display: u32) -> Option<[f64; 4]>;
     /// Top-level windows with their owning process (for Private mode).
     fn windows(&self) -> Vec<WindowInfo>;
-    /// Capture what `plan` allows: its region, masked to `plan.keep` when set.
-    /// Windows: Windows.Graphics.Capture (per window in Private mode).
-    /// Linux: X11 per-window capture, or the ScreenCast portal on Wayland.
+    /// App instances hidden from capture (`--exclude-app NAME`, the
+    /// `exclude=` setting): never sent, even in a full-screen frame.
+    fn excluded(&self) -> Vec<TargetBinding> {
+        Vec::new()
+    }
+    /// Capture what `plan` allows: its region, masked to `plan.keep` when set
+    /// and blacked out where `plan.hide` says. Windows: Windows.Graphics.Capture
+    /// (per window in Private mode). Linux: X11 per-window capture, or the
+    /// ScreenCast portal on Wayland.
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String>;
 }
 

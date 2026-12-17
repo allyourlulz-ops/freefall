@@ -144,6 +144,53 @@ pub fn exe_matches(image_path: &str, name: &str) -> bool {
     !want.is_empty() && stem.eq_ignore_ascii_case(want)
 }
 
+/// App instances excluded from capture: the visible windows whose executable
+/// matches any name (`--exclude-app NAME`, the `exclude=` setting), as their
+/// owners (pid plus start time).
+pub fn excluded_bindings(
+    windows: &[(isize, WindowInfo)],
+    names: &[String],
+    image: &dyn Fn(u32) -> Option<String>,
+) -> Vec<TargetBinding> {
+    let mut out: Vec<TargetBinding> = Vec::new();
+    for (_, w) in windows {
+        if !w.on_screen {
+            continue;
+        }
+        if !out.contains(&w.owner) && image(w.owner.pid).is_some_and(|p| names.iter().any(|n| exe_matches(&p, n))) {
+            out.push(w.owner);
+        }
+    }
+    out
+}
+
+/// The apps the tray picker offers: each distinct executable name among the
+/// visible windows, with the binding of its topmost instance, in z-order.
+pub fn running_apps(
+    windows: &[(isize, WindowInfo)],
+    image: &dyn Fn(u32) -> Option<String>,
+) -> Vec<(String, TargetBinding)> {
+    let mut out: Vec<(String, TargetBinding)> = Vec::new();
+    for (_, w) in windows {
+        if !w.on_screen {
+            continue;
+        }
+        let Some(path) = image(w.owner.pid) else {
+            continue;
+        };
+        let file = path.rsplit(['\\', '/']).next().unwrap_or(&path);
+        let name = file
+            .strip_suffix(".exe")
+            .or_else(|| file.strip_suffix(".EXE"))
+            .unwrap_or(file)
+            .to_string();
+        if !name.is_empty() && !out.iter().any(|(n, b)| n.eq_ignore_ascii_case(&name) && *b == w.owner) && !out.iter().any(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+            out.push((name, w.owner));
+        }
+    }
+    out
+}
+
 /// Pick the app instance for `--private NAME`: the process of the topmost
 /// visible window whose executable matches. `image` answers the image path
 /// of a pid (QueryFullProcessImageNameW).

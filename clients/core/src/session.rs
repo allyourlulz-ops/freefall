@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::backend::{AxAction, Backends};
+use crate::backend::{AxAction, Backends, Change};
 use crate::lines::{self, Line};
 use crate::media::{self, MediaKind};
 use crate::plan::{self, Mapping};
@@ -114,6 +114,12 @@ impl<T: Transport> Client<T> {
         self.stopped
     }
 
+    /// Why sharing stopped (Private mode: the selected app is gone, changed
+    /// owner or was excluded), or None while it is fine.
+    pub fn capture_stopped(&self) -> Option<&str> {
+        self.guard.tripped()
+    }
+
     fn send(&mut self, kind: &str, data: &impl Serialize) -> Result<(), String> {
         self.ids += 1;
         let text = encode(kind, self.session.as_deref(), self.now(), self.ids, data);
@@ -138,13 +144,14 @@ impl<T: Transport> Client<T> {
         if target_app.is_some() {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
         }
-        // The brain uses the first display until the frame metadata arrives.
+        // The brain uses the first display until the frame metadata arrives:
+        // the picked display goes first.
         let mut displays = self.b.capture.displays();
-        if self.cfg.platform.as_deref() == Some("windows")
-            && let CaptureScope::Private { display, .. } = self.cfg.scope
-            && let Some(index) = displays.iter().position(|d| d.id == display)
-        {
-            displays[..=index].rotate_right(1);
+        if self.cfg.platform.as_deref() == Some("windows") {
+            let picked = self.cfg.scope.display();
+            if let Some(index) = displays.iter().position(|d| d.id == picked) {
+                displays[..=index].rotate_right(1);
+            }
         }
         let create = SessionCreate {
             client: self.cfg.client_name.clone(),
@@ -185,17 +192,38 @@ impl<T: Transport> Client<T> {
 
     /// Capture and send one frame if the scope allows it, then the target's
     /// element table (Private mode). Returns whether a frame was sent.
+    /// The chosen display is re-read before every frame: when it is gone
+    /// nothing is captured (never another display). In Private mode a target
+    /// with no on-screen window or an excluded target stops sharing for good.
     pub fn capture_once(&mut self) -> Result<bool, String> {
         if self.stopped || self.guard.tripped().is_some() {
             return Ok(false);
         }
         let display = self.cfg.scope.display();
-        let bounds = self.b.capture.display_bounds(display).ok_or("unknown display")?;
+        let Some(bounds) = self.b.capture.display_bounds(display) else {
+            self.log.push(format!("no frame: display {display} is gone"));
+            return Ok(false);
+        };
         let windows = self.b.capture.windows();
-        let plan = match privacy::plan_capture(&self.cfg.scope, bounds, &windows) {
+        let excluded = self.b.capture.excluded();
+        let plan = match privacy::plan_capture_excluding(&self.cfg.scope, bounds, &windows, &excluded) {
             Ok(p) => p,
+            Err(privacy::Refusal::ExcludedTarget) => {
+                self.guard.trip("the selected app is excluded from capture");
+                self.log.push("capture stopped: the selected app is excluded from capture".into());
+                return Ok(false);
+            }
             Err(why) => {
-                self.log.push(format!("no frame: {why:?}"));
+                if self.cfg.scope.binding().is_some() {
+                    let line = match why {
+                        privacy::Refusal::NoTargetWindow => "the selected app is no longer on screen",
+                        privacy::Refusal::ExcludedTarget => "the selected app is excluded from capture",
+                    };
+                    self.guard.trip(line);
+                    self.log.push(format!("capture stopped: {line}"));
+                } else {
+                    self.log.push(format!("no frame: {why:?}"));
+                }
                 return Ok(false);
             }
         };
@@ -205,6 +233,10 @@ impl<T: Transport> Client<T> {
                 .push(format!("capture stopped: {}", self.guard.tripped().unwrap_or("guard")));
             return Ok(false);
         }
+        let changed = match frame.change {
+            Change::Quiet => return Ok(false),
+            Change::Send(rect) => rect,
+        };
         self.seq += 1;
         let seq = self.seq;
         let size = [frame.width, frame.height];
@@ -217,7 +249,7 @@ impl<T: Transport> Client<T> {
             height: frame.height,
             display,
             scale: frame.width as f64 / plan.region[2],
-            changed_rect: None,
+            changed_rect: Some(changed),
             region: private.then_some(plan.region),
             windows: plan.windows,
         };

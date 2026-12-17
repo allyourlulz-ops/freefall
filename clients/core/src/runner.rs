@@ -25,6 +25,11 @@ pub struct Args {
     pub text: Option<String>,
     pub mode: Mode,
     pub private: Option<String>,
+    /// The display to share (`--display N`); None = the primary, or for
+    /// `--private` the display showing most of the app.
+    pub display: Option<u32>,
+    /// Apps hidden from capture (`--exclude-app NAME`, the executable name).
+    pub exclude: Vec<String>,
     pub fake: bool,
     pub seconds: u64,
 }
@@ -35,6 +40,8 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         text: None,
         mode: Mode::DryRun,
         private: None,
+        display: None,
+        exclude: Vec::new(),
         fake: false,
         seconds: 30,
     };
@@ -46,6 +53,20 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--text" => a.text = Some(value()?),
             "--mode" => a.mode = Mode::parse(&value()?).ok_or("mode is dry-run, background, guide or drive")?,
             "--private" => a.private = Some(value()?),
+            "--display" => {
+                let n: u32 = value()?.parse().map_err(|_| "display must be a number")?;
+                if n == 0 {
+                    return Err("display starts at 1".into());
+                }
+                a.display = Some(n);
+            }
+            "--exclude-app" => {
+                let name = value()?;
+                if name.trim().is_empty() || name.len() > 200 {
+                    return Err("--exclude-app needs an app name".into());
+                }
+                a.exclude.push(name.trim().to_string());
+            }
             "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
             "--fake" => a.fake = true,
             "--help" | "-h" => return Err(USAGE.into()),
@@ -70,7 +91,8 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
 }
 
 pub const USAGE: &str =
-    "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N]";
+    "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] \
+     [--display N] [--exclude-app NAME]... [--seconds N]";
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
@@ -167,9 +189,14 @@ pub fn run_with_output(
     }
     let mut cfg = ClientConfig::new(client_name);
     cfg.mode = a.mode;
+    cfg.scope = CaptureScope::FullScreen {
+        display: a.display.unwrap_or(1),
+    };
     if let Some(name) = &a.private {
         // Select once. Capture still checks the bound instance on every frame.
-        let display = if cfg.platform.as_deref() == Some("windows") {
+        let display = if let Some(picked) = a.display {
+            picked
+        } else if cfg.platform.as_deref() == Some("windows") {
             match backends.capture.displays().as_slice() {
                 [] => return Err("no display".into()),
                 [only] => only.id,
@@ -333,5 +360,10 @@ mod tests {
                 .as_deref(),
             Some("FixtureApp")
         );
+        let a = parse_args(&s(&["--display", "2", "--exclude-app", "1password", "--exclude-app", "keepass"])).unwrap();
+        assert_eq!(a.display, Some(2));
+        assert_eq!(a.exclude, s(&["1password", "keepass"]));
+        assert!(parse_args(&s(&["--display", "0"])).is_err());
+        assert!(parse_args(&s(&["--exclude-app", " "])).is_err());
     }
 }

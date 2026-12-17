@@ -299,6 +299,26 @@ Your voice stays on this PC.",
     format!("{base} {}", if recips.is_empty() { MEMORY_LOCAL } else { MEMORY_SENT })
 }
 
+/// The menu-bar line for Windows, as on macOS: "Screen → OpenAI", "Private:
+/// Safari → OpenAI", "Private: Safari → OpenAI, Google" while active; while
+/// idle "Shared with OpenAI when you ask"; with nobody "Stays on this PC".
+pub fn menu_bar_title(private: Option<&str>, recipients: &[String], active: bool) -> String {
+    let app = private.map(str::trim).filter(|s| !s.is_empty());
+    if recipients.is_empty() {
+        return match app {
+            Some(a) => format!("Private: only {a}, stays on this PC"),
+            None => "Stays on this PC".into(),
+        };
+    }
+    if !active {
+        return format!("Shared with {} when you ask", list_names(recipients));
+    }
+    match app {
+        Some(a) => format!("Private: {a} → {}", recipients.join(", ")),
+        None => format!("Screen → {}", recipients.join(", ")),
+    }
+}
+
 /// The extra line when the disclosure is shown again: who is new.
 pub fn new_recipients_line(new: &[String]) -> Option<String> {
     if new.is_empty() {

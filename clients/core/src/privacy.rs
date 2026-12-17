@@ -63,12 +63,16 @@ pub struct CapturePlan {
     pub keep: Option<Vec<[f64; 4]>>,
     /// Private mode: number of the target's windows in the frame.
     pub windows: Option<u32>,
+    /// Excluded apps: these rects (global points) are blacked out of the frame.
+    pub hide: Vec<[f64; 4]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
     /// Private mode and the target has no on-screen window: capture nothing.
     NoTargetWindow,
+    /// Private mode and the bound app is excluded: capture nothing.
+    ExcludedTarget,
 }
 
 pub const CROP_PADDING_PT: f64 = 8.0;
@@ -104,22 +108,36 @@ pub(crate) fn private_display(binding: TargetBinding, displays: &[DisplayInfo], 
     None
 }
 
-/// Decide what one frame may show.
-pub fn plan_capture(
+/// Decide what one frame may show, with apps excluded from capture.
+/// Excluded apps' windows are never in a full-screen frame: their rects are
+/// blacked out of the region. In Private mode an excluded target shares
+/// nothing, and an excluded window of the target is never kept.
+pub fn plan_capture_excluding(
     scope: &CaptureScope,
     display_bounds: [f64; 4],
     windows: &[WindowInfo],
+    excluded: &[TargetBinding],
 ) -> Result<CapturePlan, Refusal> {
+    let hidden = |w: &WindowInfo| excluded.contains(&w.owner);
     let binding = match scope {
         CaptureScope::FullScreen { .. } => {
+            let hide = windows
+                .iter()
+                .filter(|w| w.on_screen && hidden(w) && w.rect[2] > 0.0 && w.rect[3] > 0.0)
+                .filter_map(|w| intersect(w.rect, display_bounds))
+                .collect();
             return Ok(CapturePlan {
                 region: display_bounds,
                 keep: None,
                 windows: None,
+                hide,
             });
         }
         CaptureScope::Private { binding, .. } => *binding,
     };
+    if excluded.contains(&binding) {
+        return Err(Refusal::ExcludedTarget);
+    }
     let mine: Vec<[f64; 4]> = windows
         .iter()
         .filter(|w| w.owner == binding && w.on_screen && w.rect[2] > 0.0 && w.rect[3] > 0.0)
@@ -138,11 +156,26 @@ pub fn plan_capture(
     let p = CROP_PADDING_PT;
     let region = intersect([x1 - p, y1 - p, x2 - x1 + 2.0 * p, y2 - y1 + 2.0 * p], display_bounds)
         .ok_or(Refusal::NoTargetWindow)?;
+    let hide = windows
+        .iter()
+        .filter(|w| w.on_screen && hidden(w) && w.owner != binding && w.rect[2] > 0.0 && w.rect[3] > 0.0)
+        .filter_map(|w| intersect(w.rect, region))
+        .collect();
     Ok(CapturePlan {
         region,
         windows: Some(mine.len() as u32),
         keep: Some(mine),
+        hide,
     })
+}
+
+/// Decide what one frame may show (no apps excluded).
+pub fn plan_capture(
+    scope: &CaptureScope,
+    display_bounds: [f64; 4],
+    windows: &[WindowInfo],
+) -> Result<CapturePlan, Refusal> {
+    plan_capture_excluding(scope, display_bounds, windows, &[])
 }
 
 /// Answers whether a pid is still the same process.
@@ -168,6 +201,12 @@ impl FrameGuard {
     }
     pub fn tripped(&self) -> Option<&str> {
         self.tripped.as_deref()
+    }
+    /// Stop capture for the rest of the session, with this reason.
+    pub fn trip(&mut self, why: &str) {
+        if self.tripped.is_none() {
+            self.tripped = Some(why.to_string());
+        }
     }
     /// `owner` is the process the capture backend says the frame came from.
     pub fn allow(&mut self, owner: Option<TargetBinding>, probe: &dyn ProcessProbe) -> bool {
@@ -320,9 +359,33 @@ mod tests {
             CapturePlan {
                 region: [0.0, 0.0, 1920.0, 1080.0],
                 keep: None,
-                windows: None
+                windows: None,
+                hide: Vec::new()
             }
         );
+    }
+
+    #[test]
+    fn excluded_apps_are_blacked_out_and_never_shared_in_private_mode() {
+        let win = |owner, rect, on_screen| WindowInfo { owner, rect, on_screen };
+        let windows = [
+            win(OTHER, [100.0, 100.0, 400.0, 300.0], true),
+            win(APP, [50.0, 50.0, 200.0, 100.0], true),
+        ];
+        let plan = plan_capture_excluding(
+            &CaptureScope::FullScreen { display: 1 },
+            [0.0, 0.0, 1024.0, 768.0],
+            &windows,
+            &[OTHER],
+        )
+        .unwrap();
+        assert_eq!(plan.region, [0.0, 0.0, 1024.0, 768.0]);
+        assert_eq!(plan.hide, vec![[100.0, 100.0, 400.0, 300.0]]);
+        assert_eq!(
+            plan_capture_excluding(&private(), [0.0, 0.0, 1920.0, 1080.0], &windows, &[APP]),
+            Err(Refusal::ExcludedTarget)
+        );
+        assert_eq!(plan_capture_excluding(&private(), [0.0, 0.0, 1920.0, 1080.0], &windows, &[OTHER]).unwrap().keep.unwrap().len(), 1);
     }
 
     #[test]

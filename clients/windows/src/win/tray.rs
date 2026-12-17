@@ -22,6 +22,7 @@ thread_local! {
 }
 
 use freefall_client_core::backend::Backends;
+use freefall_client_core::privacy::TargetBinding;
 use freefall_client_core::fakes;
 use freefall_client_core::safety::UserEvent;
 use windows::Win32::Foundation::{
@@ -165,6 +166,7 @@ fn run_app() -> i32 {
     // Keys come from the Windows Credential Manager and reach only the brain
     // this app starts, in its environment.
     let keys = crate::credentials::keys(&settings);
+    set_capture(&settings);
     let worker = Worker::start(
         initial,
         settings.clone(),
@@ -174,6 +176,7 @@ fn run_app() -> i32 {
         backends,
         launch,
         Some(monitor),
+        pick_target,
     );
     let app = Rc::new(RefCell::new(TrayApp::new(worker, settings, paths.settings.clone())));
     let tray = match app.borrow_mut().create_tray(&app) {
@@ -273,8 +276,35 @@ fn backends(demo: bool) -> Result<Backends, String> {
         Ok(fakes::backends(None).0)
     } else {
         super::init()?;
-        super::backends(None)
+        let (target, exclude) = capture_settings();
+        super::backends(target, exclude)
     }
+}
+
+/// The bound app instance (Private mode) and excluded apps, as `backends`
+/// reads them: set from the settings before a session starts.
+static CAPTURE: std::sync::Mutex<(Option<TargetBinding>, Vec<String>)> =
+    std::sync::Mutex::new((None, Vec::new()));
+
+fn capture_settings() -> (Option<TargetBinding>, Vec<String>) {
+    CAPTURE.lock().map(|g| g.clone()).unwrap_or_default()
+}
+
+fn set_capture(settings: &crate::tray::Settings) {
+    let name = settings.private_app.trim();
+    let target = if name.is_empty() {
+        None
+    } else {
+        crate::win::find_target(name).ok()
+    };
+    if let Ok(mut g) = CAPTURE.lock() {
+        *g = (target, settings.exclude.clone());
+    }
+}
+
+/// The Private app picker's lookup: the app's topmost visible window.
+fn pick_target(name: &str) -> Option<TargetBinding> {
+    crate::win::find_target(name).ok()
 }
 
 fn launch(cmd: &tray::BrainCommand) -> Result<std::process::Child, String> {
