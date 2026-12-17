@@ -588,13 +588,13 @@ struct OutBuffer {
     header: Box<WAVEHDR>,
 }
 
-struct Player {
+pub(super) struct Player {
     handle: HWAVEOUT,
     buffers: VecDeque<Box<OutBuffer>>,
 }
 
 impl Player {
-    fn open() -> Result<Player, String> {
+    pub(super) fn open() -> Result<Player, String> {
         let format = WAVEFORMATEX {
             wFormatTag: WAVE_FORMAT_PCM as u16,
             nChannels: 1,
@@ -617,7 +617,7 @@ impl Player {
     }
 
     /// Queue one PCM16 chunk for playback; false when nothing was queued.
-    fn push(&mut self, pcm: &[u8]) -> bool {
+    pub(super) fn push(&mut self, pcm: &[u8]) -> bool {
         let even = pcm.len() - pcm.len() % 2;
         if even == 0 {
             return false;

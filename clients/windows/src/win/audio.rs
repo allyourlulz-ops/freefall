@@ -12,7 +12,7 @@
 use std::mem::size_of;
 use std::ptr::null_mut;
 
-use freefall_client_core::backend::AudioInput;
+use freefall_client_core::backend::{AudioInput, AudioOutput};
 use freefall_client_core::voice::AudioStartError;
 use windows::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
 use windows::Win32::Media::Audio::{
@@ -264,6 +264,10 @@ impl WinAudioInput {
 }
 
 impl AudioInput for WinAudioInput {
+    fn available(&self) -> bool {
+        true
+    }
+
     fn devices(&self) -> Vec<String> {
         input_devices()
     }
@@ -386,5 +390,38 @@ impl AudioInput for WinAudioInput {
 impl Drop for WinAudioInput {
     fn drop(&mut self) {
         let _ = self.close();
+    }
+}
+
+/// The live model's voice: PCM16 24 kHz mono chunks (media kind 3) played
+/// through WinMM waveOut as they stream in. `stop` drops queued voice
+/// (barge-in, Live off, Esc twice, a stop).
+#[derive(Default)]
+pub struct WinAudioOutput {
+    player: Option<super::speech::Player>,
+}
+
+impl AudioOutput for WinAudioOutput {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn write(&mut self, pcm: &[u8]) -> Result<(), String> {
+        if self.player.is_none() {
+            self.player = Some(super::speech::Player::open()?);
+        }
+        match self.player.as_mut() {
+            Some(player) if player.push(pcm) => Ok(()),
+            _ => {
+                self.player = None;
+                Err("waveOutWrite".into())
+            }
+        }
+    }
+
+    fn stop(&mut self) {
+        if let Some(player) = self.player.take() {
+            drop(player); // waveOutReset drops whatever is still queued
+        }
     }
 }

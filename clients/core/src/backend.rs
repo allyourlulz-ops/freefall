@@ -196,8 +196,13 @@ impl Speech for NoSpeech {}
 
 /// Push-to-talk microphone capture: PCM16 24 kHz mono chunks, the same
 /// format the brain transcribes. Opening the microphone only happens
-/// while the user holds the talk key.
+/// while the user holds the talk key, or continuously while Live is on.
 pub trait AudioInput {
+    /// Whether this client can capture a microphone at all (`live` in
+    /// session.create).
+    fn available(&self) -> bool {
+        false
+    }
     /// Input devices this OS lists, never opening one (`microphone` choice).
     fn devices(&self) -> Vec<String> {
         Vec::new()
@@ -226,6 +231,25 @@ pub trait AudioInput {
 pub struct NoAudio;
 
 impl AudioInput for NoAudio {}
+
+/// The live model's voice: raw PCM16 24 kHz mono chunks (media kind 3)
+/// played as they stream in. `stop` drops whatever is still queued (barge-in,
+/// Live off, Esc, the talk key).
+pub trait AudioOutput {
+    fn available(&self) -> bool {
+        false
+    }
+    fn write(&mut self, _pcm: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+    fn stop(&mut self) {}
+}
+
+/// A client without live voice playback (the Linux preview): voice-out
+/// frames are dropped.
+pub struct NoAudioOutput;
+
+impl AudioOutput for NoAudioOutput {}
 
 /// The clipboard: `copy X Y W H` puts the brain's picture on it, and the
 /// answer card's Copy puts the answer's text on it.
@@ -349,4 +373,5 @@ pub struct Backends {
     pub overlay: Box<dyn Overlay>,
     pub speech: Box<dyn Speech>,
     pub audio: Box<dyn AudioInput>,
+    pub audio_out: Box<dyn AudioOutput>,
 }

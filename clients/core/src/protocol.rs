@@ -90,9 +90,10 @@ pub const BRAIN_TO_CLIENT: [&str; 15] = [
 
 /// Capabilities this client implements: reading the tree (`ax.query`),
 /// element tables on a bound target (`ax.elements`), drawings on the
-/// overlay (`draw`), and spoken replies (`voice.out`, when the client can
-/// speak). `live` comes later.
-pub const CAPABILITIES: [&str; 4] = ["ax.query", "ax.elements", "draw", "voice.out"];
+/// overlay (`draw`), spoken replies (`voice.out`, when the client can
+/// speak), and always-on Live voice and screen sessions (`live`, when the
+/// client can capture audio and play the live model's voice).
+pub const CAPABILITIES: [&str; 5] = ["ax.query", "ax.elements", "draw", "voice.out", "live"];
 /// Lets the drawing layer into the frames the model sees (FullScreen capture
 /// only, with drawings visible).
 pub const CAP_DRAW_VISIBLE: &str = "draw.visible";
@@ -444,6 +445,49 @@ pub struct TaskUpdated {
     pub title: String,
 }
 
+/// Start an always-on live session (voice + screen). `provider` names a
+/// live backend (`gemini-live:gemini-4-live`, `openai-realtime:gpt-realtime-2.1`,
+/// or `fake:fixture` for offline benches). `speak` plays the live model's
+/// voice: spoken replies are opt-in, anything but true keeps it silent.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct LiveStart {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speak: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct LiveState {
+    pub on: bool,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub fps: Option<f64>,
+    #[serde(default)]
+    pub audio_rate: Option<u32>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct LiveTranscript {
+    /// "user" or "agent".
+    pub role: String,
+    pub text: String,
+    #[serde(default, rename = "final")]
+    pub is_final: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct LiveActivity {
+    /// "user" or "agent".
+    pub who: String,
+    pub active: bool,
+    #[serde(default)]
+    pub interrupted: Option<bool>,
+}
+
 /// A decoded brain event. Events this skeleton does not act on stay `Other`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BrainEvent {
@@ -455,6 +499,9 @@ pub enum BrainEvent {
     Error(ErrorEvent),
     AxQuery(AxQuery),
     TaskUpdated(TaskUpdated),
+    LiveState(LiveState),
+    LiveTranscript(LiveTranscript),
+    LiveActivity(LiveActivity),
     Other(String),
 }
 
@@ -473,6 +520,9 @@ impl BrainEvent {
             ev::ERROR => BrainEvent::Error(data(&env)?),
             ev::AX_QUERY => BrainEvent::AxQuery(data(&env)?),
             ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),
+            ev::LIVE_STATE => BrainEvent::LiveState(data(&env)?),
+            ev::LIVE_TRANSCRIPT => BrainEvent::LiveTranscript(data(&env)?),
+            ev::LIVE_ACTIVITY => BrainEvent::LiveActivity(data(&env)?),
             other if BRAIN_TO_CLIENT.contains(&other) => BrainEvent::Other(other.to_string()),
             other => return Err(format!("unknown event {other}")),
         })

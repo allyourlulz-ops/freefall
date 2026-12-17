@@ -102,6 +102,10 @@ pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 
 const KEEP_FRAMES: usize = 16;
 const KEEP_TABLES: usize = 8;
+/// How often screen frames go to the Live model while it is on.
+const LIVE_FRAME_S: f64 = 0.25;
+/// The last live transcripts kept for the tray and tests.
+const KEEP_LIVE_LINES: usize = 40;
 
 /// One element table the brain was sent: its elements in the pixels of the
 /// frame `seq` (size `frame`), for the bound `target`. Draw lines with `#N`
@@ -160,6 +164,22 @@ pub struct Client<T: Transport> {
     /// A voice problem the tray status has not shown yet (silence, a busy
     /// microphone, a missing key, a missing model, ...).
     voice_note: Option<String>,
+    /// Live: requested or on. While on, the microphone streams continuously
+    /// (no `input.audio.end`) and changed screen frames go to the model.
+    live: bool,
+    /// The brain confirmed the live session (`live.state` on).
+    live_on: bool,
+    /// The provider spec this live session asked for.
+    live_provider: String,
+    /// The live preview line: "Starting", "gemini-4-live · 1 fps", or the
+    /// brain's error. None when Live is off.
+    live_detail: Option<String>,
+    /// Why the brain ended the live session (`live.state` on=false error).
+    live_error: Option<String>,
+    /// When the last live screen frame was sent.
+    live_frame_at: Option<Instant>,
+    /// User and agent transcripts from the live model (newest last).
+    pub live_transcripts: Vec<LiveTranscript>,
 }
 
 impl<T: Transport> Client<T> {
@@ -201,6 +221,13 @@ impl<T: Transport> Client<T> {
             talking: false,
             audio_seq: 0,
             voice_note: None,
+            live: false,
+            live_on: false,
+            live_provider: String::new(),
+            live_detail: None,
+            live_error: None,
+            live_frame_at: None,
+            live_transcripts: Vec::new(),
         }
     }
 
@@ -245,6 +272,9 @@ impl<T: Transport> Client<T> {
         capabilities.push(CAPABILITIES[2].to_string()); // drawings on the overlay
         if self.b.speech.available() {
             capabilities.push(CAPABILITIES[3].to_string()); // spoken replies
+        }
+        if self.b.audio.available() && self.b.audio_out.available() {
+            capabilities.push(CAPABILITIES[4].to_string()); // Live voice and screen
         }
         if self.cfg.drawings_visible && matches!(self.cfg.scope, CaptureScope::FullScreen { .. }) {
             // The drawing layer reaches the model's frames (full screen only,
@@ -419,6 +449,166 @@ impl<T: Transport> Client<T> {
         self.voice_note.take()
     }
 
+    /// Live is requested or on: the microphone is open and screen frames go
+    /// to the live model.
+    pub fn live(&self) -> bool {
+        self.live
+    }
+
+    /// The brain confirmed the live session (`live.state` on).
+    pub fn live_on(&self) -> bool {
+        self.live_on
+    }
+
+    /// The live preview line: "Starting", "<model> · <fps> fps", or why the
+    /// live session ended early. None while Live is off.
+    pub fn live_detail(&self) -> Option<&str> {
+        self.live_detail.as_deref()
+    }
+
+    /// Why the brain ended Live (`live.state on=false` with an error), or
+    /// None. Cleared by the next Live start or stop.
+    pub fn live_error(&self) -> Option<&str> {
+        self.live_error.as_deref()
+    }
+
+    /// Start the always-on live session. The microphone opens first: when it
+    /// cannot, nothing is sent and the caller gets the reason. On success
+    /// `live.start` carries the provider and whether the live model's voice
+    /// is played (spoken replies are opt-in). Audio then streams
+    /// continuously (media kind 2, no `input.audio.end`) and changed screen
+    /// frames go up until `stop_live` or the brain ends it.
+    pub fn start_live(&mut self, provider: &str) -> Result<(), String> {
+        if self.live {
+            return Ok(());
+        }
+        if self.stopped {
+            return Err("the session is stopped".into());
+        }
+        let spec = provider.trim();
+        if spec.is_empty() {
+            return Err("invalid live provider".into());
+        }
+        let device = Some(self.cfg.microphone.trim().to_string()).filter(|d| !d.is_empty());
+        if let Err(e) = self.b.audio.start(device.as_deref()) {
+            let line = e.line().to_string();
+            self.live = false;
+            self.live_on = false;
+            self.live_detail = None;
+            self.live_error = None;
+            self.log.push(format!("live microphone: {line}"));
+            self.voice_note = Some(line.clone());
+            self.companion.mic_level = 0.0;
+            self.companion.state = CompanionState::Error;
+            self.companion.label = line.clone();
+            self.refresh_overlay();
+            return Err(line);
+        }
+        self.live = true;
+        self.live_on = false;
+        self.live_provider = spec.to_string();
+        self.live_detail = Some("Starting".into());
+        self.live_error = None;
+        self.live_frame_at = None;
+        self.voice_note = None;
+        self.companion.mic_level = 0.0;
+        self.companion.state = CompanionState::Listening;
+        self.companion.label = "Listening".into();
+        self.refresh_overlay();
+        let start = LiveStart {
+            provider: Some(spec.to_string()),
+            speak: Some(self.cfg.voice),
+        };
+        if let Err(e) = self.send(ev::LIVE_START, &start) {
+            self.close_live();
+            self.live = false;
+            self.live_detail = None;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Stop Live (the tray toggle, a stop, or Esc twice): `live.stop` goes to
+    /// the brain when asked, the microphone closes and queued voice is
+    /// dropped. The brain's own `live.state on=false` ends it without a
+    /// reply.
+    pub fn stop_live(&mut self, notify: bool) {
+        let active = self.live || self.live_on || self.b.audio.running();
+        if notify && active {
+            let _ = self.send(ev::LIVE_STOP, &json!({}));
+        }
+        self.close_live();
+        self.live = false;
+        self.live_on = false;
+        self.live_detail = None;
+        self.live_error = None;
+    }
+
+    /// Close the microphone and live voice playback, and show the companion
+    /// idle unless a task is working.
+    fn close_live(&mut self) {
+        if self.b.audio.running() {
+            let _ = self.b.audio.stop();
+        }
+        self.b.audio_out.stop();
+        self.companion.mic_level = 0.0;
+        if self.companion.state == CompanionState::Listening {
+            self.companion.state = CompanionState::Idle;
+            self.companion.label.clear();
+        }
+        self.refresh_overlay();
+    }
+
+    /// While Live is on: stream microphone chunks (media kind 2, never
+    /// `input.audio.end`) and changed screen frames to the live model. A
+    /// microphone failure part way closes Live, tells the brain
+    /// (`live.stop`) and leaves the reason in `voice_note`; typed Ask keeps
+    /// working.
+    pub fn poll_live(&mut self) -> Result<(), String> {
+        if !self.live {
+            return Ok(());
+        }
+        match self.b.audio.poll() {
+            Ok(chunks) => {
+                for chunk in chunks {
+                    if let Err(e) = self.send_audio_chunk(&chunk) {
+                        self.close_live();
+                        self.live = false;
+                        self.live_on = false;
+                        self.live_detail = None;
+                        return Err(e);
+                    }
+                }
+            }
+            Err(e) => {
+                let _ = self.send(ev::LIVE_STOP, &json!({}));
+                let line = e.line().to_string();
+                self.close_live();
+                self.live = false;
+                self.live_on = false;
+                self.live_detail = None;
+                self.live_error = None;
+                self.log.push(format!("live microphone: {line}"));
+                self.voice_note = Some(line.clone());
+                self.companion.state = CompanionState::Error;
+                self.companion.label = line;
+                self.refresh_overlay();
+                return Ok(());
+            }
+        }
+        let due = self
+            .live_frame_at
+            .is_none_or(|t| t.elapsed().as_secs_f64() >= LIVE_FRAME_S);
+        if due {
+            self.live_frame_at = Some(Instant::now());
+            if let Err(e) = self.capture_once() {
+                // The live session stays up: the next frame may work.
+                self.log.push(format!("live capture: {e}"));
+            }
+        }
+        Ok(())
+    }
+
     /// Speak one line now, whatever the spoken-replies setting: the setup
     /// page's "Play a test reply". Blank text is ignored.
     pub fn test_voice(&mut self, text: &str) {
@@ -579,8 +769,22 @@ impl<T: Transport> Client<T> {
         self.expire_overlay();
         self.poll_overlay()?;
         let text = match self.t.recv(timeout)? {
-            None | Some(Incoming::Binary(_)) => {
+            None => {
                 // The overlay keeps animating between messages.
+                self.refresh_overlay();
+                return Ok(None);
+            }
+            Some(Incoming::Binary(frame)) => {
+                // The live model's voice (media kind 3): played only while
+                // Live is on and spoken replies were asked for.
+                if let Ok((MediaKind::VoiceOut, _, _, payload)) = media::decode(&frame)
+                    && self.live
+                    && self.cfg.voice
+                    && !payload.is_empty()
+                    && let Err(e) = self.b.audio_out.write(payload)
+                {
+                    self.log.push(format!("live voice: {e}"));
+                }
                 self.refresh_overlay();
                 return Ok(None);
             }
@@ -746,6 +950,62 @@ impl<T: Transport> Client<T> {
                 }
             }
             BrainEvent::Other(_) => {}
+            BrainEvent::LiveState(l) => {
+                if l.on {
+                    let provider = l.provider.clone().unwrap_or_else(|| self.live_provider.clone());
+                    let fps = l.fps.unwrap_or(1.0).round() as i64;
+                    self.live = true;
+                    self.live_on = true;
+                    self.live_detail = Some(format!(
+                        "{} · {fps} fps",
+                        provider.rsplit(':').next().unwrap_or(&provider)
+                    ));
+                    self.live_error = None;
+                    if !self.b.audio.running() {
+                        // The brain has a live session we did not open the
+                        // microphone for: open it now, or end the session.
+                        let device = Some(self.cfg.microphone.trim().to_string()).filter(|d| !d.is_empty());
+                        if let Err(e) = self.b.audio.start(device.as_deref()) {
+                            let line = e.line().to_string();
+                            let _ = self.send(ev::LIVE_STOP, &json!({}));
+                            self.close_live();
+                            self.live = false;
+                            self.live_on = false;
+                            self.live_detail = None;
+                            self.voice_note = Some(line);
+                        }
+                    }
+                    if self.live {
+                        self.companion.state = CompanionState::Listening;
+                        self.companion.label = "Listening".into();
+                    }
+                } else {
+                    self.close_live();
+                    self.live = false;
+                    self.live_on = false;
+                    self.live_detail = None;
+                    self.live_error = l.error.clone();
+                }
+                self.refresh_overlay();
+            }
+            BrainEvent::LiveTranscript(t) => {
+                self.live_transcripts.push(t.clone());
+                if self.live_transcripts.len() > KEEP_LIVE_LINES {
+                    let drop = self.live_transcripts.len() - KEEP_LIVE_LINES;
+                    self.live_transcripts.drain(..drop);
+                }
+            }
+            BrainEvent::LiveActivity(a) => {
+                if a.interrupted == Some(true) {
+                    // Barge-in: drop the live model's queued voice at once.
+                    self.b.audio_out.stop();
+                }
+                if a.who == "user" && a.active && self.live {
+                    self.companion.state = CompanionState::Listening;
+                    self.companion.label = "Listening".into();
+                    self.refresh_overlay();
+                }
+            }
         }
         Ok(())
     }
@@ -1388,6 +1648,9 @@ impl<T: Transport> Client<T> {
                 self.stopped = true;
                 self.b.speech.stop();
                 self.stop_talk();
+                // Esc twice ends Live too: the microphone closes and queued
+                // live voice is dropped.
+                self.stop_live(false);
                 // A confirmation still waiting is denied: never left unanswered.
                 if self.pending.is_some() {
                     self.answer_confirm(false)?;
@@ -1521,6 +1784,10 @@ impl<T: Transport> Drop for Client<T> {
             self.talking = false;
             let _ = self.b.audio.stop();
         }
+        if self.b.audio.running() {
+            let _ = self.b.audio.stop();
+        }
+        self.b.audio_out.stop();
         let _ = self.release_input();
     }
 }

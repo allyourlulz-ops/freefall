@@ -81,5 +81,6 @@ pub fn backends(target: Option<TargetBinding>, exclude: Vec<String>) -> Result<B
         overlay: Box::new(overlay::WinOverlay::default()),
         speech: Box::new(speech::WinSpeech::new()),
         audio: Box::new(audio::WinAudioInput::default()),
+        audio_out: Box::new(audio::WinAudioOutput::default()),
     })
 }

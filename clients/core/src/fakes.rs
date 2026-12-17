@@ -7,8 +7,8 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use crate::backend::{
-    Accessibility, AudioInput, AxAction, Backends, Capture, Change, Clipboard, Desktop, Frame, Input, OpenKind,
-    Overlay, OverlayEvent, OverlayView, Speech,
+    Accessibility, AudioInput, AudioOutput, AxAction, Backends, Capture, Change, Clipboard, Desktop, Frame, Input,
+    OpenKind, Overlay, OverlayEvent, OverlayView, Speech,
 };
 use crate::plan::{Held, PlannedEvent, PointerSpeed};
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
@@ -338,6 +338,8 @@ impl FakeSpeech {
 /// device each start opened with, and a switch to refuse `start`.
 #[derive(Default)]
 pub struct FakeAudioInput {
+    /// Whether the client reports a microphone (`live` capability).
+    pub available: Rc<RefCell<bool>>,
     pub devices: Rc<RefCell<Vec<String>>>,
     /// Chunks `poll` hands out.
     pub chunks: Rc<RefCell<VecDeque<Vec<u8>>>>,
@@ -346,11 +348,25 @@ pub struct FakeAudioInput {
     pub running: Rc<RefCell<bool>>,
     /// The error `start` returns instead of opening the microphone.
     pub fail: Rc<RefCell<Option<AudioStartError>>>,
+    /// The error `poll` returns part way through capture.
+    pub poll_fail: Rc<RefCell<Option<AudioStartError>>>,
     /// The last chunks `stop` hands back.
     pub tail: Rc<RefCell<Vec<Vec<u8>>>>,
 }
 
+impl FakeAudioInput {
+    pub fn new() -> Self {
+        FakeAudioInput {
+            available: Rc::new(RefCell::new(true)),
+            ..Default::default()
+        }
+    }
+}
+
 impl AudioInput for FakeAudioInput {
+    fn available(&self) -> bool {
+        *self.available.borrow()
+    }
     fn devices(&self) -> Vec<String> {
         self.devices.borrow().clone()
     }
@@ -363,6 +379,9 @@ impl AudioInput for FakeAudioInput {
         Ok(())
     }
     fn poll(&mut self) -> Result<Vec<Vec<u8>>, AudioStartError> {
+        if let Some(e) = *self.poll_fail.borrow() {
+            return Err(e);
+        }
         if let Some(e) = *self.fail.borrow() {
             return Err(e);
         }
@@ -370,10 +389,48 @@ impl AudioInput for FakeAudioInput {
     }
     fn stop(&mut self) -> Vec<Vec<u8>> {
         *self.running.borrow_mut() = false;
-        std::mem::take(&mut *self.tail.borrow_mut())
+        std::mem::take(&mut *self.tail.borrow())
     }
     fn running(&self) -> bool {
         *self.running.borrow()
+    }
+}
+
+/// A fake live voice player: every chunk written, every flush, and a switch
+/// to refuse playback.
+#[derive(Default)]
+pub struct FakeAudioOutput {
+    /// Whether the client reports live voice playback (`live` capability).
+    pub available: Rc<RefCell<bool>>,
+    pub played: Rc<RefCell<Vec<Vec<u8>>>>,
+    pub stops: Rc<RefCell<u32>>,
+    pub fail: Rc<RefCell<bool>>,
+}
+
+impl FakeAudioOutput {
+    pub fn new() -> Self {
+        FakeAudioOutput {
+            available: Rc::new(RefCell::new(true)),
+            ..Default::default()
+        }
+    }
+}
+
+impl AudioOutput for FakeAudioOutput {
+    fn available(&self) -> bool {
+        *self.available.borrow()
+    }
+    fn write(&mut self, pcm: &[u8]) -> Result<(), String> {
+        if *self.fail.borrow() {
+            return Err("audio output: refused".into());
+        }
+        if !pcm.is_empty() {
+            self.played.borrow_mut().push(pcm.to_vec());
+        }
+        Ok(())
+    }
+    fn stop(&mut self) {
+        *self.stops.borrow_mut() += 1;
     }
 }
 
@@ -413,7 +470,13 @@ pub struct FakeHandles {
     pub audio_started: Rc<RefCell<Option<Option<String>>>>,
     pub audio_running: Rc<RefCell<bool>>,
     pub audio_fail: Rc<RefCell<Option<AudioStartError>>>,
+    pub audio_poll_fail: Rc<RefCell<Option<AudioStartError>>>,
     pub audio_tail: Rc<RefCell<Vec<Vec<u8>>>>,
+    pub audio_available: Rc<RefCell<bool>>,
+    pub audio_out_played: Rc<RefCell<Vec<Vec<u8>>>>,
+    pub audio_out_stops: Rc<RefCell<u32>>,
+    pub audio_out_fail: Rc<RefCell<bool>>,
+    pub audio_out_available: Rc<RefCell<bool>>,
 }
 
 /// Fake backends. `target` makes the fake capture report frames from that
@@ -436,7 +499,8 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
     let clipboard = FakeClipboard::default();
     let overlay = FakeOverlay::default();
     let speech = FakeSpeech::new();
-    let audio = FakeAudioInput::default();
+    let audio = FakeAudioInput::new();
+    let audio_out = FakeAudioOutput::new();
     let handles = FakeHandles {
         grabs: capture.grabs.clone(),
         tree: ax.tree.clone(),
@@ -472,7 +536,13 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         audio_started: audio.started.clone(),
         audio_running: audio.running.clone(),
         audio_fail: audio.fail.clone(),
+        audio_poll_fail: audio.poll_fail.clone(),
         audio_tail: audio.tail.clone(),
+        audio_available: audio.available.clone(),
+        audio_out_played: audio_out.played.clone(),
+        audio_out_stops: audio_out.stops.clone(),
+        audio_out_fail: audio_out.fail.clone(),
+        audio_out_available: audio_out.available.clone(),
     };
     (
         Backends {
@@ -485,6 +555,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
             overlay: Box::new(overlay),
             speech: Box::new(speech),
             audio: Box::new(audio),
+            audio_out: Box::new(audio_out),
         },
         handles,
     )

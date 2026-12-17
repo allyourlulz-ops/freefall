@@ -53,6 +53,20 @@ impl Brain {
     fn idle(&mut self) -> bool {
         self.0.recv(Duration::from_millis(20)).unwrap().is_none()
     }
+    /// A binary media frame from the brain (the live model's voice: kind 3).
+    fn media(&mut self, kind: u8, pcm: &[u8]) {
+        let frame = media::encode(
+            match kind {
+                1 => media::MediaKind::ScreenFrame,
+                2 => media::MediaKind::AudioIn,
+                _ => media::MediaKind::VoiceOut,
+            },
+            1.0,
+            1,
+            pcm,
+        );
+        self.0.send_binary(frame).unwrap();
+    }
 }
 
 fn session(mode: Mode, private: bool) -> (Client<MemTransport>, Brain, FakeHandles) {
@@ -968,19 +982,19 @@ fn draw_capabilities_follow_full_screen_and_drawings_visibility() {
     let (_, _, _, create) = session_with(ClientConfig::new("freefall-test/0.1"), false);
     assert_eq!(
         create["capabilities"],
-        json!(["ax.query", "draw", "voice.out", "draw.visible"])
+        json!(["ax.query", "draw", "voice.out", "live", "draw.visible"])
     );
     // Private mode never lets the drawing layer into the frames.
     let (_, _, _, create) = session_with(ClientConfig::new("freefall-test/0.1"), true);
     assert_eq!(
         create["capabilities"],
-        json!(["ax.query", "ax.elements", "draw", "voice.out"])
+        json!(["ax.query", "ax.elements", "draw", "voice.out", "live"])
     );
     // Drawings hidden from the model: draw, but no draw.visible.
     let mut cfg = ClientConfig::new("freefall-test/0.1");
     cfg.drawings_visible = false;
     let (_, _, _, create) = session_with(cfg, false);
-    assert_eq!(create["capabilities"], json!(["ax.query", "draw", "voice.out"]));
+    assert_eq!(create["capabilities"], json!(["ax.query", "draw", "voice.out", "live"]));
     // A client that cannot speak (the Linux preview) never claims voice.out.
     let (client_end, brain_end) = mem_pair();
     let (backends, handles) = fakes::backends(None);
@@ -990,7 +1004,7 @@ fn draw_capabilities_follow_full_screen_and_drawings_visibility() {
     let mut c = Client::new(ClientConfig::new("freefall-test/0.1"), client_end, backends);
     c.start(Duration::from_secs(1)).unwrap();
     let create = brain.expect("session.create");
-    assert_eq!(create["capabilities"], json!(["ax.query", "draw", "draw.visible"]));
+    assert_eq!(create["capabilities"], json!(["ax.query", "draw", "live", "draw.visible"]));
 }
 
 #[test]
@@ -1001,7 +1015,7 @@ fn guide_draws_and_points_with_zero_posted_input() {
     let (mut c, mut brain, h, create) = session_with(cfg, false);
     assert_eq!(
         create["capabilities"],
-        json!(["ax.query", "draw", "voice.out", "draw.visible"])
+        json!(["ax.query", "draw", "voice.out", "live", "draw.visible"])
     );
     assert!(c.capture_once().unwrap());
     brain.expect("media");
@@ -1587,4 +1601,155 @@ fn a_stopped_session_ignores_the_talk_key_and_stops_release_audio() {
     assert!(!c.talking() && !*h.audio_running.borrow());
     c.poll_talk(false).unwrap();
     assert!(brain.idle());
+}
+
+#[test]
+fn live_streams_the_microphone_and_plays_voice_only_when_asked() {
+    let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    h.audio_chunks.borrow_mut().push_back(vec![0x00, 0x40]);
+    c.start_live("fake:fixture").unwrap();
+    assert_eq!(
+        brain.expect("live.start"),
+        json!({"provider": "fake:fixture", "speak": false})
+    );
+    assert!(c.live() && !c.live_on() && *h.audio_running.borrow());
+    assert_eq!(c.live_detail(), Some("Starting"));
+    c.poll_live().unwrap();
+    assert_eq!(brain.expect("media"), json!({"kind": 2, "seq": 1, "len": 2}));
+    assert!(brain.idle(), "live audio never ends the input");
+    brain.say(
+        "live.state",
+        json!({"on": true, "provider": "fake:fixture", "fps": 1.0, "audio_rate": 24000}),
+    );
+    c.pump(T).unwrap();
+    assert!(c.live_on());
+    assert_eq!(c.live_detail(), Some("fixture · 1 fps"));
+    brain.say(
+        "live.transcript",
+        json!({"role": "user", "text": "search for Jev", "final": true}),
+    );
+    c.pump(T).unwrap();
+    assert_eq!(c.live_transcripts.len(), 1);
+    assert_eq!(c.live_transcripts[0].text, "search for Jev");
+    // Spoken replies are off: the live model's voice is dropped.
+    brain.media(3, &[1, 2, 3, 4]);
+    c.pump(T).unwrap();
+    assert!(h.audio_out_played.borrow().is_empty());
+    c.stop_live(true);
+    assert_eq!(brain.expect("live.stop"), json!({}));
+    assert!(!c.live() && !c.live_on() && !*h.audio_running.borrow());
+    assert_eq!(c.live_detail(), None);
+
+    // Spoken replies on: the live model's voice plays, barge-in drops it.
+    let (client_end, brain_end) = mem_pair();
+    let (backends, h) = fakes::backends(None);
+    let mut cfg = ClientConfig::new("freefall-windows/0.1");
+    cfg.voice = true;
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_2", "brain": "freefall/0.2"}));
+    let mut c = Client::new(cfg, client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    brain.expect("session.create");
+    c.start_live("openai-realtime:gpt-realtime-2.1").unwrap();
+    assert_eq!(
+        brain.expect("live.start"),
+        json!({"provider": "openai-realtime:gpt-realtime-2.1", "speak": true})
+    );
+    brain.say(
+        "live.state",
+        json!({"on": true, "provider": "openai-realtime:gpt-realtime-2.1", "fps": 0.5}),
+    );
+    c.pump(T).unwrap();
+    assert_eq!(c.live_detail(), Some("gpt-realtime-2.1 · 1 fps"));
+    brain.media(3, &[0x10, 0x00, 0x20, 0x00]);
+    c.pump(T).unwrap();
+    assert_eq!(h.audio_out_played.borrow().as_slice(), &[vec![0x10, 0x00, 0x20, 0x00]]);
+    brain.say("live.activity", json!({"who": "agent", "active": false, "interrupted": true}));
+    c.pump(T).unwrap();
+    assert!(*h.audio_out_stops.borrow() >= 1);
+    c.stop_live(true);
+    assert_eq!(brain.expect("live.stop"), json!({}));
+    assert!(!*h.audio_running.borrow());
+}
+
+#[test]
+fn live_turns_off_and_closes_the_microphone_when_the_microphone_fails() {
+    let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    *h.audio_fail.borrow_mut() = Some(AudioStartError::NoMicrophone);
+    let err = c.start_live("gemini-live:gemini-4-live").unwrap_err();
+    assert!(err.contains("No microphone"), "{err}");
+    assert!(!c.live() && !*h.audio_running.borrow());
+    assert!(brain.idle(), "nothing was sent to the brain");
+    assert!(c.take_voice_note().unwrap().contains("No microphone"));
+    // Typed Ask keeps working.
+    c.send_text("type hi").unwrap();
+    assert_eq!(brain.expect("input.text.append"), json!({"text": "type hi"}));
+
+    // The microphone fails part way: Live ends, the brain hears live.stop
+    // and the microphone closes.
+    *h.audio_fail.borrow_mut() = None;
+    c.start_live("gemini-live:gemini-4-live").unwrap();
+    assert_eq!(brain.expect("live.start")["provider"], json!("gemini-live:gemini-4-live"));
+    *h.audio_poll_fail.borrow_mut() = Some(AudioStartError::Unavailable);
+    c.poll_live().unwrap();
+    assert_eq!(brain.expect("live.stop"), json!({}));
+    assert!(!c.live() && !c.live_on() && !*h.audio_running.borrow());
+    assert!(c.take_voice_note().unwrap().contains("Microphone unavailable"));
+    c.send_text("type again").unwrap();
+    assert_eq!(brain.expect("input.text.append"), json!({"text": "type again"}));
+
+    // The brain refuses to start Live (no key): Live turns off, the
+    // microphone closes and the reason is kept for the tray.
+    *h.audio_poll_fail.borrow_mut() = None;
+    c.start_live("gemini-live:gemini-4-live").unwrap();
+    brain.expect("live.start");
+    brain.say(
+        "live.state",
+        json!({"on": false, "provider": "gemini-live:gemini-4-live", "error": "no Gemini API key"}),
+    );
+    c.pump(T).unwrap();
+    assert!(!c.live() && !c.live_on() && !*h.audio_running.borrow());
+    assert_eq!(c.live_error(), Some("no Gemini API key"));
+    assert_eq!(c.live_detail(), None);
+    // Toggling Live on again retries with a fresh live.start.
+    c.start_live("gemini-live:gemini-4-live").unwrap();
+    assert!(c.live() && c.live_error().is_none());
+    assert_eq!(brain.expect("live.start")["provider"], json!("gemini-live:gemini-4-live"));
+    c.stop_live(true);
+    brain.expect("live.stop");
+}
+
+#[test]
+fn live_opens_the_microphone_when_the_brain_reports_it_on() {
+    let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    brain.say(
+        "live.state",
+        json!({"on": true, "provider": "gemini-live:gemini-4-live", "fps": 1.0}),
+    );
+    c.pump(T).unwrap();
+    assert!(c.live() && c.live_on() && *h.audio_running.borrow());
+    assert_eq!(c.live_detail(), Some("gemini-4-live · 1 fps"));
+    // If the microphone cannot open then, the session is ended at once.
+    brain.say("live.state", json!({"on": false}));
+    c.pump(T).unwrap();
+    assert!(!c.live() && !*h.audio_running.borrow());
+    *h.audio_fail.borrow_mut() = Some(AudioStartError::Permission);
+    brain.say("live.state", json!({"on": true, "provider": "gemini-live:gemini-4-live"}));
+    c.pump(T).unwrap();
+    assert_eq!(brain.expect("live.stop"), json!({}));
+    assert!(!c.live() && !*h.audio_running.borrow());
+    assert!(c.take_voice_note().unwrap().contains("Microphone permission"));
+}
+
+#[test]
+fn a_client_without_audio_never_claims_live() {
+    let (client_end, brain_end) = mem_pair();
+    let (backends, handles) = fakes::backends(None);
+    *handles.audio_available.borrow_mut() = false;
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    let mut c = Client::new(ClientConfig::new("freefall-test/0.1"), client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    let create = brain.expect("session.create");
+    assert!(!create["capabilities"].as_array().unwrap().contains(&json!("live")));
 }

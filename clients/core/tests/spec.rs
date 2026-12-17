@@ -166,6 +166,55 @@ fn client_payloads_fit_the_spec() {
     keys_fit(&s, "InputAudioEnd", &InputAudioEnd { pointer: None });
     keys_fit(
         &s,
+        "LiveStart",
+        &LiveStart {
+            provider: Some("fake:fixture".into()),
+            speak: Some(false),
+        },
+    );
+    keys_fit(&s, "LiveStart", &LiveStart::default());
+    keys_fit(
+        &s,
+        "LiveState",
+        &LiveState {
+            on: true,
+            provider: Some("gemini-live:gemini-4-live".into()),
+            fps: Some(1.0),
+            audio_rate: Some(24000),
+            error: None,
+        },
+    );
+    keys_fit(
+        &s,
+        "LiveState",
+        &LiveState {
+            on: false,
+            provider: Some("gemini-live:gemini-4-live".into()),
+            fps: None,
+            audio_rate: None,
+            error: Some("no Gemini API key".into()),
+        },
+    );
+    keys_fit(
+        &s,
+        "LiveTranscript",
+        &LiveTranscript {
+            role: "user".into(),
+            text: "search for Jev".into(),
+            is_final: Some(true),
+        },
+    );
+    keys_fit(
+        &s,
+        "LiveActivity",
+        &LiveActivity {
+            who: "agent".into(),
+            active: false,
+            interrupted: Some(true),
+        },
+    );
+    keys_fit(
+        &s,
         "DrawEvent",
         &DrawEvent {
             kind: "cleared".into(),
