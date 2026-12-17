@@ -651,10 +651,8 @@ fn geometry(spec: &mut DrawSpec, nums: &[i64]) -> Result<(), String> {
                     return Err(needs(DrawShape::Erase).into());
                 }
             }
-            DrawShape::Answer => {
-                if n != 0 && n != 2 {
-                    return Err(needs(DrawShape::Answer).into());
-                }
+            DrawShape::Answer if n != 0 && n != 2 => {
+                return Err(needs(DrawShape::Answer).into());
             }
             _ => {}
         }
@@ -670,10 +668,8 @@ fn geometry(spec: &mut DrawSpec, nums: &[i64]) -> Result<(), String> {
                 return Err("circle needs a positive R".into());
             }
         }
-        DrawShape::Line | DrawShape::Arrow => {
-            if nums[0] == nums[2] && nums[1] == nums[3] {
-                return Err(format!("{verb} needs two different points"));
-            }
+        DrawShape::Line | DrawShape::Arrow if nums[0] == nums[2] && nums[1] == nums[3] => {
+            return Err(format!("{verb} needs two different points"));
         }
         _ => {}
     }
@@ -1211,7 +1207,7 @@ impl Color {
 
 /// The default colour of a drawing: the Freefall canopy orange.
 pub const DEFAULT_COLOR: Color = Color {
-    r: 255.0 / 255.0,
+    r: 1.0,
     g: 0x62 as f64 / 255.0,
     b: 0x33 as f64 / 255.0,
     a: 1.0,
@@ -1945,7 +1941,7 @@ fn distance_to_rect(p: [f64; 2], r: &Rect) -> f64 {
 }
 
 /// The display holding `p`, else the nearest one (None when there is none).
-pub fn display_for<'a>(p: [f64; 2], displays: &'a [DisplayInfo]) -> Option<&'a DisplayInfo> {
+pub fn display_for(p: [f64; 2], displays: &[DisplayInfo]) -> Option<&DisplayInfo> {
     displays.iter().find(|d| display_bounds(d).contains(p)).or_else(|| {
         displays
             .iter()
