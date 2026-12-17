@@ -149,6 +149,9 @@ def current_user_sid() -> str | None:
 
 
 def _dacl_allows_only_trusted(dacl: int | None, trusted: set[str]) -> bool:
+    """True when no account outside `trusted` may write to the object itself.
+    Entries marked inherit-only change only what a new child gets; a child's
+    own DACL shows them once they apply, and each CLI file is checked too."""
     if not dacl:
         return False
     try:
@@ -174,6 +177,9 @@ def _dacl_allows_only_trusted(dacl: int | None, trusted: set[str]) -> bool:
             return False
         ace_type = ctypes.c_uint8.from_address(ace.value).value
         if ace_type not in (0, 5):  # ACCESS_ALLOWED_ACE_TYPE, ACCESS_ALLOWED_OBJECT_ACE_TYPE
+            continue
+        ace_flags = ctypes.c_uint8.from_address(ace.value + 1).value
+        if ace_flags & 0x08:  # INHERIT_ONLY_ACE: not this object
             continue
         mask = ctypes.c_uint32.from_address(ace.value + 4).value
         if not mask & _WRITE_BITS:

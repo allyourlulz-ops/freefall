@@ -17,7 +17,10 @@ def test_msi_uses_literal_checkout_paths(tmp_path, checkout):
     root = tmp_path / checkout
     script = root / SCRIPT
     script.parent.mkdir(parents=True)
-    shutil.copyfile(Path(__file__).resolve().parents[1] / SCRIPT, script)
+    source = Path(__file__).resolve().parents[1] / SCRIPT
+    shutil.copyfile(source, script)
+    # The script copies the tray's typeface and its licence next to the exe.
+    shutil.copytree(source.parent / "fonts", script.parent / "fonts")
     exe = root / "clients/target/release/freefall-windows.exe"
     exe.parent.mkdir(parents=True)
     exe.write_bytes(b"fixture")
