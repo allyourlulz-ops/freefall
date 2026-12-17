@@ -363,8 +363,10 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
     setError('')
   }
 
+  // Back is always fine; the disclosure tab can be read at any time, and the
+  // steps past it open once the disclosure is accepted.
   const goTab = (index: number) => {
-    if (index <= page || (index >= 2 && covered)) {
+    if (index <= page || index === 1 || (index >= 2 && covered)) {
       setError('')
       setPage(index)
     }
