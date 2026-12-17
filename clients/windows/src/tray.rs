@@ -203,10 +203,16 @@ pub fn live_for_app(spec: Option<&str>) -> String {
     }
 }
 
-/// The catalog entry for `spec`, if its vendor is one the app offers.
+/// The catalog entry for `spec`, if its vendor is one the app offers
+/// (the short aliases `gemini`, `openai` and `realtime` included).
 pub fn live_provider_named(spec: &str) -> Option<&'static LiveProvider> {
     let (vendor, _) = sharing::split_spec(spec);
-    LIVE_PROVIDERS.iter().find(|p| p.vendor == vendor)
+    let canonical = match vendor.as_str() {
+        "gemini" => "gemini-live",
+        "openai" | "realtime" => "openai-realtime",
+        _ => vendor.as_str(),
+    };
+    LIVE_PROVIDERS.iter().find(|p| p.vendor == canonical)
 }
 
 /// The key account a live provider spec needs; None for the offline fake.
