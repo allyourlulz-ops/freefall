@@ -12,7 +12,9 @@
   acceptance and asks again for a new recipient), the Permissions and Voice
   tabs (hold-to-talk keys, microphone picker, on-device speech models and
   spoken replies off by default, then turned on for a test reply and off
-  again) and the no-key/no-network Demo, opens typed Ask, Status, Stop and Retry,
+  again), the Live preview (Gemini Live and OpenAI Realtime providers, its
+  switch, the microphone and sharing state, turned on, off and on again)
+  and the no-key/no-network Demo, opens typed Ask, Status, Stop and Retry,
   checks the tray's sharing scope line, one instance per user and that Quit
   stops the brain the app started.
   Then starts a separate brain, checks the app uses it without owning it, keeps
@@ -239,6 +241,17 @@ function Test-PageButton([string] $Kind, [string] $Text, [string] $State) {
   if ($got -ne $State) { throw "button '$Text' in the $Kind page is '$got', expected '$State'" }
 }
 
+function Test-LiveToggle {
+  $js = '(() => { const b = document.querySelector(''button[aria-label="Live mode"]''); if (!b) return ''missing''; return (b.getAttribute(''aria-checked'') === ''true'' ? ''on'' : ''off'') + (b.disabled ? ''-disabled'' : ''-enabled''); })()'
+  return [string](Get-JsValueRetry "ask" $js)
+}
+
+function Click-LiveToggle {
+  $js = '(() => { const b = document.querySelector(''button[aria-label="Live mode"]''); if (!b) return ''missing''; if (b.disabled) return ''disabled''; b.click(); return ''clicked''; })()'
+  $got = [string](Get-JsValueRetry "ask" $js)
+  if ($got -ne "clicked") { throw "the Live switch could not be clicked in the Ask page (got '$got')" }
+}
+
 function Click-Disclosure {
   $js = '(() => { const b = document.querySelector(''button[role="checkbox"]''); if (!b) return ''missing''; b.click(); return ''clicked''; })()'
   $got = [string](Get-JsValueRetry "onboarding" $js)
@@ -427,7 +440,8 @@ try {
   if ($voice -notlike "*Off by default*") { throw "spoken replies are not off by default: $voice" }
   foreach ($needle in @("Hold to talk", "Ctrl+Space", "Ctrl+Shift+Space", "Microphone", "System default",
                         "Speech to text", "Parakeet v3", "Recommended", "670 MB", "Whisper Small",
-                        "Whisper Turbo", "Whisper on this PC", "Cloud")) {
+                        "Whisper Turbo", "Whisper on this PC", "Cloud", "Gemini Live", "OpenAI Realtime",
+                        "Streams your voice and screen")) {
     if ($voice -notlike "*$needle*") { throw "the Voice page is missing: $needle" }
   }
   if ($voice -like "*Play a test reply*") { throw "the test reply is offered while spoken replies are off" }
@@ -501,6 +515,34 @@ try {
   if ($demoText -notlike "*Brain: started by Freefall*") { throw "Demo brain is not owned: $demoText" }
   if ($demoText -notlike "*Status: Done*") { throw "Demo did not finish: $demoText" }
   if ($demoText -notlike "*Sharing: Stays on this PC*") { throw "Demo lost its sharing scope: $demoText" }
+  if ($demoText -notlike "*Microphone: off*") { throw "Demo lost the microphone state: $demoText" }
+
+  Write-Host "  Live preview: visible mic and sharing, turn on, off and on again"
+  $liveOff = Get-TextWhen "ask" "Talk while it watches and acts" 20
+  if ($liveOff -notlike "*Live*") { throw "Ask is missing the Live preview row: $liveOff" }
+  if ((Test-LiveToggle) -ne "off-enabled") { throw "the Live switch is $(Test-LiveToggle) before turning it on" }
+  Click-LiveToggle
+  $liveOn = Wait-Until {
+    $t = Get-PageText "ask"
+    if ($t -like "*Mic on*" -and $t -like "*fixture*1 fps*" -and $t -like "*Microphone: on (Live)*") { $t } else { $null }
+  } "Live to show its microphone on" 40
+  if ($liveOn -notlike "*Sharing: Stays on this PC*") { throw "Live lost the sharing state: $liveOn" }
+  Click-LiveToggle
+  $liveStopped = Wait-Until {
+    $t = Get-PageText "ask"
+    if ($t -like "*Talk while it watches and acts*" -and $t -notlike "*Mic on*" -and $t -like "*Microphone: off*") { $t } else { $null }
+  } "Live to turn off and close the microphone" 30
+  if ((Test-LiveToggle) -ne "off-enabled") { throw "the Live switch is $(Test-LiveToggle) after turning it off" }
+  Click-LiveToggle
+  $liveAgain = Wait-Until {
+    $t = Get-PageText "ask"
+    if ($t -like "*Mic on*" -and $t -like "*fixture*1 fps*" -and $t -like "*Microphone: on (Live)*") { $t } else { $null }
+  } "Live to reconnect" 40
+  Click-LiveToggle
+  Wait-Until {
+    $t = Get-PageText "ask"
+    if ($t -like "*Talk while it watches and acts*" -and $t -notlike "*Mic on*" -and $t -like "*Microphone: off*") { $true } else { $false }
+  } "Live to turn off again" 30 | Out-Null
 
   Post-TrayCommand 1002
   $statusWin = Wait-Window "Freefall status"

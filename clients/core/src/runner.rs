@@ -441,7 +441,7 @@ mod tests {
         assert!(parse_args(&s(&["--exclude-app", " "])).is_err());
         let a = parse_args(&s(&["--stay", "--fps", "4", "--seconds", "12"])).unwrap();
         assert!(a.stay && a.fps == 4.0 && a.seconds == 12);
-        assert!(!parse_args(&s(&["--fps", "0"])).is_err());
+        assert!(parse_args(&s(&["--fps", "0"])).is_err());
         assert!(parse_args(&s(&["--fps", "31"])).is_err());
         assert!(parse_args(&s(&["--fps", "slow"])).is_err());
     }

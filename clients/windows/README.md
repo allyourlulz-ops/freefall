@@ -300,11 +300,57 @@ page posts `speech` (action `status`, `install` or `remove`, with `model`),
 client can speak, and `input.audio.end` carries the release `pointer`
 (protocol v1).
 
+### Live: voice and screen
+
+Live keeps one realtime multimodal model connected: while it is on the
+microphone streams continuously to it as PCM16 24 kHz (media kind 2, never
+`input.audio.end`) and changed screen frames go up about four times a second
+(media kind 1). `live.start` names the supported provider
+(`gemini-live:gemini-4-live`, `gemini:...`, `openai-realtime:gpt-realtime-2.1`,
+`realtime:...`, `openai:...`; demo uses the scripted `fake:fixture`) and
+whether the live model's voice is played (it follows **Also speak replies**).
+`live.state` reports whether it is on, its provider and fps, or why it failed;
+`live.transcript` and `live.activity` update the preview, and a barge-in drops
+queued voice (media kind 3, played by `WinAudioOutput` through WinMM waveOut).
+
+The Ask and Status windows show a **Live** switch row with the **Mic on** pill
+(the microphone open) and **Sharing: ...** (naming the Live model's company
+while Live is on); the tray menu has **Live** too, and the status line,
+summary and tooltip include it. Turning Live on while **Voice stays on this
+PC** is refused (`whisper-local` or an on-device speech model,
+`voice::voice_stays_local`) and the switch is disabled in the page; the Live
+model's company must be accepted in the disclosure first (Set up… > What is
+sent names it on a later run). Turning Live off sends `live.stop`, closes the
+microphone and drops queued voice. A microphone that cannot open or fails part
+way closes Live with its reason (`Microphone unavailable...`) and typed Ask
+keeps working; a lost brain connection turns Live off and closes the
+microphone. Turning Live on again starts a fresh live session, and a settings
+or scope reconnect keeps Live on when it was on. `session.create` lists `live`
+in `capabilities` when the client can capture audio and play voice
+(`CAPABILITIES[4]`).
+
+`freefall bench live` runs on Windows too, through the Windows fixture
+(`freefall-fixture.exe`: a Name field and a **Press me** button) and the
+headless `freefall-windows.exe --stay`. Each run opens a fresh fixture, the
+headless client in Background mode bound to it (`--private freefall-fixture`),
+the in-process brain and a scripted WAV request; success is the fixture's own
+`pressed name=Jev` line, never the brain's transcript. The report
+(`results.json`, summary and table) has the same success rate, median/p95
+latencies, first-action frame split and cost columns as macOS. For the
+offline scripted bench use `--planner fake:fixture --live-provider
+fake:windows-fixture`; Windows has no overlay companion, so `--clients
+headless` lists just that one client (the `overlay` name runs the same
+headless client). `--freefall` and `--fixture` override the binaries, which
+are found under `clients/target/release`, `clients/target/debug` or PATH.
+Build them with `cargo build -p freefall-windows --bin freefall-windows --bin
+freefall-fixture`.
+
 ### Models, keys and sharing
 
 `settings.ini` holds `onboarded=1`, `demo=1`, the picked `provider`, `model`,
 `decider`, `stt`, `voice` (spoken replies, off by default), `talk_key`,
-`microphone`, `voice_engine`, `voice_name`, `accepted` (who
+`microphone`, `voice_engine`, `voice_name`, `live_provider` (a supported
+realtime provider; `gemini-live:gemini-4-live` by default), `accepted` (who
 the user agreed to), the MCP `tunnel` address, the shared `display` (1 = the
 primary monitor, written only when it is not 1), the `private` app name,
 the comma-separated `exclude` list of apps hidden from capture, the input
@@ -330,9 +376,10 @@ The first run sends the page the first-run text plus the setup catalog
 (`firstRun` and `onboarding`: providers, decider choices, saved key names, the
 disclosure, the settings so far, the displays (`displays`), the running
 apps (`apps`) and the voice catalog (`talk_key`, `talk_keys`, `microphone`,
-`microphones`, `voice_engine`, `voice_name`, `voices`, `cloud_voices` and
-`speech`)). The page posts `check` with its choices;
-the app runs the brain's `freefall setup --json` in the background (agent
+`microphones`, `voice_engine`, `voice_name`, `voices`, `cloud_voices`,
+`speech`, `live_provider` and `live_providers`)). The page posts `check` with
+its choices; the page also posts `live` (`on`) from the Ask and Status Live
+switch. The app runs the brain's `freefall setup --json` in the background (agent
 categories, a trusted cloudflared, permissions and the tunnel check, no key in
 its arguments) and posts `checks` (or `checksError`) for that selection. The
 page can post `saveKey` and `forgetKey`; the app answers `keySaved`, never a

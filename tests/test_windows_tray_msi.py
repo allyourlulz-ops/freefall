@@ -549,6 +549,141 @@ def test_windows_voice_push_to_talk_spoken_replies_and_speech_models():
         assert needle in readme, needle
 
 
+def test_windows_live_voice_screen_benchmark_and_tray_preview():
+    protocol = (ROOT / "clients/core/src/protocol.rs").read_text(encoding="utf-8")
+    for needle in [
+        'pub const CAPABILITIES: [&str; 5]',
+        '"live"',
+        "pub struct LiveStart",
+        "pub struct LiveState",
+        "pub struct LiveTranscript",
+        "pub struct LiveActivity",
+        "BrainEvent::LiveState",
+        "BrainEvent::LiveTranscript",
+        "BrainEvent::LiveActivity",
+    ]:
+        assert needle in protocol, needle
+    core = (ROOT / "clients/core/src/session.rs").read_text(encoding="utf-8")
+    for needle in [
+        'CAPABILITIES[4]',
+        "pub fn start_live",
+        "pub fn stop_live",
+        "pub fn poll_live",
+        "LIVE_FRAME_S",
+        "ev::LIVE_START",
+        "ev::LIVE_STOP",
+        "MediaKind::VoiceOut",
+        "live_transcripts",
+        "live microphone:",
+        "live capture",
+    ]:
+        assert needle in core, needle
+    backend = (ROOT / "clients/core/src/backend.rs").read_text(encoding="utf-8")
+    for needle in [
+        "pub trait AudioOutput",
+        "pub struct NoAudioOutput",
+        "pub audio_out",
+        "fn available(&self) -> bool",
+    ]:
+        assert needle in backend, needle
+    audio = (ROOT / "clients/windows/src/win/audio.rs").read_text(encoding="utf-8")
+    for needle in ["pub struct WinAudioOutput", "impl AudioOutput for WinAudioOutput", "waveOut"]:
+        assert needle in audio, needle
+    agent = (ROOT / "clients/windows/src/agent.rs").read_text(encoding="utf-8")
+    for needle in [
+        "Command::Live",
+        "fn sync_live",
+        "fn start_live_now",
+        "fn stop_live_now",
+        "fn live_consent_missing",
+        "pub fn live(&self, on: bool)",
+        "Voice stays on this PC: Live is off",
+        "Accept the disclosure for",
+        "Microphone: on (Live)",
+        "Microphone: off",
+        "pub live: bool",
+        "pub live_detail",
+        "pub live_error",
+        "pub live_note",
+        "pub voice_stays_local",
+        "fn live_is_refused_while_local_speech_is_selected",
+        "fn live_refuses_a_company_the_disclosure_does_not_cover",
+    ]:
+        assert needle in agent, needle
+    tray = (ROOT / "clients/windows/src/tray.rs").read_text(encoding="utf-8")
+    for needle in [
+        "pub const LIVE_DEFAULT",
+        'pub const LIVE_PROVIDERS: [LiveProvider; 2]',
+        '"Gemini Live"',
+        '"OpenAI Realtime"',
+        "LIVE_VENDORS",
+        "pub fn live_for_app",
+        "pub fn live_provider_named",
+        "pub fn live_key",
+        "pub live_provider",
+        "pub fn live_spec",
+        "pub fn voice_stays_local",
+        "pub fn recipients_for",
+        "pub fn scope_title_for",
+        "pub fn brain_key_accounts",
+        "fn live_provider_is_supported_and_named_only_when_live",
+    ]:
+        assert needle in tray, needle
+    win_tray = (ROOT / "clients/windows/src/win/tray.rs").read_text(encoding="utf-8")
+    for needle in ["CMD_LIVE", 'live" if kind != Kind::Onboarding', "worker.live", "live_provider"]:
+        assert needle in win_tray, needle
+    web = (ROOT / "clients/windows/src/win/web.rs").read_text(encoding="utf-8")
+    for needle in ['"live"', "live_detail", "live_note", "mic_open", "voice_stays_local", "live_providers"]:
+        assert needle in web, needle
+    ui = (ROOT / "clients/windows/ui/src/app.tsx").read_text(encoding="utf-8")
+    for needle in [
+        "DEFAULT_LIVE_PROVIDERS",
+        "function LiveToggle",
+        'aria-label="Live mode"',
+        "post({ type: 'live', on: !live })",
+        "Mic on",
+        "Sharing:",
+        "Gemini Live",
+        "OpenAI Realtime",
+        "setLiveProvider",
+        "Voice stays on this PC: Live is off",
+        "live_provider: liveProvider",
+    ]:
+        assert needle in ui, needle
+    fake = (ROOT / "src/freefall/live/fake.py").read_text(encoding="utf-8")
+    for needle in ["WINDOWS_FIXTURE_SCRIPT", 'name == "windows-fixture"']:
+        assert needle in fake, needle
+    bench = (ROOT / "src/freefall/bench_live.py").read_text(encoding="utf-8")
+    for needle in [
+        "WINDOWS_REQUEST_TEXT",
+        "WINDOWS_EXPECT_PRESSED",
+        "def default_paths",
+        "async def calibrate_client",
+        "async def fixture_stop",
+        '"--stay"',
+        'sys.platform == "win32"',
+        '"freefall-fixture"',
+    ]:
+        assert needle in bench, needle
+    cli = (ROOT / "src/freefall/cli.py").read_text(encoding="utf-8")
+    assert "bench live requires the macOS app" not in cli
+    check = CHECK.read_text(encoding="utf-8")
+    for needle in [
+        "Live preview",
+        "Gemini Live",
+        "OpenAI Realtime",
+        "Mic on",
+        "fixture*1 fps",
+        "Microphone: off",
+        "Talk while it watches and acts",
+        "Live to reconnect",
+    ]:
+        assert needle in check, needle
+    readme = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
+    for needle in ["Live: voice and screen", "freefall bench live", "live_provider", "Mic on"]:
+        assert needle in readme, needle
+
+
 def test_the_readme_names_the_tray_lifecycle():
     text = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
     assert "freefall-tray" in text

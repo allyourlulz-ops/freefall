@@ -783,6 +783,9 @@ impl Session {
         self.status.live_detail = None;
         self.status.live_error = None;
         self.status.live_note = None;
+        if self.status.phase == Phase::Ready && self.status.line == "Listening" {
+            self.status.line = "Ready".into();
+        }
     }
 
     /// The voice state after the microphone and the brain's messages:
@@ -1679,5 +1682,149 @@ mod tests {
         // A key saved for another provider is never named.
         s.brain_note = sharing::external_brain_note("ws://127.0.0.1:8765", "Demo", true);
         assert!(!s.summary().contains("Note:"));
+    }
+
+    #[test]
+    fn the_status_shows_live_the_microphone_and_local_only_speech() {
+        let mut s = Status::initial(Settings {
+            onboarded: true,
+            stt: "whisper-local".into(),
+            ..Settings::default()
+        });
+        assert!(s.voice_stays_local);
+        assert!(s.summary().contains("Microphone: off"), "{}", s.summary());
+        assert!(s.summary().contains("Live: Voice stays on this PC: Live is off"), "{}", s.summary());
+        s.live = true;
+        s.live_detail = Some("gemini-4-live · 1 fps".into());
+        let text = s.summary();
+        assert!(text.contains("Live: gemini-4-live · 1 fps"), "{text}");
+        assert!(text.contains("Microphone: on (Live)"), "{text}");
+        assert!(s.menu_status().contains("Live: gemini-4-live · 1 fps"), "{}", s.menu_status());
+        assert!(s.tray_tip().contains("Live: gemini-4-live · 1 fps"), "{}", s.tray_tip());
+        s.live = false;
+        s.live_detail = None;
+        s.live_error = Some("no Gemini API key".into());
+        assert!(s.summary().contains("Live: off (no Gemini API key)"), "{}", s.summary());
+        assert!(s.menu_status().contains("Live off: no Gemini API key"), "{}", s.menu_status());
+        s.live_error = None;
+        s.live_note = Some("Accept the disclosure for Google first.".into());
+        assert!(s.summary().contains("Live: off (Accept the disclosure for Google first.)"), "{}", s.summary());
+        s.live_note = None;
+        s.listening = true;
+        assert!(s.summary().contains("Microphone: on (talk)"), "{}", s.summary());
+        assert!(s.menu_status().contains("Status: Starting"), "{}", s.menu_status());
+    }
+
+    fn no_backends(_: bool) -> Result<Backends, String> {
+        Err("no backends in this test".into())
+    }
+    fn no_launch(_: &tray::BrainCommand) -> Result<std::process::Child, String> {
+        Err("no brain in this test".into())
+    }
+    fn no_pick(_: &str) -> Option<TargetBinding> {
+        None
+    }
+
+    /// Sends one Live toggle to a worker whose brain must never start, and
+    /// returns the first status that shows why Live was refused.
+    fn live_refusal(settings: Settings) -> Status {
+        let initial = Status::initial(settings.clone());
+        let dir = std::env::temp_dir().join("freefall-live-refusal-tests");
+        let mut worker = Worker::start(
+            initial,
+            settings,
+            Vec::new(),
+            dir.join("freefall-windows.exe"),
+            dir.join("brain.log"),
+            no_backends,
+            no_launch,
+            None,
+            no_pick,
+            None,
+        );
+        worker.live(true);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut refused = None;
+        while Instant::now() < deadline {
+            if let Ok(s) = worker.statuses().recv_timeout(Duration::from_millis(100))
+                && s.live_note.is_some()
+                && !s.live
+            {
+                refused = Some(s);
+                break;
+            }
+        }
+        worker.quit();
+        refused.expect("no Live refusal status from the worker")
+    }
+
+    #[test]
+    fn live_is_refused_while_local_speech_is_selected() {
+        let s = live_refusal(Settings {
+            onboarded: true,
+            demo: true,
+            stt: "whisper-local".into(),
+            accepted: Some(Vec::new()),
+            ..Settings::default()
+        });
+        assert_eq!(s.live_note.as_deref(), Some("Voice stays on this PC: Live is off"));
+        assert!(!s.live && s.voice_stays_local);
+        assert!(s.summary().contains("Live: off (Voice stays on this PC: Live is off)"), "{}", s.summary());
+        assert!(s.summary().contains("Microphone: off"), "{}", s.summary());
+        assert_eq!(s.phase, Phase::Starting, "a refusal is not a brain error");
+    }
+
+    #[test]
+    fn live_refuses_a_company_the_disclosure_does_not_cover() {
+        // Planner OpenRouter was accepted, the Live model's Google was not.
+        let s = live_refusal(Settings {
+            onboarded: true,
+            provider: "OpenRouter".into(),
+            decider: "local".into(),
+            accepted: Some(vec!["OpenRouter".into()]),
+            ..Settings::default()
+        });
+        assert_eq!(s.live_note.as_deref(), Some("Accept the disclosure for Google first."));
+        assert!(!s.live);
+        assert!(s.summary().contains("Live: off (Accept the disclosure for Google first.)"), "{}", s.summary());
+        // With Google accepted (and Live off), the check passes: the worker
+        // moves on to start a session (and the test's brain refuses to start).
+        let settings = Settings {
+            onboarded: true,
+            provider: "OpenRouter".into(),
+            decider: "local".into(),
+            accepted: Some(vec!["OpenRouter".into(), "Google".into()]),
+            ..Settings::default()
+        };
+        let initial = Status::initial(settings.clone());
+        let dir = std::env::temp_dir().join("freefall-live-consent-ok-tests");
+        let mut worker = Worker::start(
+            initial,
+            settings,
+            Vec::new(),
+            dir.join("freefall-windows.exe"),
+            dir.join("brain.log"),
+            no_backends,
+            no_launch,
+            None,
+            no_pick,
+            None,
+        );
+        worker.live(true);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut seen = false;
+        while Instant::now() < deadline {
+            if let Ok(s) = worker.statuses().recv_timeout(Duration::from_millis(100)) {
+                if s.phase == Phase::Starting && s.live {
+                    seen = true;
+                    break;
+                }
+                if s.live_note.is_some() {
+                    panic!("consent was covered, got refusal {:?}", s.live_note);
+                }
+            }
+        }
+        worker.quit();
+        assert!(seen, "Live moved on to start its session once the company was accepted");
     }
 }
