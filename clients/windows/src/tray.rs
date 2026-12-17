@@ -482,6 +482,24 @@ mod tests {
         assert!(Settings { demo: true, ..Settings::default() }.recipients().is_empty());
         let s = Settings { provider: "Local".into(), ..Settings::default() };
         assert!(s.recipients().iter().all(|r| r != "OpenRouter" && r != "OpenAI"));
+        // The sharing scope: display, Private app and excluded apps.
+        let scope = parse_settings("display=2\nprivate=notepad\nexclude=keepass,1password\n");
+        assert_eq!((scope.display, scope.private_app.as_str()), (2, "notepad"));
+        assert_eq!(scope.exclude, vec!["keepass".to_string(), "1password".to_string()]);
+        assert_eq!(parse_settings("display=0\n").display, 1);
+        let bad = parse_settings("private=not a name\nexclude=keepass,bad name!,ok.exe\n");
+        assert_eq!(bad.private_app, "", "an invalid app name is ignored");
+        assert_eq!(bad.exclude, vec!["keepass".to_string(), "ok.exe".to_string()]);
+        let screen = Settings { provider: "OpenAI".into(), ..Settings::default() };
+        assert_eq!(screen.scope_title(true), "Screen → OpenAI");
+        assert_eq!(screen.scope_title(false), "Shared with OpenAI when you ask");
+        let private = Settings {
+            provider: "OpenAI".into(),
+            private_app: "Safari".into(),
+            ..Settings::default()
+        };
+        assert_eq!(private.scope_title(true), "Private: Safari → OpenAI");
+        assert_eq!(Settings { demo: true, ..Settings::default() }.scope_title(true), "Stays on this PC");
     }
 
     #[test]

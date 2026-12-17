@@ -366,6 +366,55 @@ mod tests {
     }
 
     #[test]
+    fn excluded_apps_are_their_visible_instances() {
+        let a = TargetBinding { pid: 1, start_time: 5 };
+        let b = TargetBinding { pid: 2, start_time: 6 };
+        let c = TargetBinding { pid: 3, start_time: 7 };
+        let w = |owner, on_screen| WindowInfo {
+            owner,
+            rect: [0.0, 0.0, 1.0, 1.0],
+            on_screen,
+        };
+        let list = vec![(1, w(a, true)), (2, w(b, true)), (3, w(c, false)), (4, w(a, true))];
+        let image = |pid: u32| {
+            Some(
+                match pid {
+                    1 | 3 => r"C:\a\keepass.exe",
+                    2 => r"C:\b\notepad.exe",
+                    _ => "",
+                }
+                .to_string(),
+            )
+        };
+        let names = vec!["KeePass".to_string()];
+        assert_eq!(
+            excluded_bindings(&list, &names, &image),
+            vec![a],
+            "hidden windows and repeated instances are dropped"
+        );
+        assert!(excluded_bindings(&list, &[], &image).is_empty());
+    }
+
+    #[test]
+    fn running_apps_are_distinct_by_name_topmost_first() {
+        let a = TargetBinding { pid: 1, start_time: 5 };
+        let b = TargetBinding { pid: 2, start_time: 6 };
+        let w = |owner, on_screen| WindowInfo {
+            owner,
+            rect: [0.0, 0.0, 1.0, 1.0],
+            on_screen,
+        };
+        let list = vec![(1, w(b, true)), (2, w(a, true)), (3, w(b, true)), (4, w(b, false))];
+        let image = |pid: u32| {
+            Some(if pid == 2 { r"C:\a\keepass.exe" } else { r"C:\b\notepad.exe" }.to_string())
+        };
+        assert_eq!(
+            running_apps(&list, &image),
+            vec![("notepad".to_string(), b), ("keepass".to_string(), a)]
+        );
+    }
+
+    #[test]
     fn finds_the_target_by_executable_name() {
         assert!(exe_matches(r"C:\Windows\System32\notepad.exe", "Notepad"));
         assert!(exe_matches(r"C:\x\freefall-fixture.exe", "freefall-fixture.exe"));

@@ -303,6 +303,22 @@ pub(crate) fn first_run(hwnd: HWND, text: &str, settings: &Settings) {
     let unaccepted = consent.unaccepted(&recips);
     let disclosure = sharing::disclosure_text(&recips, false, false);
     let new_line = sharing::new_recipients_line(&unaccepted);
+    let displays: Vec<serde_json::Value> = super::capture::display_list()
+        .into_iter()
+        .map(|d| {
+            serde_json::json!({
+                "id": d.id,
+                "width": d.width_pt.round(),
+                "height": d.height_pt.round(),
+                "scale": d.scale,
+            })
+        })
+        .collect();
+    let apps: Vec<String> = crate::winlist::running_apps(&super::probe::windows(), &super::probe::image_path)
+        .into_iter()
+        .map(|(name, _)| name)
+        .take(8)
+        .collect();
     let catalog = serde_json::json!({
         "providers": providers,
         "deciders": deciders,
@@ -315,6 +331,10 @@ pub(crate) fn first_run(hwnd: HWND, text: &str, settings: &Settings) {
         "voice": settings.voice,
         "tunnel": settings.tunnel_url,
         "tunnelSaved": crate::credentials::read(sharing::TUNNEL_ACCOUNT).is_some(),
+        "display": settings.display,
+        "private": settings.private_app,
+        "displays": displays,
+        "apps": apps,
         "disclosure": {
             "recipients": recips,
             "text": disclosure,

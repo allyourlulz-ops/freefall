@@ -5,10 +5,12 @@
 .DESCRIPTION
   Run on an interactive Windows 10 22H2 or Windows 11 x64 desktop. Installs the
   MSI, launches the Start menu shortcut, checks the first-run explanation, the
-  Agent page's model picker, the disclosure gate (Continue waits for the
+  Agent page's model picker and Share pickers (display and Private app), the
+  disclosure gate (Continue waits for the
   acceptance and asks again for a new recipient), the Permissions and Voice
   tabs and the no-key/no-network Demo, opens typed Ask, Status, Stop and Retry,
-  checks one instance per user and that Quit stops the brain the app started.
+  checks the tray's sharing scope line, one instance per user and that Quit
+  stops the brain the app started.
   Then starts a separate brain, checks the app uses it without owning it, keeps
   the existing CLI working, and uninstalls. Leaves the MSI logs in -LogDir.
 
@@ -355,7 +357,7 @@ try {
   $onboard = Wait-Window "Welcome to Freefall" 40
   $agent = Get-TextWhen "onboarding" "Signed in on this PC" 40
   foreach ($needle in @("Signed in on this PC", "Safety checker", "Work through MCP",
-                        "Just looking? Use the Demo model")) {
+                        "Just looking? Use the Demo model", "Whole screen", "Shares display 1")) {
     if ($agent -notlike "*$needle*") { throw "the Agent page is missing: $needle" }
   }
   # The model picker names who receives data with the default model, and the
@@ -423,11 +425,13 @@ try {
   if ($demoText -notlike "*Mode: Demo (no key, no network; dry run)*") { throw "Demo mode is not shown: $demoText" }
   if ($demoText -notlike "*Brain: started by Freefall*") { throw "Demo brain is not owned: $demoText" }
   if ($demoText -notlike "*Status: Done*") { throw "Demo did not finish: $demoText" }
+  if ($demoText -notlike "*Sharing: Stays on this PC*") { throw "Demo lost its sharing scope: $demoText" }
 
   Post-TrayCommand 1002
   $statusWin = Wait-Window "Freefall status"
   $statusText = Get-TextWhen "status" "Mode: Demo (no key, no network; dry run)" 40
   if ($statusText -notlike "*Brain: started by Freefall*") { throw "Status lost the brain owner: $statusText" }
+  if ($statusText -notlike "*Sharing: Stays on this PC*") { throw "Status lost the sharing scope: $statusText" }
   Invoke-PageClick "status" "Close"
   Wait-No-Window "Freefall status"
 

@@ -21,13 +21,22 @@ namespace). Starting Freefall again from Start opens the running instance's
 Ask window; it does not start a second brain. The tray menu has typed **Ask…**,
 **Status…**, **Set up…** (the onboarding page again, with the saved choices;
 Continue restarts the brain the app started with the new model, decider or
-keys), **Retry**, **Stop** and **Quit Freefall**.
+keys), **Retry**, **Stop** and **Quit Freefall**. It also lists the displays
+(`Display 1 (1920×1080)`, the chosen one checked) and up to eight running apps
+(`Private: notepad`): picking one saves it and restarts the session with the
+new scope. The tray tooltip, the menu's Status line, the Status window and the
+Ask and Status summaries show the scope and recipient: `Screen → OpenAI`,
+`Private: Safari → OpenAI`, `Shared with OpenAI when you ask` while idle, and
+`Stays on this PC` when nothing leaves the PC.
 
 On first launch, before any brain starts, the onboarding page has four tabs
 (Agent, What is sent, Permissions, Voice) and an optional Practice page. The
 Agent tab runs each agent CLI's own status command (through `freefall setup
 --json`: categories only), picks the provider, the safety checker and the MCP
-tunnel, and saves keys. The What is sent tab is a gate: Continue needs the
+tunnel, and saves keys. It also has the Share pickers (each display found,
+**Whole screen** and the running apps as **Private: NAME**): the picked
+display and Private app go with `check` and `continue`. The What is sent tab
+is a gate: Continue needs the
 disclosure accepted for everyone who receives data. The Permissions tab lists
 what applies on Windows. Voice keeps spoken replies off by default. The page
 offers **Try Demo** on every tab and **Finish** on Practice:
@@ -57,8 +66,10 @@ CLI and `--fake` keep their existing behaviour.
 
 `settings.ini` holds `onboarded=1`, `demo=1`, the picked `provider`, `model`,
 `decider`, `stt`, `voice` (spoken replies, off by default), `accepted` (who
-the user agreed to) and the MCP `tunnel` address. Unknown values are ignored.
-The tunnel token is never written there.
+the user agreed to), the MCP `tunnel` address, the shared `display` (1 = the
+primary monitor, written only when it is not 1), the `private` app name and
+the comma-separated `exclude` list of apps hidden from capture. Unknown
+values are ignored. The tunnel token is never written there.
 
 API keys are never in `settings.ini`: each is one generic credential in the
 Windows Credential Manager, target `Freefall|<KEY>`, e.g. `Freefall|OPENAI_API_KEY`
@@ -73,7 +84,8 @@ Demo keeps `fake:demo`, `fake` and `fake:` and gets no key.
 
 The first run sends the page the first-run text plus the setup catalog
 (`firstRun` and `onboarding`: providers, decider choices, saved key names, the
-disclosure and the settings so far). The page posts `check` with its choices;
+disclosure, the settings so far, the displays (`displays`) and the running
+apps (`apps`)). The page posts `check` with its choices;
 the app runs the brain's `freefall setup --json` in the background (agent
 categories, a trusted cloudflared, permissions and the tunnel check, no key in
 its arguments) and posts `checks` (or `checksError`) for that selection. The
@@ -146,8 +158,9 @@ $env:CARGO_TARGET_DIR = "C:\ft"
 | Part | Windows API | Decisions (tested on any OS) |
 |---|---|---|
 | Process identity, window list | `OpenProcess` + `GetProcessTimes` (exited processes refused), `EnumWindows`, `IsWindowVisible`, `IsIconic`, `DWMWA_CLOAKED`, `DWMWA_EXTENDED_FRAME_BOUNDS` | `winlist.rs` |
-| Capture, full screen | Windows.Graphics.Capture monitor item, D3D11 staging readback, WIC JPEG | `frame.rs` (crop, downscale to 1920 wide) |
-| Capture, Private mode | one capture item per top-level window of the target, composited on black; no window or a failed window capture means no frame; `Frame.owner` is the target | `frame.rs` (composite), `winlist.rs` (paint order) |
+| Displays and coordinates | `EnumDisplayMonitors`, `GetDpiForMonitor` (`MDT_EFFECTIVE_DPI`): monitors in global points with their own scale; re-read for every frame (a change closes the streams) | core `privacy.rs`, `gate.rs`; `win/capture.rs` |
+| Capture, full screen | Windows.Graphics.Capture monitor item of the picked display, D3D11 staging readback, WIC JPEG; excluded apps' windows blacked out | `frame.rs` (crop, blacken, downscale to 1920 wide), core `gate.rs` (changed rect, 1 s heartbeat) |
+| Capture, Private mode | one capture item per top-level window of the target, composited on black; no window or a failed window capture means no frame; `Frame.owner` is the target; the owner and start time are re-read before and after each read and sharing stops when the app exits, is replaced or is excluded | `frame.rs` (composite), `winlist.rs` (paint order, excluded bindings), core `privacy.rs`, `session.rs` |
 | Accessibility | `IUIAutomation`, `ElementFromHandleBuildCache` on the target's windows, one cache request (control view, subtree) | `uia.rs` (`to_ax`, rect mapping, re-locating an element) |
 | Secure fields | `IsPassword` cached; the value is never in the cache request and is read afterwards for plain fields only, never for a password field or under one; a password field is never acted on by element | `uia.rs` (`reads_value`, `plan_act`) |
 | Act, background | `InvokePattern`, `TogglePattern`, `SelectionItemPattern`, `ExpandCollapsePattern`, `ValuePattern.SetValue`, `SetFocus`; raw lines as messages posted to the target's own windows (`WindowFromPoint` checked against the target; keys go to the target thread's focus window, or, when Windows reports none because the app is in the background, its caret window, active window, then topmost window). The pointer never moves. Shortcuts with modifiers need drive mode. | `uia.rs` (`plan_act`), `background.rs`, `winlist.rs` (`first_window`) |
@@ -176,12 +189,30 @@ ctrl shortcuts (`cmd` is the Windows key there), the safety gate confirms
 Shift+Delete and checks other combos for risk, and typed text goes through
 the Windows shell deny rules.
 
-Coordinates: the client is per-monitor DPI aware (v2), so global points are
-physical pixels and every display reports scale 1. Full-screen capture uses
-the primary monitor (display 1). At startup, `--private APP` picks the monitor
-showing the largest part of the app's topmost visible window. It stays on
-that monitor for the session. If you move the app to another monitor, start
-a new session there.
+Coordinates: the client is per-monitor DPI aware (v2). Displays report their
+rect in global points and their own scale (`GetDpiForMonitor`), so a 150%
+monitor and a 100% monitor share one coordinate space; the session sends
+those points in `session.create`, plans regions, keep and hide rects in
+points, and the Windows client converts them to pixels (`pt × scale`) at grab
+time. Windows report their rects in global points too (the physical-pixel
+rect converted through the monitor showing most of the window). Whole-display
+sharing captures the picked display (`--display N`, the tray picker or the
+setup page; default 1, the primary monitor). In Private mode `--private APP`
+binds the topmost visible instance of that app. Monitors are re-read for
+every frame: when one is added, removed, moved, resized or changes DPI the
+capture streams close and a fresh one opens for the next frame; if the picked
+display is gone the session gets no frame and never captures another display.
+
+Frame change gate: the core gate (`clients/core/src/gate.rs`, the same
+256×160 luma grid, threshold 6 and changed rect in frame pixels as the macOS
+app) runs on every captured frame after downscaling. A frame with no change
+is not sent (`Change::Quiet`); the first frame after a change carries the
+changed rect in `changed_rect`, and a frame changed after more than 1 s
+carries an empty rect as a heartbeat (the same picture). `--exclude-app NAME`
+(repeatable) or the `exclude=` setting hides those apps: their visible
+windows are blacked out in full-screen frames, and in Private mode an
+excluded or vanished target stops sharing (the tray shows "Sharing stopped"
+and why) instead of being sent.
 
 ## Tests
 
@@ -194,12 +225,14 @@ make test-clients      # plus the real brain: tests/brain_platform.rs checks ctr
 `packaging/check-msi-tray.ps1` is the clean-install proof on an interactive
 Windows 10 22H2 or Windows 11 x64 desktop. It installs the MSI, checks the
 Start menu shortcut and the staged page, launches it, reads the first-run
-explanation, checks the Agent page's model picker names who receives data,
+explanation, checks the Agent page's model picker names who receives data and
+its Share pickers (Whole screen, shares display 1),
 that Continue waits for the disclosure to be accepted, steps through the
 Permissions and Voice tabs (spoken replies off by default) and picks another
 model to see the new recipient ask again, runs the offline Demo, proves one
 tray instance, typed Ask, Status, Stop, Retry and Quit, checks Demo makes
-only loopback connections, starts a separate brain to prove it is used but
+only loopback connections and the status summary shows its sharing scope
+(`Sharing: Stays on this PC`), starts a separate brain to prove it is used but
 never owned, runs the installed CLI, and uninstalls. The dialogs are driven over the WebView2
 DevTools protocol on a loopback port (`FREEFALL_UI_BROWSER_ARGS` adds
 `--remote-debugging-port=9222` to the app's own WebView2 switches for that

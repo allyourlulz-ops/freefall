@@ -159,6 +159,37 @@ def test_the_msi_bundles_inter_for_the_tray_look():
     assert "Liquid Glass" in readme and "Inter" in readme
 
 
+def test_windows_sharing_picks_a_display_or_private_app_and_shows_the_scope():
+    sharing = (ROOT / "clients/windows/src/sharing.rs").read_text(encoding="utf-8")
+    assert "pub fn menu_bar_title" in sharing
+    assert '"Screen → {}"' in sharing
+    assert '"Private: {a} → {}"' in sharing
+    assert '"Shared with {} when you ask"' in sharing
+    assert '"Private: only {a}, stays on this PC"' in sharing
+    tray = (ROOT / "clients/windows/src/tray.rs").read_text(encoding="utf-8")
+    assert "pub fn scope_title" in tray
+    for line in ["display=", "private=", "exclude="]:
+        assert line in tray, line
+    win_tray = (ROOT / "clients/windows/src/win/tray.rs").read_text(encoding="utf-8")
+    for needle in ["CMD_DISPLAY_BASE", "CMD_APP_BASE", "picker_displays", "picker_apps", "pick_scope"]:
+        assert needle in win_tray, needle
+    app = (ROOT / "clients/windows/ui/src/app.tsx").read_text(encoding="utf-8")
+    for needle in ["displays?:", "apps?:", "Whole screen", "Private: {name}", "private: privateApp"]:
+        assert needle in app, needle
+    web = (ROOT / "clients/windows/src/win/web.rs").read_text(encoding="utf-8")
+    assert '"displays": displays' in web and '"apps": apps' in web
+    gate = (ROOT / "clients/core/src/gate.rs").read_text(encoding="utf-8")
+    assert "pub struct FrameGate" in gate and "pub const THRESHOLD: i32 = 6" in gate
+    privacy = (ROOT / "clients/core/src/privacy.rs").read_text(encoding="utf-8")
+    assert "pub fn plan_capture_excluding" in privacy and "ExcludedTarget" in privacy
+    check = CHECK.read_text(encoding="utf-8")
+    for needle in ["Whole screen", "Shares display 1", "Sharing: Stays on this PC"]:
+        assert needle in check, needle
+    readme = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
+    for needle in ["--display N", "--exclude-app", "changed_rect", "Frame change gate", "Display 1 (1920×1080)"]:
+        assert needle in readme, needle
+
+
 def test_the_readme_names_the_tray_lifecycle():
     text = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
     assert "freefall-tray" in text

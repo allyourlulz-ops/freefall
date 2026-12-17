@@ -402,6 +402,23 @@ mod tests {
     }
 
     #[test]
+    fn blacken_hides_excluded_windows_inside_the_region() {
+        let mut img = solid(4, 3, [10, 20, 30]);
+        // The frame is the crop of the region at (100, 100).
+        blacken(&mut img, [100.0, 100.0, 4.0, 3.0], &[[101.0, 101.0, 2.0, 1.0]]);
+        let at = |x: usize, y: usize| img.data[(y * 4 + x) * 4..(y * 4 + x) * 4 + 3].to_vec();
+        assert_eq!(at(0, 0), vec![10, 20, 30]);
+        assert_eq!(at(1, 1), vec![0, 0, 0]);
+        assert_eq!(at(2, 1), vec![0, 0, 0]);
+        assert_eq!(at(3, 1), vec![10, 20, 30], "outside the hide rect");
+        assert_eq!(at(1, 2), vec![10, 20, 30]);
+        assert_eq!(img.data[3], 255, "the frame stays opaque");
+        let before = img.clone();
+        blacken(&mut img, [100.0, 100.0, 4.0, 3.0], &[[200.0, 200.0, 2.0, 2.0]]);
+        assert_eq!(img, before, "a hide rect outside the region changes nothing");
+    }
+
+    #[test]
     fn bgr24_rows_are_padded_to_four_bytes() {
         let (stride, buf) = to_bgr24(&solid(3, 2, [1, 2, 3]));
         assert_eq!(stride, 12);

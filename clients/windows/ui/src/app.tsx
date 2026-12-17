@@ -23,6 +23,10 @@ type OnboardingInfo = {
   voice: boolean
   tunnel: string
   tunnelSaved?: boolean
+  display?: number
+  private?: string
+  displays?: { id: number; width: number; height: number; scale: number }[]
+  apps?: string[]
   disclosure: Disclosure
 }
 type McpInfo = {
@@ -252,6 +256,8 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
   const [tunnel, setTunnel] = useState(info?.tunnel ?? '')
   const [tunnelToken, setTunnelToken] = useState('')
   const [tunnelSaved, setTunnelSaved] = useState(Boolean(info?.tunnelSaved))
+  const [display, setDisplay] = useState(info?.display ?? 1)
+  const [privateApp, setPrivateApp] = useState(info?.private ?? '')
   const [accepted, setAccepted] = useState<string[] | null>(info?.accepted ?? null)
   const [keysSaved, setKeysSaved] = useState<string[]>(info?.keysSaved ?? [])
   const [checks, setChecks] = useState<CheckReport | undefined>(undefined)
@@ -277,11 +283,13 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
     setVoice(info.voice)
     setTunnel(info.tunnel)
     setTunnelSaved(Boolean(info.tunnelSaved))
+    setDisplay(info.display ?? 1)
+    setPrivateApp(info.private ?? '')
     setAccepted(info.accepted)
     setKeysSaved(info.keysSaved)
   }, [info])
 
-  const checkKey = `${provider}|${model}|${decider}|${stt}|${voice ? 1 : 0}`
+  const checkKey = `${provider}|${model}|${decider}|${stt}|${voice ? 1 : 0}|${display}|${privateApp}`
   const checkKeyRef = useRef(checkKey)
   checkKeyRef.current = checkKey
 
@@ -291,7 +299,11 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
     if (!info) return
     const id = window.setTimeout(() => {
       setChecking(true)
-      post({ type: 'check', key: checkKey, settings: { provider, model, decider, stt, voice } })
+      post({
+        type: 'check',
+        key: checkKey,
+        settings: { provider, model, decider, stt, voice, display, private: privateApp },
+      })
     }, 250)
     return () => window.clearTimeout(id)
   }, [info, checkKey, tick])
@@ -376,6 +388,17 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
     if (pick !== 'ChatGPT plan') setManualOpen(true)
   }
 
+  const pickDisplay = (id: number) => {
+    setDisplay(id)
+    setPrivateApp('')
+    setError('')
+  }
+
+  const pickPrivate = (name: string) => {
+    setPrivateApp(name)
+    setError('')
+  }
+
   const saveKey = () => {
     if (!providerKey || !keyText.trim()) return
     setKeyNote('Saving…')
@@ -406,6 +429,8 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
       stt,
       voice,
       tunnel,
+      display,
+      private: privateApp,
       ...(tunnel.trim() && tunnelToken.trim() ? { tunnelToken } : {}),
       accepted: accepted ?? [],
     }
@@ -673,6 +698,42 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
                   <p className="text-[12.5px] font-semibold text-(--ink)">{dataLine}</p>
                 </div>
               ) : null}
+
+              <div className="flex flex-col gap-1.5">
+                <h2 className="text-[14px] font-semibold text-(--ink)">Share</h2>
+                <div className="flex flex-wrap gap-1.5">
+                  {(info?.displays?.length ? info.displays : [{ id: 1, width: 0, height: 0, scale: 1 }]).map((d) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => pickDisplay(d.id)}
+                      className={pillClass(display === d.id && !privateApp)}
+                    >
+                      {d.width ? `Display ${d.id} (${Math.round(d.width)}×${Math.round(d.height)})` : `Display ${d.id}`}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button type="button" onClick={() => setPrivateApp('')} className={pillClass(!privateApp)}>
+                    Whole screen
+                  </button>
+                  {(info?.apps ?? []).map((name) => (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => pickPrivate(name)}
+                      className={pillClass(privateApp.toLowerCase() === name.toLowerCase())}
+                    >
+                      Private: {name}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[12px] leading-4 text-(--ink-2)">
+                  {privateApp
+                    ? `Private mode sends only the windows of ${privateApp}.`
+                    : `Shares display ${display}, except apps you hide from capture.`}
+                </p>
+              </div>
 
               <div className="flex flex-col gap-1.5">
                 <h2 className="text-[14px] font-semibold text-(--ink)">Safety checker</h2>

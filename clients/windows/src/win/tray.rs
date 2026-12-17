@@ -862,6 +862,19 @@ fn selection_from_page(value: Option<&serde_json::Value>, base: &Settings) -> Re
     if let Some(v) = obj.get("voice").and_then(|v| v.as_bool()) {
         s.voice = v;
     }
+    if let Some(d) = obj.get("display").and_then(|v| v.as_u64()) {
+        s.display = d.clamp(1, 64) as u32;
+    }
+    if let Some(p) = obj.get("private").and_then(|v| v.as_str()) {
+        let p = p.trim();
+        if p.is_empty() {
+            s.private_app.clear();
+        } else if p.len() > 200 || p.chars().any(|c| c.is_control()) || !tray::valid_spec(p) {
+            return Err("That app name is not one Freefall can share.".into());
+        } else {
+            s.private_app = p.to_string();
+        }
+    }
     if let Some(u) = obj.get("tunnel").and_then(|v| v.as_str()) {
         let u = u.trim();
         if !u.is_empty()
@@ -1372,5 +1385,20 @@ mod tests {
     #[test]
     fn the_dpi_scale_is_at_least_one() {
         assert!(dpi_scale() >= 1.0);
+    }
+
+    #[test]
+    fn the_page_can_pick_a_display_or_private_app_but_not_a_bad_name() {
+        let base = Settings::default();
+        let page = serde_json::json!({"provider": "OpenAI", "display": 2, "private": "notepad"});
+        let s = selection_from_page(Some(&page), &base).unwrap();
+        assert_eq!((s.display, s.private_app.as_str()), (2, "notepad"));
+        let page = serde_json::json!({"display": 0, "private": ""});
+        let s = selection_from_page(Some(&page), &base).unwrap();
+        assert_eq!((s.display, s.private_app.as_str()), (1, ""));
+        let bad = serde_json::json!({"private": "notepad;calc"});
+        assert!(selection_from_page(Some(&bad), &base).is_err());
+        let bad = serde_json::json!({"display": 500});
+        assert_eq!(selection_from_page(Some(&bad), &base).unwrap().display, 64);
     }
 }
