@@ -187,10 +187,13 @@ make test-clients      # plus the real brain: tests/brain_platform.rs checks ctr
 `packaging/check-msi-tray.ps1` is the clean-install proof on an interactive
 Windows 10 22H2 or Windows 11 x64 desktop. It installs the MSI, checks the
 Start menu shortcut and the staged page, launches it, reads the first-run
-explanation, runs the offline Demo, proves one tray instance, typed Ask,
-Status, Stop, Retry and Quit, checks Demo makes only loopback connections,
-starts a separate brain to prove it is used but never owned, runs the
-installed CLI, and uninstalls. The dialogs are driven over the WebView2
+explanation, checks the Agent page's model picker names who receives data,
+that Continue waits for the disclosure to be accepted, steps through the
+Permissions and Voice tabs (spoken replies off by default) and picks another
+model to see the new recipient ask again, runs the offline Demo, proves one
+tray instance, typed Ask, Status, Stop, Retry and Quit, checks Demo makes
+only loopback connections, starts a separate brain to prove it is used but
+never owned, runs the installed CLI, and uninstalls. The dialogs are driven over the WebView2
 DevTools protocol on a loopback port (`FREEFALL_UI_BROWSER_ARGS` adds
 `--remote-debugging-port=9222` to the app's own WebView2 switches for that
 run): the script reads the page text and clicks and types in its controls.

@@ -92,6 +92,44 @@ def test_ci_proves_the_clean_x64_msi_install():
     assert "Set-AskText" in check
     assert "EditControl" not in check
     assert "BM_CLICK" not in check
+    # The proof reads the disclosure gate: Continue waits until the disclosure
+    # is accepted, and a new recipient asks again.
+    for needle in [
+        "Data goes to OpenRouter",
+        "Test-PageButton",
+        "Click-Disclosure",
+        "New since you last agreed: OpenAI.",
+        "You agreed: Freefall may send to OpenAI.",
+    ]:
+        assert needle in check, needle
+
+
+def test_the_windows_app_keeps_keys_in_the_credential_manager():
+    creds = (ROOT / "clients/windows/src/credentials.rs").read_text(encoding="utf-8")
+    assert 'TARGET_PREFIX: &str = "Freefall|"' in creds
+    for call in ["CredWriteW", "CredReadW", "CredDeleteW", "CRED_TYPE_GENERIC", "CRED_PERSIST_LOCAL_MACHINE"]:
+        assert call in creds, call
+    cargo = (ROOT / "clients/windows/Cargo.toml").read_text(encoding="utf-8")
+    assert "Win32_Security_Credentials" in cargo
+    readme = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
+    assert "Windows Credential Manager" in readme and "Freefall|OPENAI_API_KEY" in readme
+    assert "FREEFALL_APP_KEYS" in readme
+    assert "an external brain" in readme or "A brain\nsomeone else started gets none of them" in readme
+
+
+def test_the_windows_setup_rules_mirror_the_brain():
+    sharing = (ROOT / "clients/windows/src/sharing.rs").read_text(encoding="utf-8")
+    for name in ["OpenRouter", "OpenAI", "Anthropic", "Gemini", "DeepSeek", "Local", "ChatGPT plan", "Demo"]:
+        assert f'name: "{name}"' in sharing, name
+    for spec in ["structured:", "openai:gpt-6-luna", "jev:openrouter:typesafe/jev-1.14", "TYPESAFE_API_KEY"]:
+        assert spec in sharing, spec
+    assert "TUNNEL_ACCOUNT" in sharing and "FREEFALL_TUNNEL_TOKEN" in sharing
+    assert "fn external_brain_note" in sharing
+    setup = (ROOT / "src/freefall/setup.py").read_text(encoding="utf-8")
+    for name in ["OpenRouter", "ChatGPT plan", "TYPESAFE_API_KEY"]:
+        assert name in setup, name
+    accounts = (ROOT / "src/freefall/accounts.py").read_text(encoding="utf-8")
+    assert "MCP_AGENTS" in accounts and "cloudflared" in accounts and "tunnel_issue" in accounts
 
 
 def test_the_msi_bundles_inter_for_the_tray_look():
