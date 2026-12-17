@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use freefall_client_core::backend::Backends;
 use freefall_client_core::privacy::{CaptureScope, TargetBinding};
-use freefall_client_core::protocol::BrainEvent;
+use freefall_client_core::protocol::{BrainEvent, Mode};
 use freefall_client_core::safety::UserEvent;
 use freefall_client_core::transport::WsTransport;
 use freefall_client_core::{Client, ClientConfig};
@@ -56,12 +56,25 @@ impl BrainState {
     }
 }
 
+/// A confirmation the page is showing: Now approves, Cancel or its countdown
+/// denies it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfirmPrompt {
+    pub summary: String,
+    /// Whole seconds left before it is denied.
+    pub remaining_s: u32,
+}
+
 /// Everything the tray menu, Ask window and status window show.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Status {
     pub phase: Phase,
     pub demo: bool,
     pub brain: BrainState,
+    /// The input mode of the current session (the demo is always a dry run).
+    pub mode: Mode,
+    /// The confirmation waiting for Now or Cancel, if any.
+    pub confirm: Option<ConfirmPrompt>,
     /// One line for the tray tip and the menu (`Ready`, `Thinking`, ...).
     pub line: String,
     /// The current or latest task title.
@@ -85,6 +98,8 @@ impl Status {
                 phase: Phase::Starting,
                 demo: settings.demo,
                 brain: BrainState::NotStarted,
+                mode: if settings.demo { Mode::DryRun } else { settings.mode },
+                confirm: None,
                 line: if settings.demo {
                     "Starting Demo".into()
                 } else {
@@ -102,6 +117,8 @@ impl Status {
                 phase: Phase::Onboarding,
                 demo: false,
                 brain: BrainState::NotStarted,
+                mode: settings.mode,
+                confirm: None,
                 line: "First launch: choose Try Demo or Continue".into(),
                 task: String::new(),
                 answer: String::new(),
@@ -133,6 +150,13 @@ impl Status {
     }
 
     pub fn menu_status(&self) -> String {
+        if let Some(c) = &self.confirm {
+            return format!(
+                "Confirm: {} ({} s · Now or Cancel)",
+                one_line(&c.summary, 60),
+                c.remaining_s
+            );
+        }
         if self.sharing.is_empty() {
             format!("Status: {}", one_line(&self.line, 80))
         } else {
@@ -141,10 +165,26 @@ impl Status {
     }
 
     pub fn tray_tip(&self) -> String {
+        if let Some(c) = &self.confirm {
+            return format!("Freefall — confirm: {} ({} s)", one_line(&c.summary, 80), c.remaining_s);
+        }
         if self.sharing.is_empty() {
             format!("Freefall — {}", one_line(&self.line, 100))
         } else {
             format!("Freefall — {} · {}", one_line(&self.line, 100), one_line(&self.sharing, 100))
+        }
+    }
+
+    /// The mode line of the status window and the Ask summary.
+    pub fn mode_label(&self) -> &'static str {
+        if self.demo {
+            return "Demo (no key, no network; dry run)";
+        }
+        match self.mode {
+            Mode::DryRun => "Dry run",
+            Mode::Background => "Background",
+            Mode::Drive => "Drive (real pointer and keyboard)",
+            Mode::Guide => "Guide (never acts)",
         }
     }
 
@@ -153,13 +193,16 @@ impl Status {
         let mut out = format!(
             "Status: {}\nMode: {}\nBrain: {}\n",
             one_line(&self.line, 200),
-            if self.demo {
-                "Demo (no key, no network; dry run)"
-            } else {
-                "Dry run"
-            },
+            self.mode_label(),
             self.brain.label(),
         );
+        if let Some(c) = &self.confirm {
+            out.push_str(&format!(
+                "Confirm: {} ({} s left; Now or Cancel, else it is not done)\n",
+                one_line(&c.summary, 200),
+                c.remaining_s
+            ));
+        }
         if !self.sharing.is_empty() {
             out.push_str(&format!("Sharing: {}\n", one_line(&self.sharing, 300)));
         }
@@ -216,6 +259,8 @@ pub enum Command {
     Ask(String),
     Retry,
     Stop,
+    /// Now (true) or Cancel (false) on the confirmation the page is showing.
+    Confirm(bool),
     Quit,
 }
 
@@ -282,6 +327,7 @@ impl Worker {
                     current: None,
                     awaiting: false,
                     published: None,
+                    state_sent: Instant::now(),
                 };
                 w.run();
             })
@@ -317,6 +363,11 @@ impl Worker {
 
     pub fn retry(&self) {
         let _ = self.tx.send(Command::Retry);
+    }
+
+    /// Now (true) or Cancel (false) from the confirmation prompt.
+    pub fn answer_confirm(&self, approved: bool) {
+        let _ = self.tx.send(Command::Confirm(approved));
     }
 
     pub fn stop_task(&self) {
@@ -424,6 +475,8 @@ struct Session {
     current: Option<String>,
     awaiting: bool,
     published: Option<Status>,
+    /// When `client.state` last went out (every half second when it changed).
+    state_sent: Instant,
 }
 
 impl Session {
@@ -455,6 +508,10 @@ impl Session {
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             }
+            // The confirmation prompt (Now/Cancel, its countdown) and the
+            // pointer, held keys and frontmost app for instant commands.
+            self.sync_confirm();
+            self.sync_state();
             self.publish();
         }
         self.shutdown();
@@ -465,6 +522,7 @@ impl Session {
         self.task.stop_child();
         self.task.state = BrainState::Stopped;
         self.status.brain = BrainState::Stopped;
+        self.status.confirm = None;
         self.publish();
     }
 
@@ -480,6 +538,7 @@ impl Session {
         self.status.phase = Phase::Error;
         self.status.line = line.into();
         self.status.error = Some(error);
+        self.status.confirm = None;
         self.client = None;
         self.current = None;
         self.awaiting = false;
@@ -505,6 +564,8 @@ impl Session {
                 self.settings = settings;
                 self.keys = keys;
                 self.status.demo = demo;
+                self.status.mode = if demo { Mode::DryRun } else { self.settings.mode };
+                self.status.confirm = None;
                 self.status.brain_note = None;
                 self.status.error = None;
                 self.status.answer.clear();
@@ -551,7 +612,50 @@ impl Session {
                 self.stop_task();
                 true
             }
+            Command::Confirm(approved) => {
+                if let Some(client) = self.client.as_mut() {
+                    // A reply that fails to send is reported by the next pump
+                    // (the brain connection is gone).
+                    let _ = client.answer_confirm(approved);
+                }
+                self.status.confirm = None;
+                true
+            }
             Command::Quit => false,
+        }
+    }
+
+    /// Refresh the confirmation prompt: a countdown that ran out is denied
+    /// by the client (never left to the brain's own timeout), and the page
+    /// shows the whole seconds left.
+    fn sync_confirm(&mut self) {
+        let Some(client) = self.client.as_mut() else {
+            self.status.confirm = None;
+            return;
+        };
+        let _ = client.expire_confirm();
+        self.status.confirm = match (client.pending_confirm(), client.confirm_remaining()) {
+            (Some(p), Some(left)) => Some(ConfirmPrompt {
+                summary: one_line(&p.summary, 120),
+                remaining_s: left.ceil() as u32,
+            }),
+            _ => None,
+        };
+    }
+
+    /// Send `client.state` (held keys, the frontmost target and the pointer)
+    /// every half second when it changed: the brain needs it for instant
+    /// commands (`scroll`, `click` at the pointer) and for Private mode's
+    /// "the shared app is in front" check.
+    fn sync_state(&mut self) {
+        if self.state_sent.elapsed() < Duration::from_millis(500) {
+            return;
+        }
+        self.state_sent = Instant::now();
+        if let Some(client) = self.client.as_mut()
+            && let Err(e) = client.publish_state()
+        {
+            self.set_error("Brain connection lost", e);
         }
     }
 
@@ -581,6 +685,7 @@ impl Session {
         self.status.phase = Phase::Stopped;
         self.status.line = "Stopped".into();
         self.status.error = None;
+        self.status.confirm = None;
         self.status.answer.clear();
         self.status.brain = self.task.state;
     }
@@ -643,6 +748,24 @@ impl Session {
             }
         };
         let mut cfg = ClientConfig::new(CLIENT_NAME);
+        // The demo is always a dry run; the desktop's mode is the user's
+        // choice, and Drive without its opt-in is refused (never Dry-run).
+        let mode = if self.demo {
+            Mode::DryRun
+        } else {
+            match self.settings.input_mode() {
+                Ok(m) => m,
+                Err(e) => {
+                    self.set_error("Cannot use Drive mode", e);
+                    return false;
+                }
+            }
+        };
+        cfg.mode = mode;
+        cfg.drive_consent = self.settings.drive_consent;
+        cfg.confirm = self.settings.confirm_policy();
+        cfg.confirm_countdown = self.settings.countdown as f64;
+        cfg.pointer_speed = self.settings.pointer_speed;
         match self.scope() {
             Ok(scope) => cfg.scope = scope,
             Err(e) => {
@@ -650,6 +773,16 @@ impl Session {
                 return false;
             }
         }
+        // Background acts through the bound app's own windows: it needs a
+        // Private app (never quietly falls back to the whole screen).
+        if mode == Mode::Background && cfg.scope.binding().is_none() {
+            self.set_error(
+                "Background needs a target app",
+                "choose a Private app in Set up… first; Background posts to that app's own windows".into(),
+            );
+            return false;
+        }
+        self.status.mode = mode;
         let mut client = Client::new(cfg, transport, backends);
         if !self.demo
             && let Some(factory) = self.monitor
@@ -1060,6 +1193,41 @@ mod tests {
         let text = s.summary();
         assert!(text.contains("Last request: first line second line"), "{text}");
         assert_eq!(text.lines().filter(|l| l.starts_with("Last request:")).count(), 1);
+    }
+
+    #[test]
+    fn the_mode_line_names_the_input_mode_and_the_confirmation_waits() {
+        let mut s = Status::initial(Settings {
+            onboarded: true,
+            mode: Mode::Background,
+            ..Settings::default()
+        });
+        assert_eq!(s.mode_label(), "Background");
+        assert!(s.summary().contains("Mode: Background\n"), "{}", s.summary());
+        s.demo = true;
+        assert_eq!(s.mode_label(), "Demo (no key, no network; dry run)");
+        let mut s = Status::initial(Settings {
+            onboarded: true,
+            mode: Mode::Drive,
+            drive_consent: true,
+            ..Settings::default()
+        });
+        assert!(s.summary().contains("Mode: Drive (real pointer and keyboard)"), "{}", s.summary());
+        s.confirm = Some(ConfirmPrompt {
+            summary: "press return (send)".into(),
+            remaining_s: 3,
+        });
+        assert!(
+            s.summary().contains("Confirm: press return (send) (3 s left; Now or Cancel, else it is not done)"),
+            "{}",
+            s.summary()
+        );
+        assert!(s.menu_status().starts_with("Confirm: press return (send) (3 s · Now or Cancel)"), "{}", s.menu_status());
+        assert!(s.tray_tip().contains("confirm: press return (send) (3 s)"), "{}", s.tray_tip());
+        s.mode = Mode::Guide;
+        s.demo = false;
+        s.confirm = None;
+        assert_eq!(s.mode_label(), "Guide (never acts)");
     }
 
     #[test]

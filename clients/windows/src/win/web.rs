@@ -333,6 +333,11 @@ pub(crate) fn first_run(hwnd: HWND, text: &str, settings: &Settings) {
         "tunnelSaved": crate::credentials::read(sharing::TUNNEL_ACCOUNT).is_some(),
         "display": settings.display,
         "private": settings.private_app,
+        "mode": settings.mode.as_str(),
+        "drive": settings.drive_consent,
+        "confirm": settings.confirm,
+        "countdown": settings.countdown,
+        "pointer_speed": settings.pointer_speed.as_str(),
         "displays": displays,
         "apps": apps,
         "disclosure": {

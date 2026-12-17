@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use freefall_client_core::backend::Input;
-use freefall_client_core::plan::{Held, PlannedEvent};
+use freefall_client_core::plan::{Held, PlannedEvent, PointerSpeed};
 use freefall_client_core::privacy::TargetBinding;
 use freefall_client_core::protocol::Mode;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
@@ -26,13 +26,26 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::probe;
 use crate::background::{self, Msg};
 use crate::keys::{self, EXTRA_INFO, Record};
-use crate::winlist;
+use crate::{integrity, pointer, winlist};
 
 /// Holds what the agent holds down in drive mode, so the modifier guard
-/// skips it and `release_all` lets go of it.
-#[derive(Default)]
+/// skips it and `release_all` lets go of it; and how fast the agent's own
+/// pointer glides (the user's mouse is never paced).
 pub struct WinInput {
     held: Held,
+    speed: PointerSpeed,
+    /// Our own integrity level (UIPI): a higher-integrity target is refused.
+    ours: Option<u32>,
+}
+
+impl Default for WinInput {
+    fn default() -> Self {
+        WinInput {
+            held: Held::default(),
+            speed: PointerSpeed::Normal,
+            ours: probe::integrity(std::process::id()),
+        }
+    }
 }
 
 fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
@@ -81,7 +94,16 @@ fn post(h: HWND, msg: u32, wparam: usize, lparam: isize) -> Result<(), String> {
     unsafe { PostMessageW(Some(h), msg, WPARAM(wparam), LPARAM(lparam)) }.map_err(err("post"))
 }
 
-fn background(events: &[PlannedEvent], target: TargetBinding) -> Result<&'static str, String> {
+fn background(events: &[PlannedEvent], target: TargetBinding, ours: Option<u32>) -> Result<&'static str, String> {
+    // A protected (higher integrity) target would drop the posted messages
+    // (UIPI): refuse before anything is sent, never fall back to another mode.
+    if let Some(ours) = ours {
+        match probe::integrity(target.pid) {
+            Some(level) if integrity::protected(level, ours) => return Err(integrity::PROTECTED.into()),
+            Some(_) => {}
+            None => return Err(integrity::UNVERIFIED.into()),
+        }
+    }
     let msgs = background::messages(events)?;
     let mut focus: Option<HWND> = None;
     for m in msgs {
@@ -214,15 +236,19 @@ impl WinInput {
             &|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0,
             &keys::held_vks(&self.held),
         )?;
+        let mut cursor = POINT::default();
+        // SAFETY: a plain read into our own POINT.
+        unsafe {
+            let _ = GetCursorPos(&mut cursor);
+        }
+        let at = (cursor.x as f64, cursor.y as f64);
         if let Some(target) = target {
             // Private mode: the pointer and the keys stay on the bound app,
-            // as in background mode. Checked before anything is sent.
-            let mut cursor = POINT::default();
-            // SAFETY: plain reads; results are checked before use.
-            let (cursor, front) = unsafe {
-                let _ = GetCursorPos(&mut cursor);
-                (cursor, GetForegroundWindow())
-            };
+            // as in background mode (and it must not be a protected,
+            // higher-integrity app). Checked before anything is sent.
+            probe::protected(target)?;
+            // SAFETY: a plain read of the foreground window.
+            let front = unsafe { GetForegroundWindow() };
             let on_target = |x: f64, y: f64| {
                 // SAFETY: a plain query; the window is checked against the target.
                 owned_by(
@@ -235,16 +261,18 @@ impl WinInput {
                     target,
                 )
             };
-            keys::require_on_target(
-                events,
-                (cursor.x as f64, cursor.y as f64),
-                &on_target,
-                owned_by(front, target),
-            )?;
+            keys::require_on_target(events, at, &on_target, owned_by(front, target))?;
+        } else {
+            // Full screen: the input goes to the foreground window; it too
+            // must not be protected (or unverifiable).
+            probe::foreground_protected(self.ours)?;
         }
+        // The agent's pointer glides at the pointer speed (slow, normal,
+        // fast); the user's own mouse moves are never touched.
+        let events = pointer::lane(events, at, self.speed);
         let (screen, layout) = screen_and_layout();
         keys::drive(
-            events,
+            &events,
             screen,
             &layout_fn(layout),
             &mut self.held,
@@ -267,7 +295,7 @@ impl Input for WinInput {
         target: Option<TargetBinding>,
     ) -> Result<&'static str, String> {
         match mode {
-            Mode::Background => background(events, target.ok_or("no_target_app")?),
+            Mode::Background => background(events, target.ok_or("no_target_app")?, self.ours),
             Mode::Drive => self.drive(events, target),
             Mode::DryRun | Mode::Guide => Err("bad_command: nothing is posted in this mode".into()),
         }
@@ -275,6 +303,10 @@ impl Input for WinInput {
 
     fn held(&self) -> Vec<String> {
         self.held.names()
+    }
+
+    fn set_pointer_speed(&mut self, speed: PointerSpeed) {
+        self.speed = speed;
     }
 
     fn release_all(&mut self) -> Result<Vec<String>, String> {

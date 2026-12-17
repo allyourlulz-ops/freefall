@@ -334,6 +334,16 @@ pub struct ElementRef {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct CommandImage {
+    /// Base64 PNG.
+    pub png: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct WireCommand {
     pub cmd_id: String,
     pub line: String,
@@ -347,6 +357,13 @@ pub struct WireCommand {
     pub target: Option<Target>,
     #[serde(default)]
     pub element: Option<ElementRef>,
+    /// Element lines on the safety gate's fast path: act through accessibility
+    /// only, never by a click or keys at the element's centre.
+    #[serde(default)]
+    pub ax_only: Option<bool>,
+    /// `copy X Y W H`: the region of `frame_seq`, cut by the brain.
+    #[serde(default)]
+    pub image: Option<CommandImage>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

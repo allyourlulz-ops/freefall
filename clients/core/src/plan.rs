@@ -29,6 +29,43 @@ impl Mapping {
     }
 }
 
+/// How fast the agent's pointer moves in Drive mode (Settings: slow, normal,
+/// fast): the macOS "Pointer speed" factors (0.65, 1, 1.6). The user's own
+/// mouse is never paced by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PointerSpeed {
+    Slow,
+    #[default]
+    Normal,
+    Fast,
+}
+
+impl PointerSpeed {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PointerSpeed::Slow => "slow",
+            PointerSpeed::Normal => "normal",
+            PointerSpeed::Fast => "fast",
+        }
+    }
+    pub fn parse(s: &str) -> Option<PointerSpeed> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "slow" => Some(PointerSpeed::Slow),
+            "normal" => Some(PointerSpeed::Normal),
+            "fast" => Some(PointerSpeed::Fast),
+            _ => None,
+        }
+    }
+    /// One lane step's size, relative to Normal: Slow 0.65x, Fast 1.6x.
+    pub fn factor(self) -> f64 {
+        match self {
+            PointerSpeed::Slow => 0.65,
+            PointerSpeed::Normal => 1.0,
+            PointerSpeed::Fast => 1.6,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum PlannedEvent {
     MouseMove {

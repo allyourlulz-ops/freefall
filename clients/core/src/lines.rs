@@ -86,6 +86,14 @@ pub enum Line {
     Open {
         target: String,
     },
+    /// Copy that part of the screenshot to the clipboard as a picture. The
+    /// picture comes with the command; no input events, but it acts.
+    Copy {
+        x: i64,
+        y: i64,
+        w: i64,
+        h: i64,
+    },
     /// say, done, note, task, inspect, point: nothing is posted.
     NoInput {
         verb: String,
@@ -335,6 +343,13 @@ pub fn parse(line: &str) -> Result<Line, String> {
             }
             Line::Open { target }
         }
+        "copy" => {
+            let (x, y, w, h) = (int(toks.next())?, int(toks.next())?, int(toks.next())?, int(toks.next())?);
+            if w < 8 || h < 8 {
+                return Err("copy needs W and H of at least 8".into());
+            }
+            Line::Copy { x, y, w, h }
+        }
         "inspect" | "say" | "done" | "note" | "task" | "point" => Line::NoInput { verb: verb.into() },
         "" => return Err("empty line".into()),
         other => return Err(format!("unknown verb {other}")),
@@ -474,6 +489,18 @@ mod tests {
             }
         );
         assert!(open.posts_input(), "open acts, so the mode gate applies");
+    }
+
+    #[test]
+    fn parses_copy() {
+        let copy = parse("copy 10 20 300 200").unwrap();
+        assert_eq!(copy, Line::Copy { x: 10, y: 20, w: 300, h: 200 });
+        assert_eq!(copy.point(), None, "copy has no single pointer point");
+        assert!(copy.posts_input(), "copy acts, so the mode gate applies");
+        assert!(!copy.is_element());
+        for bad in ["copy 10 20 4 200", "copy 10 20 300 4", "copy 10 20 300", "copy 1 2 8 8 x"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

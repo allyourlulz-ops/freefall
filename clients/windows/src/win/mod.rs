@@ -5,6 +5,8 @@ pub mod ax;
 #[rustfmt::skip]
 pub mod brain;
 pub mod capture;
+pub mod clipboard;
+pub mod desktop;
 pub mod diagnose;
 pub mod input;
 pub mod jpeg;
@@ -58,13 +60,16 @@ pub fn find_target(name: &str) -> Result<TargetBinding, String> {
     winlist::find_target(&probe::windows(), name, &probe::image_path)
 }
 
-/// Capture, UI Automation, input and the process probe. `target` is the
-/// bound instance in Private mode; None for full screen.
+/// Capture, UI Automation, input, the process probe and the desktop (apps and
+/// folders, the pointer, the frontmost app and the clipboard). `target` is
+/// the bound instance in Private mode; None for full screen.
 pub fn backends(target: Option<TargetBinding>, exclude: Vec<String>) -> Result<Backends, String> {
     Ok(Backends {
         capture: Box::new(capture::WinCapture::new(target, exclude)?),
         ax: Box::new(ax::WinAx::new()?),
         input: Box::new(input::WinInput::default()),
         probe: Box::new(probe::WinProbe),
+        desktop: Box::new(desktop::WinDesktop),
+        clipboard: Box::new(clipboard::WinClipboard),
     })
 }

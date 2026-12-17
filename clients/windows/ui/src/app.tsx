@@ -7,7 +7,13 @@ import { GlassInput } from './components/liquid-glass/glass-input'
 import { GlassStyles } from './components/liquid-glass/glass-layer'
 import { drag, Droplet, GlassPill, QuietButton, Scene, Stage, type Tone } from './glass'
 
-type Status = { phase: string; line: string; summary: string }
+type Status = {
+  phase: string
+  line: string
+  summary: string
+  mode?: string
+  confirm?: { summary: string; remaining_s: number } | null
+}
 type ProviderInfo = { name: string; vendor: string; key: string | null; model: string; hint: string }
 type DeciderInfo = { name: string; spec: string; key: string | null; note: string }
 type Disclosure = { recipients: string[]; text: string; unaccepted: string[]; newLine: string | null }
@@ -25,6 +31,11 @@ type OnboardingInfo = {
   tunnelSaved?: boolean
   display?: number
   private?: string
+  mode?: string
+  drive?: boolean
+  confirm?: boolean
+  countdown?: number
+  pointer_speed?: string
   displays?: { id: number; width: number; height: number; scale: number }[]
   apps?: string[]
   disclosure: Disclosure
@@ -166,10 +177,57 @@ function Summary({ status, className = '' }: { status?: Status; className?: stri
   )
 }
 
+/** The per-action confirmation: Now does it, Cancel (or the end of the
+ *  countdown) does not. The brain waits for this one answer. */
+function ConfirmBar({ confirm }: { confirm?: Status['confirm'] }) {
+  const [sent, setSent] = useState('')
+  const summary = confirm?.summary ?? ''
+  useEffect(() => {
+    setSent('')
+  }, [summary])
+  if (!confirm) return null
+  const answer = (approved: boolean) => {
+    if (sent) return
+    setSent(approved ? 'now' : 'cancel')
+    post({ type: 'confirm', approved })
+  }
+  return (
+    <div className="mx-10 mt-3 flex shrink-0 items-center gap-3 rounded-xl border border-[#FF6233]/40 bg-[#FF6233]/10 px-4 py-3">
+      <div className="min-w-0 flex-1">
+        <div className="text-[12.5px] font-semibold text-(--ink)">Confirm: {confirm.summary}</div>
+        <div className="text-[11.5px] leading-4 text-(--ink-2)">
+          {confirm.remaining_s > 0 ? `${confirm.remaining_s} s left` : 'Time is up'} · if you don&apos;t choose Now, it
+          is not done
+        </div>
+      </div>
+      <GlassButton size="md" disabled={Boolean(sent)} onClick={() => answer(true)}>
+        Now
+      </GlassButton>
+      <GlassButton size="md" material="tinted" disabled={Boolean(sent)} onClick={() => answer(false)}>
+        Cancel
+      </GlassButton>
+    </div>
+  )
+}
+
 // ------------------------------------------------------------------ onboarding
 
 const TABS = ['Agent', 'What is sent', 'Permissions', 'Voice']
 const PAGES = ['Agent', 'What is sent', 'Permissions', 'Voice', 'Practice, optional']
+
+// The input modes, as on macOS: the demo is always a dry run; Drive moves
+// the real pointer and keyboard, so it stays off until Allow Drive mode is on.
+const MODES = [
+  { id: 'dry-run', name: 'Dry run', note: 'Plans every step and posts nothing.' },
+  { id: 'background', name: 'Background', note: "Acts through the Private app's own windows; your pointer and focus stay put. Choose a Private app to use it." },
+  { id: 'drive', name: 'Drive', note: 'Moves your real pointer and types with your real keyboard. Press Esc twice to stop.' },
+  { id: 'guide', name: 'Guide', note: 'Explains and points; it never acts.' },
+]
+const POINTER_SPEEDS = [
+  { id: 'slow', name: 'Slow' },
+  { id: 'normal', name: 'Normal' },
+  { id: 'fast', name: 'Fast' },
+]
 
 // The providers a key or a local server can be set up for by hand: the
 // API-key paths for Claude (Anthropic) and Antigravity (Gemini) land here,
@@ -258,6 +316,11 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
   const [tunnelSaved, setTunnelSaved] = useState(Boolean(info?.tunnelSaved))
   const [display, setDisplay] = useState(info?.display ?? 1)
   const [privateApp, setPrivateApp] = useState(info?.private ?? '')
+  const [mode, setMode] = useState(info?.mode ?? 'dry-run')
+  const [drive, setDrive] = useState(Boolean(info?.drive))
+  const [confirm, setConfirm] = useState(info?.confirm ?? true)
+  const [countdown, setCountdown] = useState(info?.countdown ?? 3)
+  const [pointerSpeed, setPointerSpeed] = useState(info?.pointer_speed ?? 'normal')
   const [accepted, setAccepted] = useState<string[] | null>(info?.accepted ?? null)
   const [keysSaved, setKeysSaved] = useState<string[]>(info?.keysSaved ?? [])
   const [checks, setChecks] = useState<CheckReport | undefined>(undefined)
@@ -285,11 +348,16 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
     setTunnelSaved(Boolean(info.tunnelSaved))
     setDisplay(info.display ?? 1)
     setPrivateApp(info.private ?? '')
+    setMode(info.mode ?? 'dry-run')
+    setDrive(Boolean(info.drive))
+    setConfirm(info.confirm ?? true)
+    setCountdown(Math.min(10, Math.max(1, info.countdown ?? 3)))
+    setPointerSpeed(info.pointer_speed ?? 'normal')
     setAccepted(info.accepted)
     setKeysSaved(info.keysSaved)
   }, [info])
 
-  const checkKey = `${provider}|${model}|${decider}|${stt}|${voice ? 1 : 0}|${display}|${privateApp}`
+  const checkKey = `${provider}|${model}|${decider}|${stt}|${voice ? 1 : 0}|${display}|${privateApp}|${mode}|${drive ? 1 : 0}|${confirm ? 1 : 0}|${countdown}|${pointerSpeed}`
   const checkKeyRef = useRef(checkKey)
   checkKeyRef.current = checkKey
 
@@ -302,7 +370,20 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
       post({
         type: 'check',
         key: checkKey,
-        settings: { provider, model, decider, stt, voice, display, private: privateApp },
+        settings: {
+          provider,
+          model,
+          decider,
+          stt,
+          voice,
+          display,
+          private: privateApp,
+          mode,
+          drive,
+          confirm,
+          countdown,
+          pointer_speed: pointerSpeed,
+        },
       })
     }, 250)
     return () => window.clearTimeout(id)
@@ -399,6 +480,18 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
     setError('')
   }
 
+  const pickMode = (next: string) => {
+    if (next === 'drive' && !drive) return
+    setMode(next)
+    setError('')
+  }
+
+  const pickDrive = (on: boolean) => {
+    setDrive(on)
+    if (!on && mode === 'drive') setMode('dry-run')
+    setError('')
+  }
+
   const saveKey = () => {
     if (!providerKey || !keyText.trim()) return
     setKeyNote('Saving…')
@@ -431,6 +524,11 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
       tunnel,
       display,
       private: privateApp,
+      mode,
+      drive,
+      confirm,
+      countdown,
+      pointer_speed: pointerSpeed,
       ...(tunnel.trim() && tunnelToken.trim() ? { tunnelToken } : {}),
       accepted: accepted ?? [],
     }
@@ -736,6 +834,83 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
               </div>
 
               <div className="flex flex-col gap-1.5">
+                <h2 className="text-[14px] font-semibold text-(--ink)">Input mode</h2>
+                <div className="flex flex-wrap gap-1.5">
+                  {MODES.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      disabled={m.id === 'drive' && !drive}
+                      onClick={() => pickMode(m.id)}
+                      className={`${pillClass(mode === m.id)} disabled:cursor-not-allowed disabled:opacity-40`}
+                    >
+                      {m.name}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[12px] leading-4 text-(--ink-2)">{MODES.find((m) => m.id === mode)?.note ?? ''}</p>
+                <div className="flex items-center justify-between">
+                  <span className="text-[12.5px] text-(--ink)">Allow Drive mode</span>
+                  <button type="button" onClick={() => pickDrive(!drive)} className={pillClass(drive)}>
+                    {drive ? 'On' : 'Off'}
+                  </button>
+                </div>
+                <p className="text-[11.5px] leading-4 text-(--ink-3)">
+                  Drive moves your real mouse and keyboard; press Esc twice to stop.
+                </p>
+                <div className="flex items-center justify-between">
+                  <span className="text-[12.5px] text-(--ink)">Pointer speed</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {POINTER_SPEEDS.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setPointerSpeed(p.id)}
+                        className={pillClass(pointerSpeed === p.id)}
+                      >
+                        {p.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <p className="text-[11.5px] leading-4 text-(--ink-3)">
+                  How fast the agent&apos;s pointer moves in Drive. Your own mouse moves stay immediate.
+                </p>
+                <div className="flex items-center justify-between">
+                  <span className="text-[12.5px] text-(--ink)">Ask before acting</span>
+                  <button type="button" onClick={() => setConfirm(!confirm)} className={pillClass(confirm)}>
+                    {confirm ? 'On' : 'Off'}
+                  </button>
+                </div>
+                {confirm ? (
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12.5px] text-(--ink-2)">Countdown</span>
+                    <div className="flex items-center gap-2">
+                      <QuietButton
+                        className="w-[36px]"
+                        onClick={() => setCountdown(Math.max(1, countdown - 1))}
+                      >
+                        −
+                      </QuietButton>
+                      <span className="w-[34px] text-center text-[12.5px] font-semibold text-(--ink)">
+                        {countdown} s
+                      </span>
+                      <QuietButton
+                        className="w-[36px]"
+                        onClick={() => setCountdown(Math.min(10, countdown + 1))}
+                      >
+                        +
+                      </QuietButton>
+                    </div>
+                  </div>
+                ) : null}
+                <p className="text-[11.5px] leading-4 text-(--ink-3)">
+                  Risky actions show Now and Cancel. If you don&apos;t choose Now before the countdown ends, it is not
+                  done.
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
                 <h2 className="text-[14px] font-semibold text-(--ink)">Safety checker</h2>
                 <div className="flex flex-wrap gap-1.5">
                   {choices.map((c) => (
@@ -988,6 +1163,8 @@ function Ask({ status }: { status?: Status }) {
   const [text, setText] = useState('')
   const typed = useRef('')
   typed.current = text
+  const confirmRef = useRef(status?.confirm)
+  confirmRef.current = status?.confirm
   const submit = () => {
     const value = typed.current.trim()
     if (!value) return
@@ -997,6 +1174,16 @@ function Ask({ status }: { status?: Status }) {
   }
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (confirmRef.current) {
+        // A confirmation is waiting: Enter is Now, Esc is Cancel.
+        if (event.key === 'Enter' || event.key === 'Escape') {
+          event.preventDefault()
+          post({ type: 'confirm', approved: event.key === 'Enter' })
+        }
+        return
+      }
+      const target = event.target as HTMLElement | null
+      if (target?.closest('button') || target?.closest('input')) return
       if (event.key === 'Escape') {
         post({ type: 'close' })
         return
@@ -1018,6 +1205,7 @@ function Ask({ status }: { status?: Status }) {
       <GlassStyles />
       <div className="relative z-10 flex h-full w-full flex-col">
         <Header status={status} />
+        <ConfirmBar confirm={status?.confirm} />
         <div className="mt-3 flex shrink-0 items-center gap-2 px-10">
           <GlassInput
             size="lg"
@@ -1070,6 +1258,7 @@ function StatusWindow({ status }: { status?: Status }) {
       <GlassStyles />
       <div className="relative z-10 flex h-full w-full flex-col">
         <Header status={status} />
+        <ConfirmBar confirm={status?.confirm} />
         <Summary status={status} className="mx-10 mt-5 mb-6 flex-1" />
         <footer className="flex h-[72px] shrink-0 items-center justify-between px-10 pb-8">
           <span className="text-[12px] leading-4 text-(--ink-3)">Esc closes</span>

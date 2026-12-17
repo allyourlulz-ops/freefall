@@ -12,6 +12,10 @@ use std::time::Duration;
 use crate::credentials;
 use crate::sharing;
 
+use freefall_client_core::plan::PointerSpeed;
+use freefall_client_core::protocol::Mode;
+use freefall_client_core::safety::ConfirmPolicy;
+
 /// The loopback brain port the Windows CLI has always used.
 pub const BRAIN_PORT: u16 = 8765;
 
@@ -67,6 +71,20 @@ pub struct Settings {
     pub private_app: String,
     /// Apps hidden from capture (executable names).
     pub exclude: Vec<String>,
+    /// The input mode of the desktop app: dry-run (default), background,
+    /// drive (needs `drive_consent`) or guide (never acts).
+    pub mode: Mode,
+    /// The explicit opt-in for Drive mode (the real pointer and keyboard).
+    pub drive_consent: bool,
+    /// Ask before sending, deleting, paying or entering a password (the page
+    /// shows Now and Cancel; a timeout denies). Off: never asks.
+    pub confirm: bool,
+    /// How long a confirmation waits, in seconds (1-10): if the user does not
+    /// choose Now, it is denied.
+    pub countdown: u32,
+    /// How fast the agent's pointer moves in Drive mode (the user's own
+    /// mouse is never paced).
+    pub pointer_speed: PointerSpeed,
 }
 
 impl Default for Settings {
@@ -84,6 +102,11 @@ impl Default for Settings {
             display: 1,
             private_app: String::new(),
             exclude: Vec::new(),
+            mode: Mode::DryRun,
+            drive_consent: false,
+            confirm: true,
+            countdown: 3,
+            pointer_speed: PointerSpeed::Normal,
         }
     }
 }
@@ -146,6 +169,25 @@ impl Settings {
     pub fn scope_title(&self, active: bool) -> String {
         let private = (!self.private_app.trim().is_empty()).then_some(self.private_app.as_str());
         sharing::menu_bar_title(private, &self.recipients(), active)
+    }
+
+    /// The input mode of a session: Drive needs its explicit opt-in, else it
+    /// is refused (never silently Dry-run).
+    pub fn input_mode(&self) -> Result<Mode, String> {
+        if self.mode == Mode::Drive && !self.drive_consent {
+            return Err("Drive mode needs Allow Drive mode in Set up… first".into());
+        }
+        Ok(self.mode)
+    }
+
+    /// The confirmation policy: the page shows Now and Cancel when
+    /// confirmations are on, else every confirmation is denied.
+    pub fn confirm_policy(&self) -> ConfirmPolicy {
+        if self.confirm {
+            ConfirmPolicy::Ask
+        } else {
+            ConfirmPolicy::Deny
+        }
     }
 }
 
@@ -231,6 +273,31 @@ pub fn parse_settings(text: &str) -> Settings {
                     .map(str::to_string)
                     .collect();
             }
+            "mode" => {
+                if let Some(m) = Mode::parse(value) {
+                    s.mode = m;
+                }
+            }
+            "drive" => s.drive_consent = value == "1",
+            "confirm" => {
+                if value == "1" {
+                    s.confirm = true;
+                } else if value == "0" {
+                    s.confirm = false;
+                }
+            }
+            "countdown" => {
+                if let Ok(n) = value.parse::<u32>()
+                    && (1..=10).contains(&n)
+                {
+                    s.countdown = n;
+                }
+            }
+            "pointer_speed" => {
+                if let Some(p) = PointerSpeed::parse(value) {
+                    s.pointer_speed = p;
+                }
+            }
             _ => {}
         }
     }
@@ -265,6 +332,11 @@ pub fn render_settings(s: &Settings) -> String {
     if !s.exclude.is_empty() {
         out.push_str(&format!("exclude={}\n", s.exclude.join(",")));
     }
+    out.push_str(&format!("mode={}\n", s.mode.as_str()));
+    out.push_str(&format!("drive={}\n", u8::from(s.drive_consent)));
+    out.push_str(&format!("confirm={}\n", u8::from(s.confirm)));
+    out.push_str(&format!("countdown={}\n", s.countdown));
+    out.push_str(&format!("pointer_speed={}\n", s.pointer_speed.as_str()));
     out
 }
 
@@ -460,6 +532,11 @@ mod tests {
             display: 2,
             private_app: "notepad".into(),
             exclude: vec!["keepass".into()],
+            mode: Mode::Background,
+            drive_consent: true,
+            confirm: false,
+            countdown: 7,
+            pointer_speed: PointerSpeed::Slow,
         };
         assert_eq!(parse_settings(&render_settings(&s)), s);
         assert_eq!(parse_settings("onboarded=yes\ndemo=0\n"), Settings::default());
@@ -500,6 +577,45 @@ mod tests {
         };
         assert_eq!(private.scope_title(true), "Private: Safari → OpenAI");
         assert_eq!(Settings { demo: true, ..Settings::default() }.scope_title(true), "Stays on this PC");
+    }
+
+    #[test]
+    fn the_input_mode_is_opt_in_and_confirmations_wait_for_now_or_cancel() {
+        let d = Settings::default();
+        assert_eq!(
+            (d.mode, d.drive_consent, d.confirm, d.countdown, d.pointer_speed),
+            (Mode::DryRun, false, true, 3, PointerSpeed::Normal)
+        );
+        assert_eq!(d.input_mode().unwrap(), Mode::DryRun);
+        // Drive is refused until the user opts in (never silently dry-run).
+        let drive = Settings { mode: Mode::Drive, ..Settings::default() };
+        assert!(drive.input_mode().unwrap_err().contains("Allow Drive mode"));
+        let ok = Settings { mode: Mode::Drive, drive_consent: true, ..Settings::default() };
+        assert_eq!(ok.input_mode().unwrap(), Mode::Drive);
+        assert_eq!(ok.confirm_policy(), ConfirmPolicy::Ask);
+        assert_eq!(Settings { confirm: false, ..Settings::default() }.confirm_policy(), ConfirmPolicy::Deny);
+        // Guide is a valid non-acting mode and needs no consent.
+        assert_eq!(Settings { mode: Mode::Guide, ..Settings::default() }.input_mode().unwrap(), Mode::Guide);
+        // The file round-trip keeps mode, consent, countdown and pointer speed.
+        let s = Settings {
+            mode: Mode::Guide,
+            drive_consent: true,
+            confirm: false,
+            countdown: 10,
+            pointer_speed: PointerSpeed::Fast,
+            ..Settings::default()
+        };
+        assert_eq!(parse_settings(&render_settings(&s)), s);
+        let p = parse_settings(
+            "mode=background\nmode=bogus\ndrive=1\nconfirm=0\ncountdown=99\ncountdown=4\npointer_speed=slow\n",
+        );
+        assert_eq!(
+            (p.mode, p.drive_consent, p.confirm, p.countdown, p.pointer_speed),
+            (Mode::Background, true, false, 4, PointerSpeed::Slow)
+        );
+        // Unknown values leave the defaults alone.
+        let p = parse_settings("mode=bogus\ndrive=yes\nconfirm=yes\ncountdown=0\npointer_speed=warp\n");
+        assert_eq!(p, Settings::default());
     }
 
     #[test]

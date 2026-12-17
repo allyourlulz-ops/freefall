@@ -1,7 +1,7 @@
 //! The OS seams. Each client implements these for its platform; `fakes`
 //! implements them for tests on any OS.
 
-use crate::plan::PlannedEvent;
+use crate::plan::{PlannedEvent, PointerSpeed};
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};
 
@@ -67,6 +67,20 @@ pub trait Accessibility {
     /// Act on an element without the pointer (invoke, focus, set value).
     /// Returns the `observed.via` value: ax-press, ax-focus, ax-insert, ax-value.
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String>;
+    /// Background `press control+a`: select all the text in the target's
+    /// focused text field (never a password field) and verify that the
+    /// selection covers the whole field. Returns the field's description for
+    /// the local log, or None when the target has no focused text field.
+    fn select_all(&mut self, _target: TargetBinding) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    /// Background `type` after a verified select-all: replace the field's
+    /// text with `text` and verify the field now holds it. Refuses when the
+    /// selection changed (`stale_target`) or the write cannot be verified
+    /// (`replacement_unverified`), never appending to an ambiguous field.
+    fn replace_selection(&mut self, _target: TargetBinding, _text: &str) -> Result<(), String> {
+        Err("replacement_unverified".into())
+    }
 }
 
 pub trait Input {
@@ -100,6 +114,73 @@ pub trait Input {
     fn let_go(&mut self) -> Result<Vec<String>, String> {
         self.release_all()
     }
+    /// How fast the agent's pointer moves in Drive mode. A backend that posts
+    /// system input glides its own moves at this speed; the user's own mouse
+    /// moves are never paced.
+    fn set_pointer_speed(&mut self, speed: PointerSpeed) {
+        let _ = speed;
+    }
+}
+
+/// What `open "name"` names on this OS: an app or a folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenKind {
+    App,
+    Folder,
+}
+
+impl OpenKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OpenKind::App => "app",
+            OpenKind::Folder => "folder",
+        }
+    }
+}
+
+/// The desktop around the session: opening apps and folders, and where the
+/// pointer and the frontmost app are (`client.state`, instant commands).
+pub trait Desktop {
+    /// The app or folder `open "name"` names, without launching it.
+    fn resolve_open(&self, name: &str) -> Option<OpenKind>;
+    /// Open it. `activate`: bring an app to the front (Drive); background
+    /// opens without taking focus.
+    fn open(&mut self, name: &str, activate: bool) -> Result<(), String>;
+    /// The user's pointer in global points; None when it cannot be read.
+    fn pointer(&self) -> Option<[f64; 2]> {
+        None
+    }
+    /// The frontmost app instance (its pid plus start time).
+    fn frontmost(&self) -> Option<TargetBinding> {
+        None
+    }
+}
+
+/// The clipboard: `copy X Y W H` puts the brain's picture on it.
+pub trait Clipboard {
+    /// Put the PNG on the clipboard, replacing what was there.
+    fn write_png(&mut self, png: &[u8]) -> Result<(), String>;
+}
+
+/// A client without a desktop (the Linux preview): no app or folder opens and
+/// there is no pointer or clipboard.
+pub struct NoDesktop;
+
+impl Desktop for NoDesktop {
+    fn resolve_open(&self, _name: &str) -> Option<OpenKind> {
+        None
+    }
+    fn open(&mut self, _name: &str, _activate: bool) -> Result<(), String> {
+        Err("bad_command: this client cannot open apps or folders".into())
+    }
+}
+
+pub struct NoClipboard;
+
+impl Clipboard for NoClipboard {
+    fn write_png(&mut self, _png: &[u8]) -> Result<(), String> {
+        Err("copy_failed".into())
+    }
 }
 
 /// Every OS seam a client needs, boxed so the session is OS-neutral.
@@ -108,4 +189,6 @@ pub struct Backends {
     pub ax: Box<dyn Accessibility>,
     pub input: Box<dyn Input>,
     pub probe: Box<dyn ProcessProbe>,
+    pub desktop: Box<dyn Desktop>,
+    pub clipboard: Box<dyn Clipboard>,
 }

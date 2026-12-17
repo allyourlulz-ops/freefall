@@ -200,6 +200,9 @@ impl Accessibility for WinAx {
     }
 
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String> {
+        // A protected (higher integrity) app is refused before any UIA call:
+        // Windows would drop or block it, never escalate around it.
+        probe::protected(target)?;
         let start = probe::memo_start_time();
         let found = uia::locate(&self.last, element, &start, target)
             .ok_or("stale_target")?

@@ -227,6 +227,17 @@ fn private_background_session_types_and_presses_through_ui_automation() {
     let mut c = Client::new(cfg, t, b);
     c.start(Duration::from_secs(10)).unwrap();
     assert!(c.capture_once().unwrap(), "first Private-mode frame: {:?}", c.log);
+    // Background keeps the user's pointer and focus where they are: the
+    // fixture's controls are pressed through UI Automation and its own
+    // window's messages, never the foreground window or the real pointer.
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow};
+    let mut before = POINT::default();
+    // SAFETY: plain reads of the pointer and the foreground window.
+    let before_front = unsafe { GetForegroundWindow() };
+    unsafe {
+        let _ = GetCursorPos(&mut before);
+    }
 
     // Number the elements exactly as the client did, then script the planner.
     let (owner, w, h) = *frames.borrow().last().unwrap();
@@ -301,6 +312,14 @@ fn private_background_session_types_and_presses_through_ui_automation() {
     );
     assert!(reads.borrow().iter().all(|r| *r == target));
     assert!(frames.borrow().iter().all(|(o, _, _)| *o == Some(target)));
+    let mut after = POINT::default();
+    // SAFETY: plain reads of the pointer and the foreground window.
+    let after_front = unsafe { GetForegroundWindow() };
+    unsafe {
+        let _ = GetCursorPos(&mut after);
+    }
+    assert_eq!((after.x, after.y), (before.x, before.y), "Background never moves the pointer");
+    assert_eq!(after_front, before_front, "Background never takes focus");
 }
 
 #[test]

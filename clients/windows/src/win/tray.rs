@@ -24,6 +24,8 @@ thread_local! {
 use freefall_client_core::backend::Backends;
 use freefall_client_core::privacy::TargetBinding;
 use freefall_client_core::fakes;
+use freefall_client_core::plan::PointerSpeed;
+use freefall_client_core::protocol::Mode;
 use freefall_client_core::safety::UserEvent;
 use windows::Win32::Foundation::{
     CloseHandle, COLORREF, ERROR_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT,
@@ -785,6 +787,13 @@ fn on_web_message(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND, message: &
             }
         }
         "demo" if kind == Kind::Onboarding => choose_onboarding(app, true),
+        "confirm" if kind != Kind::Onboarding => {
+            // Now (true) or Cancel (false) on the confirmation prompt.
+            let approved = value.get("approved").and_then(|v| v.as_bool()).unwrap_or(false);
+            if let Ok(a) = app.try_borrow() {
+                a.worker.answer_confirm(approved);
+            }
+        }
         "continue" if kind == Kind::Onboarding => finish_onboarding(app, hwnd, &value),
         "check" if kind == Kind::Onboarding => check_onboarding(app, hwnd, &value),
         "saveKey" if kind == Kind::Onboarding => save_key(hwnd, &value),
@@ -874,6 +883,32 @@ fn selection_from_page(value: Option<&serde_json::Value>, base: &Settings) -> Re
         } else {
             s.private_app = p.to_string();
         }
+    }
+    if let Some(m) = obj.get("mode").and_then(|v| v.as_str()) {
+        let m = m.trim();
+        if !m.is_empty() {
+            s.mode = Mode::parse(m).ok_or("That input mode is not one Freefall offers.")?;
+        }
+    }
+    if let Some(c) = obj.get("drive").and_then(|v| v.as_bool()) {
+        s.drive_consent = c;
+    }
+    if let Some(c) = obj.get("confirm").and_then(|v| v.as_bool()) {
+        s.confirm = c;
+    }
+    if let Some(n) = obj.get("countdown").and_then(|v| v.as_u64()) {
+        s.countdown = n.clamp(1, 10) as u32;
+    }
+    if let Some(p) = obj.get("pointer_speed").and_then(|v| v.as_str()) {
+        let p = p.trim();
+        if !p.is_empty() {
+            s.pointer_speed = PointerSpeed::parse(p).ok_or("That pointer speed is not one Freefall offers.")?;
+        }
+    }
+    // Drive moves the real pointer: without its opt-in the mode is refused
+    // (never quietly a dry run).
+    if s.mode == Mode::Drive && !s.drive_consent {
+        return Err("Drive mode needs Allow Drive mode first.".into());
     }
     if let Some(u) = obj.get("tunnel").and_then(|v| v.as_str()) {
         let u = u.trim();

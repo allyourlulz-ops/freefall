@@ -6,8 +6,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::backend::{Accessibility, AxAction, Backends, Capture, Change, Frame, Input};
-use crate::plan::{Held, PlannedEvent};
+use crate::backend::{
+    Accessibility, AxAction, Backends, Capture, Change, Clipboard, Desktop, Frame, Input, OpenKind,
+};
+use crate::plan::{Held, PlannedEvent, PointerSpeed};
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};
 
@@ -81,6 +83,11 @@ pub struct FakeAccessibility {
     pub tree: Rc<RefCell<Vec<AxNode>>>,
     pub acted: Rc<RefCell<Vec<(String, AxAction)>>>,
     pub reads: Rc<RefCell<Vec<TargetBinding>>>,
+    /// Whether select-all finds a focused text field and verifies the selection.
+    pub select_all: Rc<RefCell<bool>>,
+    /// What `replace_selection` replaced, and the switch to refuse it.
+    pub replaced: Rc<RefCell<Vec<String>>>,
+    pub replace_fail: Rc<RefCell<Option<String>>>,
 }
 
 impl Accessibility for FakeAccessibility {
@@ -97,6 +104,20 @@ impl Accessibility for FakeAccessibility {
             AxAction::Insert(_) => "ax-insert",
         })
     }
+    fn select_all(&mut self, _target: TargetBinding) -> Result<Option<String>, String> {
+        if *self.select_all.borrow() {
+            Ok(Some("select all".into()))
+        } else {
+            Ok(None)
+        }
+    }
+    fn replace_selection(&mut self, _target: TargetBinding, text: &str) -> Result<(), String> {
+        if let Some(why) = self.replace_fail.borrow().clone() {
+            return Err(why);
+        }
+        self.replaced.borrow_mut().push(text.to_string());
+        Ok(())
+    }
 }
 
 /// Records what would be posted and what the agent would hold. `fail_after`
@@ -109,6 +130,8 @@ pub struct FakeInput {
     /// Every release, with what it let go of.
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
     pub fail_after: Rc<RefCell<Option<usize>>>,
+    /// The pointer speed the session set.
+    pub speed: Rc<RefCell<PointerSpeed>>,
 }
 
 impl Input for FakeInput {
@@ -151,6 +174,9 @@ impl Input for FakeInput {
         let ups = self.held.borrow().let_go_events();
         self.release_with(ups)
     }
+    fn set_pointer_speed(&mut self, speed: PointerSpeed) {
+        *self.speed.borrow_mut() = speed;
+    }
 }
 
 impl FakeInput {
@@ -175,6 +201,63 @@ impl ProcessProbe for FakeProbe {
     }
 }
 
+/// A fake desktop: the names that open (as an app or a folder), and the
+/// pointer and frontmost app `client.state` reports.
+#[derive(Default)]
+pub struct FakeDesktop {
+    pub apps: Rc<RefCell<Vec<String>>>,
+    pub folders: Rc<RefCell<Vec<String>>>,
+    /// Every open, with whether it was to be brought forward (Drive).
+    pub opened: Rc<RefCell<Vec<(String, bool)>>>,
+    /// The pointer in global points; None = cannot be read.
+    pub pointer: Rc<RefCell<Option<[f64; 2]>>>,
+    /// The frontmost app instance.
+    pub frontmost: Rc<RefCell<Option<TargetBinding>>>,
+}
+
+impl Desktop for FakeDesktop {
+    fn resolve_open(&self, name: &str) -> Option<OpenKind> {
+        let n = name.trim().to_ascii_lowercase();
+        if self.apps.borrow().iter().any(|a| a.to_ascii_lowercase() == n) {
+            Some(OpenKind::App)
+        } else if self.folders.borrow().iter().any(|a| a.to_ascii_lowercase() == n) {
+            Some(OpenKind::Folder)
+        } else {
+            None
+        }
+    }
+    fn open(&mut self, name: &str, activate: bool) -> Result<(), String> {
+        if self.resolve_open(name).is_none() {
+            return Err("open_failed".into());
+        }
+        self.opened.borrow_mut().push((name.to_string(), activate));
+        Ok(())
+    }
+    fn pointer(&self) -> Option<[f64; 2]> {
+        *self.pointer.borrow()
+    }
+    fn frontmost(&self) -> Option<TargetBinding> {
+        *self.frontmost.borrow()
+    }
+}
+
+/// A fake clipboard: what was written, and a switch to refuse writes.
+#[derive(Default)]
+pub struct FakeClipboard {
+    pub written: Rc<RefCell<Vec<Vec<u8>>>>,
+    pub fail: Rc<RefCell<bool>>,
+}
+
+impl Clipboard for FakeClipboard {
+    fn write_png(&mut self, png: &[u8]) -> Result<(), String> {
+        if *self.fail.borrow() {
+            return Err("clipboard: refused".into());
+        }
+        self.written.borrow_mut().push(png.to_vec());
+        Ok(())
+    }
+}
+
 /// Handles to inspect the fakes after they are boxed into `Backends`.
 pub struct FakeHandles {
     pub grabs: Rc<RefCell<u32>>,
@@ -186,6 +269,17 @@ pub struct FakeHandles {
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
     pub fail_after: Rc<RefCell<Option<usize>>>,
     pub alive: Rc<RefCell<HashMap<u32, u64>>>,
+    pub speed: Rc<RefCell<PointerSpeed>>,
+    pub open_apps: Rc<RefCell<Vec<String>>>,
+    pub open_folders: Rc<RefCell<Vec<String>>>,
+    pub opened: Rc<RefCell<Vec<(String, bool)>>>,
+    pub pointer: Rc<RefCell<Option<[f64; 2]>>>,
+    pub frontmost: Rc<RefCell<Option<TargetBinding>>>,
+    pub clipboard: Rc<RefCell<Vec<Vec<u8>>>>,
+    pub clipboard_fail: Rc<RefCell<bool>>,
+    pub select_all: Rc<RefCell<bool>>,
+    pub replaced: Rc<RefCell<Vec<String>>>,
+    pub replace_fail: Rc<RefCell<Option<String>>>,
 }
 
 /// Fake backends. `target` makes the fake capture report frames from that
@@ -204,6 +298,8 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
     }
     let ax = FakeAccessibility::default();
     let input = FakeInput::default();
+    let desktop = FakeDesktop::default();
+    let clipboard = FakeClipboard::default();
     let handles = FakeHandles {
         grabs: capture.grabs.clone(),
         tree: ax.tree.clone(),
@@ -214,6 +310,17 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         released: input.released.clone(),
         fail_after: input.fail_after.clone(),
         alive: probe.alive.clone(),
+        speed: input.speed.clone(),
+        open_apps: desktop.apps.clone(),
+        open_folders: desktop.folders.clone(),
+        opened: desktop.opened.clone(),
+        pointer: desktop.pointer.clone(),
+        frontmost: desktop.frontmost.clone(),
+        clipboard: clipboard.written.clone(),
+        clipboard_fail: clipboard.fail.clone(),
+        select_all: ax.select_all.clone(),
+        replaced: ax.replaced.clone(),
+        replace_fail: ax.replace_fail.clone(),
     };
     (
         Backends {
@@ -221,6 +328,8 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
             ax: Box::new(ax),
             input: Box::new(input),
             probe: Box::new(probe),
+            desktop: Box::new(desktop),
+            clipboard: Box::new(clipboard),
         },
         handles,
     )

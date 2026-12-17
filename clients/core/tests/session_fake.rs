@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use freefall_client_core::fakes::{self, FakeHandles};
 use freefall_client_core::media;
+use freefall_client_core::plan::PointerSpeed;
 use freefall_client_core::privacy::{AxNode, CaptureScope, TargetBinding};
 use freefall_client_core::protocol::*;
 use freefall_client_core::safety::{ConfirmPolicy, Decision, UserEvent, UserEventKind};
@@ -582,6 +583,21 @@ fn background_mode_never_takes_over_but_esc_twice_still_stops() {
 }
 
 #[test]
+fn a_disconnect_releases_held_input_and_cancels_pending_work() {
+    let (mut c, mut brain, h) = drive_session();
+    let r = command(&mut brain, &mut c, json!([cmd("c1", "hold control")]));
+    assert!(r.iter().all(|r| r["ok"] == json!(true)), "{r:?}");
+    assert_eq!(h.held.borrow().names(), ["control"]);
+    // The brain connection closes: the session ends, nothing stays down.
+    drop(brain);
+    assert!(c.pump(T).unwrap_err().contains("brain closed"));
+    drop(c);
+    assert!(h.held.borrow().is_empty());
+    assert_eq!(h.released.borrow().last().unwrap(), &vec!["control".to_string()]);
+    assert_eq!(h.posted.borrow().last().unwrap().1.to_string(), "key_up control");
+}
+
+#[test]
 fn a_failed_post_releases_and_so_do_release_all_and_exit() {
     let (mut c, mut brain, h) = drive_session();
     // Windows cuts the post short after the first event of `press control+c`.
@@ -607,20 +623,246 @@ fn a_failed_post_releases_and_so_do_release_all_and_exit() {
 }
 
 #[test]
-fn open_is_planned_in_dry_run_and_never_leaves_the_target() {
+fn open_resolves_in_dry_run_and_opens_only_the_allowed_app_or_folder() {
     let open = |name: &str, mode: &str| json!([{"cmd_id": "c1", "line": format!("open \"{name}\""), "frame_seq": 1, "mode": mode}]);
-    let (mut c, mut brain, _) = session(Mode::DryRun, false);
+    let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    h.open_apps.borrow_mut().push("Notepad".into());
     let r = command(&mut brain, &mut c, open("Notepad", "dry-run"));
-    assert_eq!(r[0]["observed"], json!({"via": "dry-run", "planned": ["open"]}));
+    assert_eq!(r[0]["observed"], json!({"via": "dry-run", "planned": ["open"], "open": "app"}));
+    let r = command(&mut brain, &mut c, open("Nonexistent", "dry-run"));
+    assert_eq!(r[0]["error"], json!("open_not_found"));
+    assert!(h.opened.borrow().is_empty(), "dry-run opens nothing");
+
+    // Background opens without bringing it forward; Drive brings it forward.
     let (mut c, mut brain, h) = session(Mode::Background, true);
+    h.open_apps.borrow_mut().push("FixtureApp".into());
+    h.open_folders.borrow_mut().push("Downloads".into());
     let r = command(&mut brain, &mut c, open("Notepad", "background"));
     assert_eq!(r[0]["error"], json!("off_target_app"));
-    let r = command(&mut brain, &mut c, open("fixtureapp.exe", "background"));
-    assert_eq!(
-        r[0]["error"],
-        json!("bad_command: this client cannot open apps or folders yet")
-    );
+    let r = command(&mut brain, &mut c, open("FixtureApp", "background"));
+    assert_eq!(r[0]["observed"], json!({"via": "workspace", "open": "app"}));
+    let r = command(&mut brain, &mut c, open("Downloads", "background"));
+    assert_eq!(r[0]["error"], json!("off_target_app"), "a folder is not the target app");
+    assert_eq!(h.opened.borrow().as_slice(), [("FixtureApp".to_string(), false)]);
+
+    let (mut c, mut brain, h) = drive_session();
+    h.open_folders.borrow_mut().push("Downloads".into());
+    let r = command(&mut brain, &mut c, open("Downloads", "drive"));
+    assert_eq!(r[0]["observed"], json!({"via": "workspace", "open": "folder"}));
+    assert_eq!(h.opened.borrow().as_slice(), [("Downloads".to_string(), true)]);
+
+    // A Private session opens only its target app; nothing is posted.
+    let (mut c, mut brain, h) = session(Mode::DryRun, true);
+    let r = command(&mut brain, &mut c, open("Downloads", "dry-run"));
+    assert_eq!(r[0]["error"], json!("off_target_app"));
+    let r = command(&mut brain, &mut c, open("FixtureApp", "dry-run"));
+    assert_eq!(r[0]["error"], json!("open_not_found"));
     assert!(h.posted.borrow().is_empty());
+}
+
+#[test]
+fn copy_puts_the_picture_on_the_clipboard_only_when_acting() {
+    let signature = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    let good = json!({"png": "iVBORw0KGgo=", "width": 30, "height": 40});
+    let copy = |mode: &str, image: Value| {
+        json!([{"cmd_id": "c1", "line": "copy 10 20 30 40", "frame_seq": 1, "mode": mode, "image": image}])
+    };
+    // Dry-run reports it; nothing touches the clipboard.
+    let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    let r = command(&mut brain, &mut c, copy("dry-run", good.clone()));
+    assert_eq!(r[0]["observed"], json!({"via": "dry-run", "copied": "picture"}));
+    assert!(h.clipboard.borrow().is_empty());
+    // Background and Drive write the picture once and post no input.
+    for (mode, private) in [(Mode::Background, true), (Mode::Drive, false)] {
+        let (mut c, mut brain, h) = if mode == Mode::Drive {
+            drive_session()
+        } else {
+            session(mode, private)
+        };
+        let r = command(&mut brain, &mut c, copy(mode.as_str(), good.clone()));
+        assert_eq!(r[0]["observed"], json!({"via": "clipboard", "copied": "picture"}), "{mode:?}");
+        assert_eq!(*h.clipboard.borrow(), vec![signature.clone()]);
+        assert!(h.posted.borrow().is_empty(), "copy posts no input");
+    }
+    // Guide never acts, never touches the clipboard.
+    let (mut c, mut brain, h) = session(Mode::Guide, true);
+    let r = command(&mut brain, &mut c, copy("guide", good.clone()));
+    assert_eq!(r[0]["error"], json!("bad_command: guide mode never acts"));
+    assert!(h.clipboard.borrow().is_empty());
+    // No picture, or something that is not a PNG, never reaches the clipboard.
+    let (mut c, mut brain, h) = session(Mode::Background, true);
+    let r = command(&mut brain, &mut c, copy("background", json!(null)));
+    assert_eq!(r[0]["error"], json!("bad_command: copy came without a picture"));
+    let r = command(&mut brain, &mut c, copy("background", json!({"png": "PGh0bWw+"})));
+    assert_eq!(r[0]["error"], json!("bad_command: copy came without a picture"));
+    // A clipboard the OS refuses says so.
+    *h.clipboard_fail.borrow_mut() = true;
+    let r = command(&mut brain, &mut c, copy("background", good));
+    assert_eq!(r[0]["error"], json!("copy_failed"));
+    assert!(h.clipboard.borrow().is_empty());
+}
+
+#[test]
+fn confirmations_wait_for_now_or_cancel_and_a_timeout_denies() {
+    fn ask() -> (Client<MemTransport>, Brain) {
+        let (client_end, brain_end) = mem_pair();
+        let (backends, _) = fakes::backends(None);
+        let mut cfg = ClientConfig::new("freefall-test/0.1");
+        cfg.mode = Mode::Background;
+        cfg.confirm = ConfirmPolicy::Ask;
+        cfg.confirm_countdown = 10.0;
+        let mut brain = Brain(brain_end);
+        brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+        let mut c = Client::new(cfg, client_end, backends);
+        c.start(Duration::from_secs(1)).unwrap();
+        brain.expect("session.create");
+        (c, brain)
+    }
+    let (mut c, mut brain) = ask();
+    // The brain asks for 60 s; Settings caps the wait at 10 s.
+    brain.say(
+        "confirm.request",
+        json!({"confirm_id": "k1", "cmd_id": "c1", "summary": "press return (send)", "countdown_s": 60}),
+    );
+    c.pump(T).unwrap();
+    assert!(brain.idle(), "nothing is answered until the user chooses");
+    let p = c.pending_confirm().unwrap().clone();
+    assert_eq!((p.summary.as_str(), p.countdown_s), ("press return (send)", 10.0));
+    let left = c.confirm_remaining().unwrap();
+    assert!(left > 9.0 && left <= 10.0, "{left}");
+    // A request while one is waiting answers the first no (never silently).
+    brain.say("confirm.request", json!({"confirm_id": "k2", "summary": "press delete", "countdown_s": 3}));
+    c.pump(T).unwrap();
+    assert_eq!(brain.expect("confirm.reply"), json!({"confirm_id": "k1", "approved": false}));
+    assert_eq!(c.pending_confirm().unwrap().confirm_id, "k2");
+    // Now approves it, exactly one reply.
+    assert!(c.answer_confirm(true).unwrap());
+    assert_eq!(brain.expect("confirm.reply"), json!({"confirm_id": "k2", "approved": true}));
+    assert!(!c.answer_confirm(true).unwrap(), "no second reply");
+    assert!(c.pending_confirm().is_none());
+
+    // The countdown denies when the user does not choose.
+    let (mut c, mut brain) = ask();
+    brain.say("confirm.request", json!({"confirm_id": "k3", "summary": "press return (send)", "countdown_s": 0.01}));
+    c.pump(T).unwrap();
+    assert!(c.pending_confirm().is_some());
+    std::thread::sleep(Duration::from_millis(30));
+    c.pump(T).unwrap();
+    assert_eq!(brain.expect("confirm.reply"), json!({"confirm_id": "k3", "approved": false}));
+    assert!(c.pending_confirm().is_none());
+
+    // Esc twice denies a confirmation still waiting, before the nack.
+    let (mut c, mut brain) = ask();
+    brain.say("confirm.request", json!({"confirm_id": "k4", "summary": "press return (send)", "countdown_s": 10}));
+    c.pump(T).unwrap();
+    assert_eq!(c.on_user_event(esc(1.0)).unwrap(), Decision::Ignore);
+    assert_eq!(c.on_user_event(esc(1.2)).unwrap(), Decision::KillAll);
+    assert_eq!(brain.expect("confirm.reply"), json!({"confirm_id": "k4", "approved": false}));
+    assert_eq!(brain.expect("computer.input.nack")["scope"], json!("escape"));
+}
+
+#[test]
+fn background_select_all_replaces_the_whole_field_through_accessibility() {
+    let el = |id: &str, line: &str| json!({"cmd_id": id, "line": line, "frame_seq": 1, "mode": "background"});
+    let (mut c, mut brain, h) = session(Mode::Background, true);
+    c.capture_once().unwrap();
+    while !brain.idle() {}
+    *h.select_all.borrow_mut() = true;
+    // control+a selects all the text in the focused field, verified by AX.
+    let r = command(&mut brain, &mut c, json!([el("c1", "press control+a")]));
+    assert_eq!(r[0]["observed"], json!({"via": "ax-select-all"}));
+    // The next type replaces the selection (never appends) and is verified.
+    let r = command(&mut brain, &mut c, json!([el("c2", "type \"hello\"")]));
+    assert_eq!(r[0]["observed"], json!({"via": "ax-value"}));
+    assert_eq!(*h.replaced.borrow(), vec!["hello".to_string()]);
+    assert!(h.posted.borrow().is_empty(), "no input was posted");
+    // No verifiable field: the shortcut is refused, as before.
+    *h.select_all.borrow_mut() = false;
+    let r = command(&mut brain, &mut c, json!([el("c3", "press control+a")]));
+    assert!(r[0]["error"].as_str().unwrap().contains("drive mode"), "{r:?}");
+    // A replacement that cannot be verified fails, and the selection is
+    // spent: the next type is a normal one again.
+    *h.select_all.borrow_mut() = true;
+    command(&mut brain, &mut c, json!([el("c4", "press control+a")]));
+    *h.replace_fail.borrow_mut() = Some("replacement_unverified".into());
+    let r = command(&mut brain, &mut c, json!([el("c5", "type \"x\"")]));
+    assert_eq!(r[0]["error"], json!("replacement_unverified"));
+    *h.replace_fail.borrow_mut() = None;
+    let r = command(&mut brain, &mut c, json!([el("c6", "type \"y\"")]));
+    assert_eq!(r[0]["observed"]["via"], json!("pid-events"));
+    // Guide never acts: the select-all is refused by the mode gate.
+    let (mut c, mut brain, h) = session(Mode::Guide, true);
+    c.capture_once().unwrap();
+    while !brain.idle() {}
+    *h.select_all.borrow_mut() = true;
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "g1", "line": "press control+a", "frame_seq": 1, "mode": "guide"}]),
+    );
+    assert_eq!(r[0]["error"], json!("bad_command: guide mode never acts"));
+    assert!(h.replaced.borrow().is_empty());
+}
+
+#[test]
+fn client_state_goes_out_only_when_it_changes_and_never_names_another_app() {
+    let (mut c, mut brain, _) = session(Mode::Background, true);
+    let other = TargetBinding { pid: 7, start_time: 7 };
+    c.send_state(vec![], Point { x: 1.0, y: 2.0 }, Some(other)).unwrap();
+    assert_eq!(brain.expect("client.state")["frontmost_app"], Value::Null);
+    c.send_state(vec![], Point { x: 1.0, y: 2.0 }, Some(APP)).unwrap();
+    assert_eq!(brain.expect("client.state")["frontmost_app"], json!("FixtureApp"));
+
+    // The state the page sends on change: the pointer and held keys, and in
+    // Drive its consent. The same state (or a move under 50 points) is not
+    // sent again; only the target's name is ever named.
+    let (mut c, mut brain, h) = session(Mode::Background, true);
+    *h.pointer.borrow_mut() = Some([100.0, 50.0]);
+    *h.frontmost.borrow_mut() = Some(APP);
+    assert!(c.publish_state().unwrap());
+    assert_eq!(
+        brain.expect("client.state"),
+        json!({"held": [], "frontmost_app": "FixtureApp", "pointer": {"x": 100.0, "y": 50.0}})
+    );
+    assert!(!c.publish_state().unwrap(), "the same state is not sent twice");
+    *h.pointer.borrow_mut() = Some([120.0, 60.0]);
+    assert!(!c.publish_state().unwrap(), "a move under 50 points waits");
+    assert!(brain.idle());
+    *h.pointer.borrow_mut() = Some([180.0, 60.0]);
+    assert!(c.publish_state().unwrap());
+    assert_eq!(brain.expect("client.state")["pointer"], json!({"x": 180.0, "y": 60.0}));
+    // Another app in front in Private mode is not named: null.
+    *h.frontmost.borrow_mut() = Some(TargetBinding { pid: 9, start_time: 9 });
+    *h.pointer.borrow_mut() = Some([300.0, 60.0]);
+    assert!(c.publish_state().unwrap());
+    assert_eq!(brain.expect("client.state")["frontmost_app"], Value::Null);
+
+    // In Drive the held keys and the consent go out together.
+    let (mut c, mut brain, h) = drive_session();
+    *h.pointer.borrow_mut() = Some([10.0, 10.0]);
+    let r = command(&mut brain, &mut c, json!([cmd("c1", "hold shift")]));
+    assert!(r.iter().all(|r| r["ok"] == json!(true)), "{r:?}");
+    assert!(c.publish_state().unwrap());
+    assert_eq!(
+        brain.expect("client.state"),
+        json!({"held": ["shift"], "frontmost_app": null, "pointer": {"x": 10.0, "y": 10.0}, "drive_consent": true})
+    );
+    // A client that cannot read the pointer sends no state.
+    *h.pointer.borrow_mut() = None;
+    assert!(!c.publish_state().unwrap());
+}
+
+#[test]
+fn the_pointer_speed_is_given_to_the_input_backend() {
+    let (client_end, brain_end) = mem_pair();
+    let (backends, h) = fakes::backends(None);
+    let mut cfg = ClientConfig::new("freefall-test/0.1");
+    cfg.pointer_speed = PointerSpeed::Fast;
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    let mut c = Client::new(cfg, client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    assert_eq!(*h.speed.borrow(), PointerSpeed::Fast);
 }
 
 #[test]
