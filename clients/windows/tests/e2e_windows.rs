@@ -318,7 +318,11 @@ fn private_background_session_types_and_presses_through_ui_automation() {
     unsafe {
         let _ = GetCursorPos(&mut after);
     }
-    assert_eq!((after.x, after.y), (before.x, before.y), "Background never moves the pointer");
+    assert_eq!(
+        (after.x, after.y),
+        (before.x, before.y),
+        "Background never moves the pointer"
+    );
     assert_eq!(after_front, before_front, "Background never takes focus");
 }
 

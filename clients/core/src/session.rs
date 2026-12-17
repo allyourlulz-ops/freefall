@@ -417,7 +417,8 @@ impl<T: Transport> Client<T> {
                         self.answer_confirm(false)?;
                     }
                     let countdown_s = safety::confirm_wait(r.countdown_s, self.cfg.confirm_countdown);
-                    self.log.push(format!("confirm waiting ({countdown_s} s): {}", r.summary));
+                    self.log
+                        .push(format!("confirm waiting ({countdown_s} s): {}", r.summary));
                     self.pending = Some(PendingConfirm {
                         confirm_id: r.confirm_id.clone(),
                         summary: r.summary.clone(),
@@ -841,12 +842,9 @@ impl<T: Transport> Client<T> {
 pub fn select_all(keys: &[String]) -> bool {
     keys.len() == 2
         && keys.iter().any(|k| k.eq_ignore_ascii_case("a"))
-        && keys.iter().any(|k| {
-            matches!(
-                k.to_ascii_lowercase().as_str(),
-                "control" | "ctrl" | "rightcontrol"
-            )
-        })
+        && keys
+            .iter()
+            .any(|k| matches!(k.to_ascii_lowercase().as_str(), "control" | "ctrl" | "rightcontrol"))
 }
 
 /// Exit, an error or a panic: never leave a key or button down.

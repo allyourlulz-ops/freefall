@@ -6,9 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::backend::{
-    Accessibility, AxAction, Backends, Capture, Change, Clipboard, Desktop, Frame, Input, OpenKind,
-};
+use crate::backend::{Accessibility, AxAction, Backends, Capture, Change, Clipboard, Desktop, Frame, Input, OpenKind};
 use crate::plan::{Held, PlannedEvent, PointerSpeed};
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};

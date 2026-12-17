@@ -142,7 +142,11 @@ pub enum ConfirmPolicy {
 /// nonsense value falls back to the other (10 s when both are).
 pub fn confirm_wait(requested: f64, limit: f64) -> f64 {
     let cap = if limit.is_finite() && limit > 0.0 { limit } else { 10.0 };
-    let asked = if requested.is_finite() && requested > 0.0 { requested } else { cap };
+    let asked = if requested.is_finite() && requested > 0.0 {
+        requested
+    } else {
+        cap
+    };
     asked.min(cap)
 }
 

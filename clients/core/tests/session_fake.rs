@@ -628,7 +628,10 @@ fn open_resolves_in_dry_run_and_opens_only_the_allowed_app_or_folder() {
     let (mut c, mut brain, h) = session(Mode::DryRun, false);
     h.open_apps.borrow_mut().push("Notepad".into());
     let r = command(&mut brain, &mut c, open("Notepad", "dry-run"));
-    assert_eq!(r[0]["observed"], json!({"via": "dry-run", "planned": ["open"], "open": "app"}));
+    assert_eq!(
+        r[0]["observed"],
+        json!({"via": "dry-run", "planned": ["open"], "open": "app"})
+    );
     let r = command(&mut brain, &mut c, open("Nonexistent", "dry-run"));
     assert_eq!(r[0]["error"], json!("open_not_found"));
     assert!(h.opened.borrow().is_empty(), "dry-run opens nothing");
@@ -664,9 +667,7 @@ fn open_resolves_in_dry_run_and_opens_only_the_allowed_app_or_folder() {
 fn copy_puts_the_picture_on_the_clipboard_only_when_acting() {
     let signature = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     let good = json!({"png": "iVBORw0KGgo=", "width": 30, "height": 40});
-    let copy = |mode: &str, image: Value| {
-        json!([{"cmd_id": "c1", "line": "copy 10 20 30 40", "frame_seq": 1, "mode": mode, "image": image}])
-    };
+    let copy = |mode: &str, image: Value| json!([{"cmd_id": "c1", "line": "copy 10 20 30 40", "frame_seq": 1, "mode": mode, "image": image}]);
     // Dry-run reports it; nothing touches the clipboard.
     let (mut c, mut brain, h) = session(Mode::DryRun, false);
     let r = command(&mut brain, &mut c, copy("dry-run", good.clone()));
@@ -680,7 +681,11 @@ fn copy_puts_the_picture_on_the_clipboard_only_when_acting() {
             session(mode, private)
         };
         let r = command(&mut brain, &mut c, copy(mode.as_str(), good.clone()));
-        assert_eq!(r[0]["observed"], json!({"via": "clipboard", "copied": "picture"}), "{mode:?}");
+        assert_eq!(
+            r[0]["observed"],
+            json!({"via": "clipboard", "copied": "picture"}),
+            "{mode:?}"
+        );
         assert_eq!(*h.clipboard.borrow(), vec![signature.clone()]);
         assert!(h.posted.borrow().is_empty(), "copy posts no input");
     }
@@ -731,33 +736,54 @@ fn confirmations_wait_for_now_or_cancel_and_a_timeout_denies() {
     let left = c.confirm_remaining().unwrap();
     assert!(left > 9.0 && left <= 10.0, "{left}");
     // A request while one is waiting answers the first no (never silently).
-    brain.say("confirm.request", json!({"confirm_id": "k2", "summary": "press delete", "countdown_s": 3}));
+    brain.say(
+        "confirm.request",
+        json!({"confirm_id": "k2", "summary": "press delete", "countdown_s": 3}),
+    );
     c.pump(T).unwrap();
-    assert_eq!(brain.expect("confirm.reply"), json!({"confirm_id": "k1", "approved": false}));
+    assert_eq!(
+        brain.expect("confirm.reply"),
+        json!({"confirm_id": "k1", "approved": false})
+    );
     assert_eq!(c.pending_confirm().unwrap().confirm_id, "k2");
     // Now approves it, exactly one reply.
     assert!(c.answer_confirm(true).unwrap());
-    assert_eq!(brain.expect("confirm.reply"), json!({"confirm_id": "k2", "approved": true}));
+    assert_eq!(
+        brain.expect("confirm.reply"),
+        json!({"confirm_id": "k2", "approved": true})
+    );
     assert!(!c.answer_confirm(true).unwrap(), "no second reply");
     assert!(c.pending_confirm().is_none());
 
     // The countdown denies when the user does not choose.
     let (mut c, mut brain) = ask();
-    brain.say("confirm.request", json!({"confirm_id": "k3", "summary": "press return (send)", "countdown_s": 0.01}));
+    brain.say(
+        "confirm.request",
+        json!({"confirm_id": "k3", "summary": "press return (send)", "countdown_s": 0.01}),
+    );
     c.pump(T).unwrap();
     assert!(c.pending_confirm().is_some());
     std::thread::sleep(Duration::from_millis(30));
     c.pump(T).unwrap();
-    assert_eq!(brain.expect("confirm.reply"), json!({"confirm_id": "k3", "approved": false}));
+    assert_eq!(
+        brain.expect("confirm.reply"),
+        json!({"confirm_id": "k3", "approved": false})
+    );
     assert!(c.pending_confirm().is_none());
 
     // Esc twice denies a confirmation still waiting, before the nack.
     let (mut c, mut brain) = ask();
-    brain.say("confirm.request", json!({"confirm_id": "k4", "summary": "press return (send)", "countdown_s": 10}));
+    brain.say(
+        "confirm.request",
+        json!({"confirm_id": "k4", "summary": "press return (send)", "countdown_s": 10}),
+    );
     c.pump(T).unwrap();
     assert_eq!(c.on_user_event(esc(1.0)).unwrap(), Decision::Ignore);
     assert_eq!(c.on_user_event(esc(1.2)).unwrap(), Decision::KillAll);
-    assert_eq!(brain.expect("confirm.reply"), json!({"confirm_id": "k4", "approved": false}));
+    assert_eq!(
+        brain.expect("confirm.reply"),
+        json!({"confirm_id": "k4", "approved": false})
+    );
     assert_eq!(brain.expect("computer.input.nack")["scope"], json!("escape"));
 }
 

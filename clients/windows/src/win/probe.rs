@@ -316,7 +316,9 @@ mod tests {
         assert_eq!(protected(binding), Ok(()));
         assert_eq!(integrity(0), None);
         // A target that is gone cannot be verified: refused, not guessed.
-        assert!(matches!(protected(TargetBinding { pid: 0, start_time: 1 }), Err(e) if e.starts_with("protected_target:")));
+        assert!(
+            matches!(protected(TargetBinding { pid: 0, start_time: 1 }), Err(e) if e.starts_with("protected_target:"))
+        );
     }
 
     #[test]

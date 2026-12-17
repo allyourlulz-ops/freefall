@@ -7,9 +7,7 @@ use freefall_client_core::backend::{Desktop, OpenKind};
 use freefall_client_core::privacy::TargetBinding;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
-};
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow, SW_SHOWNOACTIVATE, SW_SHOWNORMAL};
 use windows::core::PCWSTR;
 
 use super::{capture, probe};
@@ -20,9 +18,7 @@ pub struct WinDesktop;
 
 /// The user's profile folder (`USERPROFILE`): the home of the known folders.
 fn home() -> Option<String> {
-    std::env::var("USERPROFILE")
-        .ok()
-        .filter(|h| open::absolute(h))
+    std::env::var("USERPROFILE").ok().filter(|h| open::absolute(h))
 }
 
 /// Where an app name is looked up: the Windows folder, System32, then every

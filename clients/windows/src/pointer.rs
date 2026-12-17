@@ -91,7 +91,10 @@ mod tests {
             assert_eq!(moves.len(), steps, "{speed:?}");
             assert!((moves[0] - 500.0 / steps as f64).abs() < 1e-9, "even steps: {speed:?}");
             assert_eq!(*moves.last().unwrap(), 500.0, "lands on the target");
-            let sleeps = out.iter().filter(|e| **e == PlannedEvent::Sleep { ms: STEP_MS }).count();
+            let sleeps = out
+                .iter()
+                .filter(|e| **e == PlannedEvent::Sleep { ms: STEP_MS })
+                .count();
             assert_eq!(sleeps, steps - 1, "a pause between steps: {speed:?}");
             assert_eq!(out.last().unwrap(), &PlannedEvent::MouseDown { button: Button::Left });
             // The lane follows the moves in order, each step after a pause.

@@ -52,11 +52,7 @@ fn decode(text: &str) -> Option<Vec<u8>> {
         }
         let mut n = 0u32;
         for (j, &b) in chunk.iter().enumerate() {
-            let v = if j >= 4 - pad {
-                0
-            } else {
-                val(b)?
-            };
+            let v = if j >= 4 - pad { 0 } else { val(b)? };
             n = (n << 6) | v;
         }
         out.push((n >> 16) as u8);
