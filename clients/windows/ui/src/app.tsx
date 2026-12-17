@@ -33,6 +33,7 @@ type CheckReport = {
   agents?: Record<string, string>
   permissions?: { name: string; status: string; note: string }[]
   mcp?: McpInfo
+  disclosure?: Disclosure
 }
 type KeySaved = { account: string; ok: boolean; error?: string | null }
 type Received = {
