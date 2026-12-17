@@ -203,6 +203,26 @@ function Invoke-PageClick([string] $Kind, [string] $Text) {
   if ($got -ne "clicked") { throw "button '$Text' was not found in the $Kind page (got '$got')" }
 }
 
+function Invoke-PageClickLike([string] $Kind, [string] $Text) {
+  $js = "(() => { const b = Array.from(document.querySelectorAll('button')).find(x => (x.textContent || '').includes(" +
+    (Get-JsString $Text) + ")); if (!b) return 'missing'; b.click(); return 'clicked'; })()"
+  $got = [string](Get-JsValue $Kind $js)
+  if ($got -ne "clicked") { throw "no button containing '$Text' was found in the $Kind page (got '$got')" }
+}
+
+function Test-PageButton([string] $Kind, [string] $Text, [string] $State) {
+  $js = "(() => { const b = Array.from(document.querySelectorAll('button')).find(x => (x.textContent || '').trim() === " +
+    (Get-JsString $Text) + "); if (!b) return 'missing'; return b.disabled ? 'disabled' : 'enabled'; })()"
+  $got = [string](Get-JsValue $Kind $js)
+  if ($got -ne $State) { throw "button '$Text' in the $Kind page is '$got', expected '$State'" }
+}
+
+function Click-Disclosure {
+  $js = '(() => { const b = document.querySelector(''button[role="checkbox"]''); if (!b) return ''missing''; b.click(); return ''clicked''; })()'
+  $got = [string](Get-JsValue "onboarding" $js)
+  if ($got -ne "clicked") { throw "the disclosure checkbox was not found in the onboarding page (got '$got')" }
+}
+
 function Set-AskText([string] $Text) {
   $js = "(() => { const i = document.querySelector('input'); if (!i) return 'missing'; " +
     "const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; " +
@@ -336,12 +356,42 @@ try {
                         "Just looking? Use the Demo model")) {
     if ($agent -notlike "*$needle*") { throw "the Agent page is missing: $needle" }
   }
+  # The model picker names who receives data with the default model, and the
+  # disclosure gates Continue until it is accepted.
+  Invoke-PageClickLike "onboarding" "Configure manually"
+  Get-TextWhen "onboarding" "Data goes to OpenRouter" 40 | Out-Null
   Invoke-PageClick "onboarding" "What is sent"
   $explain = Get-TextWhen "onboarding" "Nothing is captured or sent" 40
   foreach ($needle in @("What Freefall shares", "Nothing is captured or sent", "no key, no network",
                         "dry-runs one request", "clicks or types nothing", "Quit stops the brain")) {
     if ($explain -notlike "*$needle*") { throw "first-run explanation is missing: $needle" }
   }
+  Test-PageButton "onboarding" "Continue" "disabled"
+  Click-Disclosure
+  Get-TextWhen "onboarding" "You agreed: Freefall may send to OpenRouter." 20 | Out-Null
+  Test-PageButton "onboarding" "Continue" "enabled"
+
+  # The Permissions and Voice steps follow; spoken replies stay off by default.
+  Invoke-PageClick "onboarding" "Permissions"
+  $perms = Get-TextWhen "onboarding" "Screen capture" 30
+  foreach ($needle in @("Input injection", "Microphone")) {
+    if ($perms -notlike "*$needle*") { throw "the Permissions page is missing: $needle" }
+  }
+  Invoke-PageClick "onboarding" "Voice"
+  $voice = Get-TextWhen "onboarding" "Also speak replies" 30
+  if ($voice -notlike "*Off by default*") { throw "spoken replies are not off by default: $voice" }
+  Invoke-PageClick "onboarding" "What is sent"
+
+  # Another model means another recipient: Continue waits for a new acceptance
+  # and the page says who is new.
+  Invoke-PageClick "onboarding" "Agent"
+  Invoke-PageClick "onboarding" "OpenAI"
+  Invoke-PageClick "onboarding" "What is sent"
+  Get-TextWhen "onboarding" "New since you last agreed: OpenAI." 40 | Out-Null
+  Test-PageButton "onboarding" "Continue" "disabled"
+  Click-Disclosure
+  Get-TextWhen "onboarding" "You agreed: Freefall may send to OpenAI." 20 | Out-Null
+  Test-PageButton "onboarding" "Continue" "enabled"
 
   Write-Host "3/8 Demo needs no key or network and posts no input"
   Invoke-PageClick "onboarding" "Try Demo"

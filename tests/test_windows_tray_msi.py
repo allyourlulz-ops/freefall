@@ -96,7 +96,9 @@ def test_ci_proves_the_clean_x64_msi_install():
 
 def test_the_msi_bundles_inter_for_the_tray_look():
     build = BUILD.read_text(encoding="utf-8")
-    assert "fonts\\Inter-*.otf" in build
+    # The typeface is listed by literal path: a checkout whose path holds [ ]
+    # must not be read as a wildcard.
+    assert 'Get-ChildItem -LiteralPath (Join-Path $Here "fonts") -Filter "Inter-*.otf"' in build
     assert "OFL.txt" in build
     for name in ("Inter-Regular.otf", "Inter-Medium.otf", "Inter-SemiBold.otf"):
         assert (ROOT / "clients/windows/packaging/fonts" / name).is_file(), name
