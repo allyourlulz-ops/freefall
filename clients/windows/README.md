@@ -237,6 +237,10 @@ model picker naming the recipient, Continue waiting for the disclosure
 Permissions and Voice tabs, no-key Demo, one tray instance, typed Ask and
 Status, Stop, Retry, Quit stopping only its own brain child, a separate
 brain used but never owned, the installed CLI and uninstall. The proof
+passed again on the rebuilt MSI with the Motion-assisted page (sha256
+`5A331756F45079D9C3AF3999947E505CE33AB1AC4CBA3FFC0371A961A013ADDC`): the
+lens sliding between the onboarding tabs, the page arrivals, the voice
+switch and the status dot all went through the same eight steps. The proof
 drives the WebView2 pages over the WebView2 DevTools
 protocol on a loopback port the tray app adds for that run
 (`FREEFALL_UI_BROWSER_ARGS`), and reads the installed CLI's output, so it
