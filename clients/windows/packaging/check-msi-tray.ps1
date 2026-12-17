@@ -4,11 +4,13 @@
 
 .DESCRIPTION
   Run on an interactive Windows 10 22H2 or Windows 11 x64 desktop. Installs the
-  MSI, launches the Start menu shortcut, checks the first-run explanation and
-  the no-key/no-network Demo, opens typed Ask, Status, Stop and Retry, checks
-  one instance per user and that Quit stops the brain the app started. Then
-  starts a separate brain, checks the app uses it without owning it, keeps the
-  existing CLI working, and uninstalls. Leaves the MSI logs in -LogDir.
+  MSI, launches the Start menu shortcut, checks the first-run explanation, the
+  Agent page's model picker, the disclosure gate (Continue waits for the
+  acceptance and asks again for a new recipient), the Permissions and Voice
+  tabs and the no-key/no-network Demo, opens typed Ask, Status, Stop and Retry,
+  checks one instance per user and that Quit stops the brain the app started.
+  Then starts a separate brain, checks the app uses it without owning it, keeps
+  the existing CLI working, and uninstalls. Leaves the MSI logs in -LogDir.
 
   The tray dialogs are WebView2 pages hosting the React UI from bin\ui. The
   proof drives them over the DevTools protocol: for this run the app adds a
