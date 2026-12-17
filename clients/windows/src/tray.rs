@@ -207,10 +207,10 @@ pub fn live_for_app(spec: Option<&str>) -> String {
 /// (the short aliases `gemini`, `openai` and `realtime` included).
 pub fn live_provider_named(spec: &str) -> Option<&'static LiveProvider> {
     let (vendor, _) = sharing::split_spec(spec);
-    let canonical = match vendor.as_str() {
+    let canonical = match vendor {
         "gemini" => "gemini-live",
         "openai" | "realtime" => "openai-realtime",
-        _ => vendor.as_str(),
+        _ => vendor,
     };
     LIVE_PROVIDERS.iter().find(|p| p.vendor == canonical)
 }
