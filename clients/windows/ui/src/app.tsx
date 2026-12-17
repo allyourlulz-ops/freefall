@@ -850,9 +850,8 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
                 </div>
                 <p className="text-[12px] leading-4 text-(--ink-2)">{MODES.find((m) => m.id === mode)?.note ?? ''}</p>
                 <div className="flex items-center justify-between">
-                  <span className="text-[12.5px] text-(--ink)">Allow Drive mode</span>
                   <button type="button" onClick={() => pickDrive(!drive)} className={pillClass(drive)}>
-                    {drive ? 'On' : 'Off'}
+                    Allow Drive mode: {drive ? 'On' : 'Off'}
                   </button>
                 </div>
                 <p className="text-[11.5px] leading-4 text-(--ink-3)">
@@ -877,9 +876,8 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
                   How fast the agent&apos;s pointer moves in Drive. Your own mouse moves stay immediate.
                 </p>
                 <div className="flex items-center justify-between">
-                  <span className="text-[12.5px] text-(--ink)">Ask before acting</span>
                   <button type="button" onClick={() => setConfirm(!confirm)} className={pillClass(confirm)}>
-                    {confirm ? 'On' : 'Off'}
+                    Ask before acting: {confirm ? 'On' : 'Off'}
                   </button>
                 </div>
                 {confirm ? (

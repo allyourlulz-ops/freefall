@@ -190,6 +190,79 @@ def test_windows_sharing_picks_a_display_or_private_app_and_shows_the_scope():
         assert needle in readme, needle
 
 
+def test_windows_input_modes_are_opt_in_and_confirmations_wait_or_deny():
+    runner = (ROOT / "clients/core/src/runner.rs").read_text(encoding="utf-8")
+    assert "--drive-consent" in runner
+    assert "drive mode needs --drive-consent" in runner
+    session = (ROOT / "clients/core/src/session.rs").read_text(encoding="utf-8")
+    for needle in [
+        "PendingConfirm",
+        "pub fn publish_state",
+        "fn replace_selection",
+        "fn select_all",
+        "ax-select-all",
+        "ax-value",
+        "pub fn answer_confirm",
+    ]:
+        assert needle in session, needle
+    lines = (ROOT / "clients/core/src/lines.rs").read_text(encoding="utf-8")
+    assert "Copy {" in lines and '"copy"' in lines
+    backend = (ROOT / "clients/core/src/backend.rs").read_text(encoding="utf-8")
+    for needle in ["pub trait Desktop", "pub trait Clipboard", "OpenKind", "resolve_open", "set_pointer_speed"]:
+        assert needle in backend, needle
+    safety = (ROOT / "clients/core/src/safety.rs").read_text(encoding="utf-8")
+    assert "Ask," in safety and "pub fn confirm_wait" in safety
+    tray = (ROOT / "clients/windows/src/tray.rs").read_text(encoding="utf-8")
+    for needle in ["drive_consent", "pointer_speed", "pub fn input_mode", "pub fn confirm_policy"]:
+        assert needle in tray, needle
+    agent = (ROOT / "clients/windows/src/agent.rs").read_text(encoding="utf-8")
+    for needle in ["ConfirmPrompt", "fn sync_confirm", "fn sync_state", "Background needs a target app"]:
+        assert needle in agent, needle
+    input_rs = (ROOT / "clients/windows/src/win/input.rs").read_text(encoding="utf-8")
+    for needle in ["pointer::lane", "probe::protected", "foreground_protected", "probe::integrity"]:
+        assert needle in input_rs, needle
+    for name in ["open.rs", "pointer.rs", "integrity.rs", "win/desktop.rs", "win/clipboard.rs"]:
+        assert (ROOT / "clients/windows/src" / name).is_file(), name
+    pointer = (ROOT / "clients/windows/src/pointer.rs").read_text(encoding="utf-8")
+    assert "pub fn lane" in pointer and "STEP_PT" in pointer and "pub fn pointer_points" in pointer
+    integrity = (ROOT / "clients/windows/src/integrity.rs").read_text(encoding="utf-8")
+    assert "pub fn protected" in integrity and "protected_target:" in integrity
+    open_rs = (ROOT / "clients/windows/src/open.rs").read_text(encoding="utf-8")
+    assert "ShellExecuteW" in (ROOT / "clients/windows/src/win/desktop.rs").read_text(encoding="utf-8")
+    assert "pub fn resolve" in open_rs and "pub fn absolute" in open_rs
+    app = (ROOT / "clients/windows/ui/src/app.tsx").read_text(encoding="utf-8")
+    for needle in [
+        "Allow Drive mode",
+        "Pointer speed",
+        "Ask before acting",
+        "type: 'confirm'",
+        "function ConfirmBar",
+        "private: privateApp",
+        "pointer_speed: pointerSpeed",
+    ]:
+        assert needle in app, needle
+    check = CHECK.read_text(encoding="utf-8")
+    for needle in [
+        "Input mode",
+        "Allow Drive mode: Off",
+        "Pointer speed",
+        "Ask before acting: On",
+        'Test-PageButton "onboarding" "Drive" "disabled"',
+    ]:
+        assert needle in check, needle
+    readme = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
+    for needle in [
+        "--drive-consent",
+        "protected_target",
+        "Pointer speed",
+        "Allow Drive mode",
+        "client.state",
+        "copy X Y W H",
+        "replacement_unverified",
+    ]:
+        assert needle in readme, needle
+
+
 def test_the_readme_names_the_tray_lifecycle():
     text = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
     assert "freefall-tray" in text

@@ -32,7 +32,7 @@ fn write_png(png: &[u8]) -> Result<(), String> {
     }
     // SAFETY: the memory handle is either freed here or owned by the
     // clipboard; the clipboard is closed on every path.
-    let result = unsafe {
+    unsafe {
         let r = (|| -> Result<(), String> {
             EmptyClipboard().map_err(|e| format!("clipboard: empty: {e}"))?;
             let format = RegisterClipboardFormatW(w!("PNG"));
@@ -52,8 +52,7 @@ fn write_png(png: &[u8]) -> Result<(), String> {
         })();
         let _ = CloseClipboard();
         r
-    };
-    result
+    }
 }
 
 impl Clipboard for WinClipboard {

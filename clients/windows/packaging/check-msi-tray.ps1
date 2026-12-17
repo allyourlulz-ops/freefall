@@ -5,8 +5,9 @@
 .DESCRIPTION
   Run on an interactive Windows 10 22H2 or Windows 11 x64 desktop. Installs the
   MSI, launches the Start menu shortcut, checks the first-run explanation, the
-  Agent page's model picker and Share pickers (display and Private app), the
-  disclosure gate (Continue waits for the
+  Agent page's model picker and Share pickers (display and Private app), its
+  Input mode picker (Drive waits for Allow Drive mode), Pointer speed and
+  confirmation toggle, the disclosure gate (Continue waits for the
   acceptance and asks again for a new recipient), the Permissions and Voice
   tabs and the no-key/no-network Demo, opens typed Ask, Status, Stop and Retry,
   checks the tray's sharing scope line, one instance per user and that Quit
@@ -357,9 +358,19 @@ try {
   $onboard = Wait-Window "Welcome to Freefall" 40
   $agent = Get-TextWhen "onboarding" "Signed in on this PC" 40
   foreach ($needle in @("Signed in on this PC", "Safety checker", "Work through MCP",
-                        "Just looking? Use the Demo model", "Whole screen", "Shares display 1")) {
+                        "Just looking? Use the Demo model", "Whole screen", "Shares display 1",
+                        "Input mode", "Plans every step and posts nothing", "Pointer speed",
+                        "Ask before acting: On")) {
     if ($agent -notlike "*$needle*") { throw "the Agent page is missing: $needle" }
   }
+  # Drive stays off until Allow Drive mode is turned on (opt-in), and the
+  # prompt toggle is on by default with its countdown.
+  Test-PageButton "onboarding" "Drive" "disabled"
+  Test-PageButton "onboarding" "Allow Drive mode: Off" "enabled"
+  Invoke-PageClick "onboarding" "Allow Drive mode: Off"
+  Test-PageButton "onboarding" "Drive" "enabled"
+  Invoke-PageClick "onboarding" "Allow Drive mode: On"
+  Test-PageButton "onboarding" "Drive" "disabled"
   # The model picker names who receives data with the default model, and the
   # disclosure gates Continue until it is accepted.
   Invoke-PageClickLike "onboarding" "Configure manually"

@@ -35,7 +35,11 @@ Agent tab runs each agent CLI's own status command (through `freefall setup
 --json`: categories only), picks the provider, the safety checker and the MCP
 tunnel, and saves keys. It also has the Share pickers (each display found,
 **Whole screen** and the running apps as **Private: NAME**): the picked
-display and Private app go with `check` and `continue`. The What is sent tab
+display and Private app go with `check` and `continue`. The Input mode picker
+offers **Dry run**, **Background**, **Drive** (off until **Allow Drive mode**
+is turned on) and **Guide**; **Pointer speed** (Slow, Normal, Fast) and
+**Ask before acting** with its countdown (1–10 s, default 3) are beside it.
+The What is sent tab
 is a gate: Continue needs the
 disclosure accepted for everyone who receives data. The Permissions tab lists
 what applies on Windows. Voice keeps spoken replies off by default. The page
@@ -45,9 +49,12 @@ offers **Try Demo** on every tab and **Finish** on Practice:
   no API key, makes no network connection and dry-runs one request without
   posting input to any app. The Demo brain always runs as its own loopback
   child; it never borrows a separately started brain.
-- **Continue** / **Finish**: starts the normal dry-run session with the picked
-  provider, decider and speech to text. The CLI's `--mode drive` refusal is
-  unchanged; this tray milestone does not enable Drive.
+- **Continue** / **Finish**: starts the session with the picked provider,
+  decider, speech to text and input mode. Dry-run is the default; **Background**
+  needs a Private app (it acts through that app's own windows and never moves
+  the pointer); **Drive** needs **Allow Drive mode** (opt-in: it moves the real
+  pointer and types with the real keyboard, and is refused without consent);
+  **Guide** never acts.
 - **Quit**: exits without starting a brain.
 
 Freefall stops only the brain child it started itself. That child exits when
@@ -60,16 +67,98 @@ under `%LOCALAPPDATA%\Freefall`.
 
 Esc twice and the tray's **Stop** stop the current task; **Retry** resends the
 last request; **Quit** removes the tray icon and stops our brain child. The
-CLI and `--fake` keep their existing behaviour.
+Stop, Esc twice, user takeover and a lost brain connection let go of every key
+and button the agent holds and cancel the work in flight (see below). The CLI
+and `--fake` keep their existing behaviour.
+
+### Input modes, stop and confirmations
+
+`freefall-windows` takes `--mode dry-run|background|drive|guide` (default
+dry-run). `--mode drive` needs `--drive-consent`: it moves the real pointer
+and types with the real keyboard, so it is refused without the explicit
+opt-in. Dry-run plans every step and posts nothing; Guide refuses every acting
+line itself (`bad_command: guide mode never acts`), whatever the brain sends.
+Background acts on the bound target app only (Private mode): element lines go
+through UI Automation patterns, raw lines are window messages posted to the
+target's own windows, and the real pointer never moves and focus stays put.
+Without a Private app, Background is refused (`no_target_app`).
+
+Drive mode (`SendInput`, every record tagged `EVENT_TAG`) refuses while the
+user holds Shift, Ctrl, Alt or Win (keys the agent holds itself are left out);
+in Private mode every point, press and scroll must be on the target's window
+(UIA element checks too) and keys go out only while the app is in front.
+Whatever the agent holds is tracked and let go of by Esc twice, user takeover,
+the tray's Stop, `release all`, a `SendInput` that Windows cuts short and
+disconnect or exit; a held mouse button first goes back to where it went down.
+Esc twice stops in every mode; takeover (user input interrupting commands or a
+held key) is off in Background and Guide.
+
+**Protected or unverified targets** are refused instead of escalating or
+switching modes: the target's integrity level is read with
+`OpenProcessToken` + `GetTokenInformation(TokenIntegrityLevel)`. A target at a
+higher integrity level than Freefall (`protected_target: the target runs
+elevated …`) or one whose level cannot be read (`protected_target: … could
+not be verified`) is refused before any posted message, `SendInput` or UIA
+action. Whole-screen Drive also checks the foreground window's process.
+
+**Pointer speed** (Settings: Slow, Normal, Fast; the macOS factors 0.65, 1 and
+1.6) makes the agent's own pointer in Drive glide from where it is to each
+target in steps (240 pt every 30 ms at Normal, so 156 pt or 384 pt at the same
+pace). The planner's moves and the pointer lane's `move` lines use it; the
+user's own mouse moves are never paced, and Background never moves the real
+pointer at all.
+
+**App and folder opening** (`open "name"`): a well-known home folder
+(`downloads`, `desktop`, `documents`, …), an existing plain folder path (drive
+path, UNC share or `~`, standardized first), or an app named `<name>.exe` in
+the Windows folder, System32 or PATH (case-insensitive), opened with
+`ShellExecuteW`. Dry-run resolves and reports (`open`: `app` or `folder`);
+Background opens without bringing it forward, Drive brings it forward. In a
+Private session only the target app can be opened; a folder or another app is
+`off_target_app`. Missing names are `open_not_found`; a refused shell call
+is `open_failed`. Files are never opened as folders.
+
+**Instant commands and `client.state`**: every half second the page sends the
+user's pointer (global points, through its display's scale), held keys, the
+frontmost target (the target's name in Private mode, never another app's) and
+in Drive the consent. Only changes go out (the pointer coarsened to 50 points
+for the comparison), so the brain can place `scroll`, `click` and `type` at the
+pointer. The tray's Ask/Status and the CLI send it too.
+
+**Clipboard and selection**: `copy X Y W H` takes the PNG the brain cut from
+the frame (base64, checked to be a PNG of at most 12 MiB) and puts it on the
+clipboard as the registered `PNG` format (`OpenClipboard`,
+`SetClipboardData`). Dry-run reports it; Guide refuses it; a missing or bad
+picture is `bad_command: copy came without a picture`, and a refused clipboard
+is `copy_failed`. In Background, `press control+a` selects all the text in the
+target's focused field through UI Automation `TextPattern`, verified to cover
+the whole text (`ax-select-all`); the next `type` replaces the whole field
+through `ValuePattern.SetValue` and verifies the result (`ax-value`, never an
+append). A selection that changed is `stale_target`; a write that cannot be
+verified is `replacement_unverified`. With no verifiable field the shortcut
+stays refused in Background on Windows.
+
+**Confirmations**: risky actions show a per-action prompt with **Now** and
+**Cancel** in the Ask and Status windows (Enter is Now, Esc is Cancel) and a
+countdown. The page shows the brain's summary and the whole seconds left
+(`Confirm: … (3 s left; Now or Cancel, else it is not done)` in the summary
+too). If the user does not choose Now before the countdown ends, the client
+answers no and nothing is done; a second request while one waits answers the
+first no; Esc twice, Stop and a lost connection deny it. Turn **Ask before
+acting** off to deny every confirmation without asking. The headless CLI
+denies every confirmation (`ConfirmPolicy::Deny`).
 
 ### Models, keys and sharing
 
 `settings.ini` holds `onboarded=1`, `demo=1`, the picked `provider`, `model`,
 `decider`, `stt`, `voice` (spoken replies, off by default), `accepted` (who
 the user agreed to), the MCP `tunnel` address, the shared `display` (1 = the
-primary monitor, written only when it is not 1), the `private` app name and
-the comma-separated `exclude` list of apps hidden from capture. Unknown
-values are ignored. The tunnel token is never written there.
+primary monitor, written only when it is not 1), the `private` app name,
+the comma-separated `exclude` list of apps hidden from capture, the input
+`mode` (`dry-run`, `background`, `drive` or `guide`), `drive=1` for the
+Drive opt-in, `confirm=1` (the default; `0` denies without asking),
+`countdown` (1-10 s) and `pointer_speed` (`slow`, `normal` or `fast`).
+Unknown values are ignored. The tunnel token is never written there.
 
 API keys are never in `settings.ini`: each is one generic credential in the
 Windows Credential Manager, target `Freefall|<KEY>`, e.g. `Freefall|OPENAI_API_KEY`
@@ -118,11 +207,13 @@ kit's press and the status pill's dot eases to its new phase's colour.
 `prefers-reduced-motion` makes each change instant.
 
 The page and the tray app talk in JSON. The page posts `ready`, `ask`,
-`demo`, `continue`, `saveKey`, `forgetKey`, `quit`, `close` and `drag`; the
-tray app posts the status, the first-run text with the setup catalog
-(`onboarding`) and the answer to a key (`keySaved`). Esc and Enter are handled in the page (Esc
+`demo`, `confirm`, `continue`, `saveKey`, `forgetKey`, `quit`, `close` and
+`drag`; the tray app posts the status (including the input mode and a waiting
+confirmation), the first-run text with the setup catalog (`onboarding`) and
+the answer to a key (`keySaved`). Esc and Enter are handled in the page (Esc
 quits the first run and closes Ask or Status; Enter continues the first run
-and sends the Ask request), and dragging the header moves the window. The
+and sends the Ask request; while a confirmation waits, Enter is Now and Esc is
+Cancel), and dragging the header moves the window. The
 windows are per-monitor DPI aware and rounded.
 
 WebView2 is the Evergreen runtime: present on Windows 11, and installed on
@@ -164,7 +255,12 @@ $env:CARGO_TARGET_DIR = "C:\ft"
 | Accessibility | `IUIAutomation`, `ElementFromHandleBuildCache` on the target's windows, one cache request (control view, subtree) | `uia.rs` (`to_ax`, rect mapping, re-locating an element) |
 | Secure fields | `IsPassword` cached; the value is never in the cache request and is read afterwards for plain fields only, never for a password field or under one; a password field is never acted on by element | `uia.rs` (`reads_value`, `plan_act`) |
 | Act, background | `InvokePattern`, `TogglePattern`, `SelectionItemPattern`, `ExpandCollapsePattern`, `ValuePattern.SetValue`, `SetFocus`; raw lines as messages posted to the target's own windows (`WindowFromPoint` checked against the target; keys go to the target thread's focus window, or, when Windows reports none because the app is in the background, its caret window, active window, then topmost window). The pointer never moves. Shortcuts with modifiers need drive mode. | `uia.rs` (`plan_act`), `background.rs`, `winlist.rs` (`first_window`) |
-| Act, drive | `SendInput`, every record tagged `EVENT_TAG` in `dwExtraInfo`; refused while the user holds left or right Shift, Ctrl, Alt or Win (keys the agent holds itself are left out); in Private mode every point and press must be on the target's window and keys go out only while it is in front; punctuation through `VkKeyScanExW` on the foreground layout | `keys.rs` (`drive`, `modifier_guard`, `require_on_target`) |
+| Act, drive | `SendInput`, every record tagged `EVENT_TAG` in `dwExtraInfo`; refused while the user holds left or right Shift, Ctrl, Alt or Win (keys the agent holds itself are left out); in Private mode every point and press must be on the target's window and keys go out only while it is in front; punctuation through `VkKeyScanExW` on the foreground layout; the agent's pointer glides at the pointer speed, the user's mouse is never paced | `keys.rs` (`drive`, `modifier_guard`, `require_on_target`), `pointer.rs` (`lane`) |
+| Act, protected targets | `OpenProcessToken` + `GetTokenInformation(TokenIntegrityLevel)`: a higher-integrity target (or one whose level cannot be read) is refused with `protected_target` before any posted message, `SendInput` or UIA action; whole-screen Drive checks the foreground window's process | `integrity.rs`, `win/probe.rs` (`integrity`, `protected`) |
+| Selection (background) | `GetFocusedElement` + `IUIAutomationTextPattern.GetSelection` and `GetDocumentRange` (the whole text is selected, never a password field); the next `type` sets `ValuePattern.SetValue` and reads the value back | `ax.select_all`, `replace_selection`; core `session.rs` |
+| Open, clipboard | `ShellExecuteW`, known folders and PATH `<name>.exe` lookup (`resolve_open`); `OpenClipboard`, `SetClipboardData` with the `PNG` format | `open.rs`, `win/desktop.rs`, `win/clipboard.rs`; core `clipboard.rs` |
+| Client state, instant commands | `GetCursorPos` through the display's scale (`pointer_points`), `GetForegroundWindow` + start time; sent every 0.5 s only on change | `pointer.rs`, `win/desktop.rs`; core `session.rs` (`publish_state`) |
+| Confirmations | `confirm.request` → Now/Cancel prompt with a countdown in the Ask and Status windows (`Enter`/`Esc`); timeout, Esc twice, Stop and disconnect deny | core `session.rs` (`PendingConfirm`), `safety.rs` (`confirm_wait`); `agent.rs`, `app.tsx` |
 | Held keys and buttons | what the agent holds (`hold control`, `hold mouse`) is tracked and let go of on Esc twice, takeover, `release all`, a `SendInput` that Windows cuts short (including a character left half typed) and exit; `computer.input.nack` lists what was released | core `plan::Held`, `Input::release_all`; `keys.rs` |
 | Esc twice, takeover | `WH_KEYBOARD_LL` and `WH_MOUSE_LL` on their own thread, never swallowing input; the session polls them between brain messages and before every command; if the hook loop fails (`GetMessageW` returns -1) the session stops as if Esc was pressed twice | `hooks.rs`, core `safety.rs`, `session.rs` (`poll_user`) |
 
@@ -178,11 +274,13 @@ has focus: Windows does not pass input meant for an elevated window to a
 non-elevated process's hooks. Click a normal window first, or close the
 terminal running `freefall-windows`. The client says so before the first frame.
 
-Drive mode needs a consent UI the headless binary does not have, so
-`freefall-windows` refuses `--mode drive` today (TODO in
-`clients/core/src/runner.rs`). The drive fixes above are tested with fakes on
-any OS and, on the Windows runner, by `tests/e2e_windows.rs`; none has run on
-a real desktop yet.
+Drive mode is opt-in on Windows: the tray's **Allow Drive mode** (or
+`--drive-consent` on the CLI) is required, and without it the mode is refused,
+never quietly a dry run. The drive fixes above are tested with fakes on any OS;
+the real backends on a Windows desktop are exercised by `tests/e2e_windows.rs`
+(Esc twice and the hooks have run there; Drive moves the real pointer, so the
+tray's Drive is for an interactive desktop). The headless CLI denies every
+confirmation; the tray app shows Now and Cancel.
 
 The session sends `platform: "windows"` in `session.create`, so the brain plans
 ctrl shortcuts (`cmd` is the Windows key there), the safety gate confirms
@@ -226,8 +324,9 @@ make test-clients      # plus the real brain: tests/brain_platform.rs checks ctr
 Windows 10 22H2 or Windows 11 x64 desktop. It installs the MSI, checks the
 Start menu shortcut and the staged page, launches it, reads the first-run
 explanation, checks the Agent page's model picker names who receives data and
-its Share pickers (Whole screen, shares display 1),
-that Continue waits for the disclosure to be accepted, steps through the
+its Share pickers (Whole screen, shares display 1) and its Input mode
+picker (**Drive** waits for **Allow Drive mode**), **Pointer speed** and
+**Ask before acting**, that Continue waits for the disclosure to be accepted, steps through the
 Permissions and Voice tabs (spoken replies off by default) and picks another
 model to see the new recipient ask again, runs the offline Demo, proves one
 tray instance, typed Ask, Status, Stop, Retry and Quit, checks Demo makes
@@ -253,8 +352,20 @@ field, a Password field holding a known secret, a button), binds to the
 fixture in Private mode, types into the field and presses the button through
 UI Automation, and checks that the fixture saw the press, the secret never
 appeared in any tree, every read and frame was the fixture's, a full-screen
-frame is a JPEG of the primary display, and the hooks turn the user's Esc
-twice into a stop while ignoring the agent's own tagged Esc.
+frame is a JPEG of the primary display, the user's pointer and the foreground
+window stay where they were throughout Background, and the hooks turn the
+user's Esc twice into a stop while ignoring the agent's own tagged Esc.
+
+The new decisions have unit tests on any OS: `--drive-consent` and the
+mode rules (`runner.rs`), open resolution on Windows paths (`open.rs`),
+the pointer lane and display scale (`pointer.rs`), UIPI integrity levels
+(`integrity.rs`), the pointer speed setting (`tray.rs`), the status and mode
+line and the confirmation prompt (`agent.rs`, `win/tray.rs` tests), and the
+session tests for open, clipboard copy, confirmations (Now/Cancel, a timeout,
+Esc twice), `client.state` (only on change, never another app's name),
+select-all replacement and disconnect releasing held input
+(`tests/session_fake.rs`). The real Windows probes (`win/probe.rs`) check
+the integrity read on the PC.
 
 ## What has run on real Windows
 
