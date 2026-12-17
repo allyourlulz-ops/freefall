@@ -263,6 +263,128 @@ def test_windows_input_modes_are_opt_in_and_confirmations_wait_or_deny():
         assert needle in readme, needle
 
 
+def test_windows_drawings_companion_and_answer_cards():
+    draw = (ROOT / "clients/core/src/draw.rs").read_text(encoding="utf-8")
+    for needle in [
+        "pub enum DrawShape",
+        "pub struct DrawSpec",
+        "pub struct DrawBoard",
+        "pub fn asks_for_secret",
+        "pub fn strip_links",
+        "pub fn for_insert",
+        "pub fn secure_covers",
+        "pub fn place(",
+        "pub fn check_bounds",
+        "pub fn hit_test",
+        "pub fn card_layout",
+        "pub fn physical_rect",
+        "pub fn display_for",
+        "pub fn panel_local",
+        "pub fn clip_to",
+        "MAX_ON_SCREEN",
+        "MAX_KEPT",
+        "MIN_ALPHA",
+    ]:
+        assert needle in draw, needle
+    lines = (ROOT / "clients/core/src/lines.rs").read_text(encoding="utf-8")
+    for needle in ["Draw(DrawSpec)", "ClearInk", "PointElement", '"clear"', "fn parse_point"]:
+        assert needle in lines, needle
+    protocol = (ROOT / "clients/core/src/protocol.rs").read_text(encoding="utf-8")
+    for needle in ["pub struct AnswerInsert", "pub struct DrawEvent", '"draw"', "CAP_DRAW_VISIBLE"]:
+        assert needle in protocol, needle
+    backend = (ROOT / "clients/core/src/backend.rs").read_text(encoding="utf-8")
+    for needle in [
+        "pub trait Overlay",
+        "pub enum OverlayEvent",
+        "pub struct OverlayView",
+        "pub struct NoOverlay",
+        "fn secure_fields",
+        "fn target_at",
+        "fn write_text",
+    ]:
+        assert needle in backend, needle
+    session = (ROOT / "clients/core/src/session.rs").read_text(encoding="utf-8")
+    for needle in [
+        "fn run_draw",
+        "fn insert_refusal",
+        "pub fn insert_answer",
+        "pub fn poll_overlay",
+        "pub fn refresh_overlay",
+        "pub fn clear_drawings",
+        "off_target_app: Private mode inserts only into",
+        "draw_paused: the user turned drawing off",
+        "draw_secure_field: never drawn over a password field",
+        "AnswerInsert",
+        "DrawEvent",
+        "pub fn board",
+    ]:
+        assert needle in session, needle
+    fake = (ROOT / "clients/core/tests/session_fake.rs").read_text(encoding="utf-8")
+    for needle in [
+        "fn guide_draws_and_points_with_zero_posted_input",
+        "fn drawings_never_cover_password_fields_and_pause_when_turned_off",
+        "fn answer_copy_and_insert_go_through_the_safety_gate_and_private_target",
+        "fn element_drawings_follow_the_bound_app_and_its_password_fields",
+        "fn draw_capabilities_follow_full_screen_and_drawings_visibility",
+        "the_board_limits_kept_and_old_drawings",
+    ]:
+        assert needle in fake, needle
+    overlay = (ROOT / "clients/windows/src/win/overlay.rs").read_text(encoding="utf-8")
+    for needle in [
+        "impl Overlay for WinOverlay",
+        "UpdateLayeredWindow",
+        "CreateDIBSection",
+        "DrawTextW",
+        "SetWindowDisplayAffinity",
+        "WDA_EXCLUDEFROMCAPTURE",
+        "WDA_NONE",
+        "WS_EX_LAYERED",
+        "WS_EX_TRANSPARENT",
+        "GetAsyncKeyState",
+        "fn render_panel",
+        "fn draw_companion",
+        "fn draw_pointer",
+    ]:
+        assert needle in overlay, needle
+    ax = (ROOT / "clients/windows/src/win/ax.rs").read_text(encoding="utf-8")
+    assert "fn secure_fields" in ax and "fn secure_walk" in ax
+    desktop = (ROOT / "clients/windows/src/win/desktop.rs").read_text(encoding="utf-8")
+    assert "fn target_at" in desktop and "WindowFromPoint" in desktop
+    clipboard = (ROOT / "clients/windows/src/win/clipboard.rs").read_text(encoding="utf-8")
+    assert "fn write_text" in clipboard and "CF_UNICODETEXT" in clipboard
+    agent = (ROOT / "clients/windows/src/agent.rs").read_text(encoding="utf-8")
+    for needle in ["poll_overlay", "refresh_overlay", "cfg.drawings", "cfg.drawings_visible"]:
+        assert needle in agent, needle
+    tray = (ROOT / "clients/windows/src/tray.rs").read_text(encoding="utf-8")
+    assert "pub drawings" in tray and "pub drawings_visible" in tray
+    app = (ROOT / "clients/windows/ui/src/app.tsx").read_text(encoding="utf-8")
+    for needle in [
+        "Let Freefall draw on my screen",
+        "Let the model see its drawings",
+        "drawings_visible: drawingsVisible",
+    ]:
+        assert needle in app, needle
+    check = CHECK.read_text(encoding="utf-8")
+    for needle in [
+        "Let Freefall draw on my screen: On",
+        "Let the model see its drawings: On",
+        "drawing toggles: drawings and their visibility",
+    ]:
+        assert needle in check, needle
+    readme = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
+    for needle in [
+        "Drawing, the companion and Guide",
+        "draw_secure_field",
+        "draw_paused",
+        "draw_limit",
+        "off_target_app",
+        "WDA_EXCLUDEFROMCAPTURE",
+        "draw.event",
+        "CF_UNICODETEXT",
+    ]:
+        assert needle in readme, needle
+
+
 def test_the_readme_names_the_tray_lifecycle():
     text = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
     assert "freefall-tray" in text

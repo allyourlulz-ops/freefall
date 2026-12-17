@@ -6,8 +6,9 @@
   Run on an interactive Windows 10 22H2 or Windows 11 x64 desktop. Installs the
   MSI, launches the Start menu shortcut, checks the first-run explanation, the
   Agent page's model picker and Share pickers (display and Private app), its
-  Input mode picker (Drive waits for Allow Drive mode), Pointer speed and
-  confirmation toggle, the disclosure gate (Continue waits for the
+  Input mode picker (Drive waits for Allow Drive mode), Pointer speed,
+  confirmation toggle and Drawing toggles (turning drawing off disables its
+  visibility), the disclosure gate (Continue waits for the
   acceptance and asks again for a new recipient), the Permissions and Voice
   tabs and the no-key/no-network Demo, opens typed Ask, Status, Stop and Retry,
   checks the tray's sharing scope line, one instance per user and that Quit
@@ -374,7 +375,8 @@ try {
   foreach ($needle in @("Signed in on this PC", "Safety checker", "Work through MCP",
                         "Just looking? Use the Demo model", "Whole screen", "Shares display 1",
                         "Input mode", "Plans every step and posts nothing", "Pointer speed",
-                        "Ask before acting: On")) {
+                        "Ask before acting: On", "Drawing",
+                        "Let Freefall draw on my screen: On", "Let the model see its drawings: On")) {
     if ($agent -notlike "*$needle*") { throw "the Agent page is missing: $needle" }
   }
   # Drive stays off until Allow Drive mode is turned on (opt-in), and the
@@ -386,6 +388,16 @@ try {
   Test-PageButton "onboarding" "Drive" "enabled"
   Invoke-PageClick "onboarding" "Allow Drive mode: On"
   Test-PageButton "onboarding" "Drive" "disabled"
+  # Drawing and its visibility are on by default; turning drawing off disables
+  # the visibility toggle, and turning it back on enables it again.
+  Write-Host "  drawing toggles: drawings and their visibility"
+  Test-PageButton "onboarding" "Let Freefall draw on my screen: On" "enabled"
+  Test-PageButton "onboarding" "Let the model see its drawings: On" "enabled"
+  Invoke-PageClick "onboarding" "Let Freefall draw on my screen: On"
+  Test-PageButton "onboarding" "Let Freefall draw on my screen: Off" "enabled"
+  Test-PageButton "onboarding" "Let the model see its drawings: On" "disabled"
+  Invoke-PageClick "onboarding" "Let Freefall draw on my screen: Off"
+  Test-PageButton "onboarding" "Let the model see its drawings: On" "enabled"
   Write-Host "  sharing and disclosure gate"
   # The model picker names who receives data with the default model, and the
   # disclosure gates Continue until it is accepted.

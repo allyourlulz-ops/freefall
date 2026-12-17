@@ -148,6 +148,87 @@ first no; Esc twice, Stop and a lost connection deny it. Turn **Ask before
 acting** off to deny every confirmation without asking. The headless CLI
 denies every confirmation (`ConfirmPolicy::Deny`).
 
+### Drawing, the companion and Guide
+
+The session advertises the `draw` capability, so the brain sends the `x-draw`
+lines: `box`, `highlight`, `circle`, `ellipse`, `line`, `arrow`, `stroke`,
+`step`, `label`, `card`, `text`, `pen`, `marker`, `erase` and `answer` (with
+the aliases `rect`, `rectangle`, `oval`, `polyline`, `highlighter`, `badge`,
+`eraser` and `callout`, and an `ink` prefix), plus `point X Y ["label"]`,
+`point #N ["label"]` and `clear`. They are acknowledged with
+`observed.via: "overlay"` and **never post input**, in every mode — Guide
+included, where a whole scenario of pointers, shapes, ink and an answer card
+produces annotations with zero posted events. The parser, limits (120-char
+labels, 600-char cards, 4000-char answers, 48 stroke points, 64 ink moves,
+steps 1-99, widths 1-24, speeds 50-4000, `#RRGGBB[AA]` alpha floor `40`,
+refused system marks), secret-asking text check, link stripping, placements,
+the board (24 drawings on screen, the oldest unkept pushed out; 8 kept;
+about 6 s then a fade), card and answer layout, secure-field check, hit
+testing and per-display clipping live in `clients/core/src/draw.rs`, tested
+on any OS.
+
+Drawings of `#N` use the named element table (`WireCommand.element`, mapped
+from the frame's pixels to global points); a missing or dropped table or an
+element that changed is `stale_target`. Out-of-frame points, two equal arrow
+points and other bad geometry are `bad_command`; over the limits is
+`draw_limit`; with drawing turned off in Settings every new drawing is
+`draw_paused` (erase and clear still work). `draw_secure_field: never drawn
+over a password field` refuses any drawing whose ink would cover a password
+field: in Private mode the bound app's fields (`WinAx::secure_fields`, UI
+Automation cached `IsPassword` frames only — never a value, never below a
+password field — mapped to global points through each display's scale); in
+full screen the fields of the app owning the window under the drawing
+(`WinDesktop::target_at`, `WindowFromPoint` + its process instance).
+
+**The overlay** (`win/overlay.rs`): one topmost, layered, non-activating
+`WS_POPUP` panel per display, placed at the monitor's physical rectangle
+(`origin × scale`, `size × scale`) so mixed-DPI monitors line up, clipped to
+each panel. Shapes, ink, labels, note cards and the answer card are drawn
+into a premultiplied BGRA DIB (`CreateDIBSection` + `UpdateLayeredWindow`);
+GDI text (`DrawTextW` on a scratch DIB) gives coverage masks composited in
+the drawing colour. Highlight, box, circle, ellipse, curved and straight
+arrows, smoothed stroke/pen/marker ink drawn at its pace, numbered step
+badges, label pills with the Freefall mark, text, note cards and the answer
+card (Markdown headings, bullets, numbered lines, code and rules). The
+panels are click-through (`WS_EX_TRANSPARENT`) everywhere except over a
+drawing's outline, label, badge, card or close button; a click is hit-tested
+by the same pure layout as the drawing (`GetAsyncKeyState` reads the buttons
+without a message loop). The close button (on the hovered drawing) and a
+card tap dismiss a drawing and send `draw.event dismissed` (right-click
+too); `erase @id` and `erase X Y W H` remove drawings on the overlay.
+
+**The companion** is a pill at the top centre of the display holding the
+pointer: a status dot whose animation and colour follow the task (Working
+canopy pulse, Paused/Waiting/Confirm amber, Listening teal, Error red, Done
+green) and the current label, or the confirmation summary and seconds left.
+It is always click-through (never blocks the app under it). **Guide's
+pointer** (`point X Y "label"` or `point #N`) draws a pulsing orange ring,
+ripple and label for 4 s; `point "..."` (the brain's pointer lane) stays a
+noop.
+
+**Capture visibility**: the panels are excluded from screen capture with
+`SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` unless the model may see
+the drawings — full screen with drawings visible (`draw.visible` in
+`session.create`, which is never sent in Private mode). Settings has
+**Let Freefall draw on my screen** (`drawings=1`, the default) and **Let the
+model see its drawings** (`drawings_visible=1`, the default; disabled while
+drawing is off). `visible_to_model` and the capability follow those settings
+and the capture scope.
+
+**The answer card** has **Copy**, **Insert** and close: Copy writes the
+answer's exact text on the clipboard (`CF_UNICODETEXT`); Insert sends
+`answer.insert` with the text flattened to one line by the same rule as the
+brain (whitespace collapsed, Unicode control and format characters removed,
+at most 2000 chars). The brain runs it as a `type` line through the safety
+gate in the session's mode, and the next `type` line is its own: in Private
+Drive, when the shared app is not frontmost, it is refused before any backend
+with `off_target_app: Private mode inserts only into <app>; switch to it and
+try again`; otherwise the normal mode, target and safety checks apply (Dry
+run plans it, Guide refuses it). A brain `insert` or `bad_event` error, Stop,
+Esc twice/takeover and a finished task clear the wait. One Esc clears every
+drawing and sends `draw.event cleared` (with the `@id`s); Esc twice still
+stops everything. The background model can `clear` its own drawings.
+
 ### Models, keys and sharing
 
 `settings.ini` holds `onboarded=1`, `demo=1`, the picked `provider`, `model`,
@@ -157,7 +238,9 @@ primary monitor, written only when it is not 1), the `private` app name,
 the comma-separated `exclude` list of apps hidden from capture, the input
 `mode` (`dry-run`, `background`, `drive` or `guide`), `drive=1` for the
 Drive opt-in, `confirm=1` (the default; `0` denies without asking),
-`countdown` (1-10 s) and `pointer_speed` (`slow`, `normal` or `fast`).
+`countdown` (1-10 s), `pointer_speed` (`slow`, `normal` or `fast`),
+`drawings=1` (let Freefall draw on screen; the default) and
+`drawings_visible=1` (let the model see its drawings; the default).
 Unknown values are ignored. The tunnel token is never written there.
 
 API keys are never in `settings.ini`: each is one generic credential in the
@@ -253,12 +336,13 @@ $env:CARGO_TARGET_DIR = "C:\ft"
 | Capture, full screen | Windows.Graphics.Capture monitor item of the picked display, D3D11 staging readback, WIC JPEG; excluded apps' windows blacked out | `frame.rs` (crop, blacken, downscale to 1920 wide), core `gate.rs` (changed rect, 1 s heartbeat) |
 | Capture, Private mode | one capture item per top-level window of the target, composited on black; no window or a failed window capture means no frame; `Frame.owner` is the target; the owner and start time are re-read before and after each read and sharing stops when the app exits, is replaced or is excluded | `frame.rs` (composite), `winlist.rs` (paint order, excluded bindings), core `privacy.rs`, `session.rs` |
 | Accessibility | `IUIAutomation`, `ElementFromHandleBuildCache` on the target's windows, one cache request (control view, subtree) | `uia.rs` (`to_ax`, rect mapping, re-locating an element) |
-| Secure fields | `IsPassword` cached; the value is never in the cache request and is read afterwards for plain fields only, never for a password field or under one; a password field is never acted on by element | `uia.rs` (`reads_value`, `plan_act`) |
+| Secure fields | `IsPassword` cached; the value is never in the cache request and is read afterwards for plain fields only, never for a password field or under one; a password field is never acted on by element; the same cached frames (never values or subtrees) are reported to the drawing layer so nothing is drawn over one | `uia.rs` (`reads_value`, `plan_act`), `win/ax.rs` (`secure_fields`); core `draw.rs` (`secure_covers`) |
 | Act, background | `InvokePattern`, `TogglePattern`, `SelectionItemPattern`, `ExpandCollapsePattern`, `ValuePattern.SetValue`, `SetFocus`; raw lines as messages posted to the target's own windows (`WindowFromPoint` checked against the target; keys go to the target thread's focus window, or, when Windows reports none because the app is in the background, its caret window, active window, then topmost window). The pointer never moves. Shortcuts with modifiers need drive mode. | `uia.rs` (`plan_act`), `background.rs`, `winlist.rs` (`first_window`) |
 | Act, drive | `SendInput`, every record tagged `EVENT_TAG` in `dwExtraInfo`; refused while the user holds left or right Shift, Ctrl, Alt or Win (keys the agent holds itself are left out); in Private mode every point and press must be on the target's window and keys go out only while it is in front; punctuation through `VkKeyScanExW` on the foreground layout; the agent's pointer glides at the pointer speed, the user's mouse is never paced | `keys.rs` (`drive`, `modifier_guard`, `require_on_target`), `pointer.rs` (`lane`) |
 | Act, protected targets | `OpenProcessToken` + `GetTokenInformation(TokenIntegrityLevel)`: a higher-integrity target (or one whose level cannot be read) is refused with `protected_target` before any posted message, `SendInput` or UIA action; whole-screen Drive checks the foreground window's process | `integrity.rs`, `win/probe.rs` (`integrity`, `protected`) |
 | Selection (background) | `GetFocusedElement` + `IUIAutomationTextPattern.GetDocumentRange().Select()` and `GetSelection` (the whole text is selected, never a password field); the next `type` sets `ValuePattern.SetValue` and reads the value back | `ax.select_all`, `replace_selection`; core `session.rs` |
-| Open, clipboard | `ShellExecuteW`, known folders and PATH `<name>.exe` lookup (`resolve_open`); `OpenClipboard`, `SetClipboardData` with the `PNG` format | `open.rs`, `win/desktop.rs`, `win/clipboard.rs`; core `clipboard.rs` |
+| Open, clipboard | `ShellExecuteW`, known folders and PATH `<name>.exe` lookup (`resolve_open`); `OpenClipboard`, `SetClipboardData` with the `PNG` format and `CF_UNICODETEXT` (the answer card's Copy) | `open.rs`, `win/desktop.rs`, `win/clipboard.rs`; core `clipboard.rs`, `draw.rs` (`for_insert`) |
+| Drawings, companion, Guide | `CreateWindowExW` (per display `WS_POPUP`, `WS_EX_LAYERED \| WS_EX_TRANSPARENT \| WS_EX_TOOLWINDOW \| WS_EX_TOPMOST \| WS_EX_NOACTIVATE`), `CreateDIBSection`, `UpdateLayeredWindow`, `CreateFontW` + `DrawTextW` text masks, `SetWindowDisplayAffinity` (`WDA_EXCLUDEFROMCAPTURE` unless full screen with drawings visible), `GetAsyncKeyState` clicks, `GetCursorPos`, `WindowFromPoint` (`target_at`), `IsPassword` frames (`secure_fields`) | core `draw.rs` (parser, limits, placements, board, layout, hit test, secure covers, panels, answer text), `session.rs` (draw/clear/point, Copy, Insert, Esc clear, `draw.event`), `win/overlay.rs` |
 | Client state, instant commands | `GetCursorPos` through the display's scale (`pointer_points`), `GetForegroundWindow` + start time; sent every 0.5 s only on change | `pointer.rs`, `win/desktop.rs`; core `session.rs` (`publish_state`) |
 | Confirmations | `confirm.request` → Now/Cancel prompt with a countdown in the Ask and Status windows (`Enter`/`Esc`); timeout, Esc twice, Stop and disconnect deny | core `session.rs` (`PendingConfirm`), `safety.rs` (`confirm_wait`); `agent.rs`, `app.tsx` |
 | Held keys and buttons | what the agent holds (`hold control`, `hold mouse`) is tracked and let go of on Esc twice, takeover, `release all`, a `SendInput` that Windows cuts short (including a character left half typed) and exit; `computer.input.nack` lists what was released | core `plan::Held`, `Input::release_all`; `keys.rs` |
@@ -325,8 +409,9 @@ Windows 10 22H2 or Windows 11 x64 desktop. It installs the MSI, checks the
 Start menu shortcut and the staged page, launches it, reads the first-run
 explanation, checks the Agent page's model picker names who receives data and
 its Share pickers (Whole screen, shares display 1) and its Input mode
-picker (**Drive** waits for **Allow Drive mode**), **Pointer speed** and
-**Ask before acting**, that Continue waits for the disclosure to be accepted, steps through the
+picker (**Drive** waits for **Allow Drive mode**), **Pointer speed**,
+**Ask before acting** and the **Drawing** toggles (turning drawing off
+disables their visibility), that Continue waits for the disclosure to be accepted, steps through the
 Permissions and Voice tabs (spoken replies off by default) and picks another
 model to see the new recipient ask again, runs the offline Demo, proves one
 tray instance, typed Ask, Status, Stop, Retry and Quit, checks Demo makes
@@ -364,8 +449,16 @@ line and the confirmation prompt (`agent.rs`, `win/tray.rs` tests), and the
 session tests for open, clipboard copy, confirmations (Now/Cancel, a timeout,
 Esc twice), `client.state` (only on change, never another app's name),
 select-all replacement and disconnect releasing held input
-(`tests/session_fake.rs`). The real Windows probes (`win/probe.rs`) check
-the integrity read on the PC.
+(`tests/session_fake.rs`). Drawings have their own tests: parsing, limits,
+placements, mixed-DPI panels and clipping, the board, secure fields, hit
+testing, colours and ink pacing (`draw.rs`), the draw/clear/point lines
+(`lines.rs`), and in `tests/session_fake.rs` a Guide scenario with zero
+posted input, drawings refused over password fields and while paused, the
+board limits, Copy and Insert through the private target and mode rules,
+element drawings and the capabilities. The real Windows probes
+(`win/probe.rs`) check the integrity read on the PC; the overlay and
+`secure_fields`/`target_at` type-check for Windows and are driven on the
+installed app's Agent page by the proof below.
 
 ## What has run on real Windows
 
