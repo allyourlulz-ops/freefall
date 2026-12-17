@@ -56,8 +56,10 @@ pub fn input_devices() -> Vec<String> {
         if r != MMSYSERR_NOERROR {
             continue;
         }
-        let len = caps.szPname.iter().position(|&c| c == 0).unwrap_or(caps.szPname.len());
-        out.push(String::from_utf16_lossy(&caps.szPname[..len]));
+        // WAVEINCAPSW is packed: read the name aligned into a local first.
+        let pname: [u16; 32] = unsafe { std::ptr::read_unaligned(std::ptr::addr_of!(caps.szPname)) };
+        let len = pname.iter().position(|&c| c == 0).unwrap_or(pname.len());
+        out.push(String::from_utf16_lossy(&pname[..len]));
     }
     out
 }

@@ -94,7 +94,7 @@ impl WinSpeech {
         let worker = thread::Builder::new()
             .name("freefall-speech".into())
             .spawn(move || {
-                let mut w = Worker {
+                let w = Worker {
                     jobs: jobs_rx,
                     cloud_rx,
                     cloud_tx: worker_cloud_tx,
