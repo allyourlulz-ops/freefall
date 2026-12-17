@@ -32,7 +32,8 @@ use wry::{Rect, Theme, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWin
 use super::tray::Kind;
 use crate::agent::{Phase, Status};
 use crate::sharing;
-use crate::tray::Settings;
+use crate::tray::{Settings, TalkKey};
+use freefall_client_core::voice::{CLOUD_VOICES, SpeechModels};
 
 thread_local! {
     static VIEWS: RefCell<HashMap<isize, WebView>> = RefCell::new(HashMap::new());
@@ -263,16 +264,24 @@ pub(crate) fn status(hwnd: HWND, st: &Status) {
         Phase::Error => "error",
     };
     let message = serde_json::json!({
-        "status": { "phase": phase, "line": st.line, "summary": st.summary() }
+        "status": {
+            "phase": phase,
+            "line": st.line,
+            "summary": st.summary(),
+            "listening": st.listening,
+            "talk_key": st.talk_key.label(),
+            "voice_note": st.voice_note,
+        }
     });
     send(hwnd, &message.to_string());
 }
 
-/// Post the first-run text (the same text `tray.rs` tests) and the setup
+/// Post the first-run text (the same text `tray.rs` tests), the setup
 /// catalog: every provider, the decider choices for the selected model, the
 /// key accounts saved in the Windows Credential Manager (names only, never a
-/// key) and the settings picked so far.
-pub(crate) fn first_run(hwnd: HWND, text: &str, settings: &Settings) {
+/// key), the voice choices (talk keys, microphones, voices and the speech
+/// models on disk) and the settings picked so far.
+pub(crate) fn first_run(hwnd: HWND, text: &str, settings: &Settings, speech: &SpeechModels) {
     let providers: Vec<serde_json::Value> = sharing::PROVIDERS
         .iter()
         .map(|p| {
@@ -319,6 +328,14 @@ pub(crate) fn first_run(hwnd: HWND, text: &str, settings: &Settings) {
         .map(|(name, _)| name)
         .take(8)
         .collect();
+    let talk_keys: Vec<serde_json::Value> = TalkKey::ALL
+        .iter()
+        .map(|k| serde_json::json!({ "id": k.as_str(), "label": k.label() }))
+        .collect();
+    let voices: Vec<serde_json::Value> = super::audio::local_voices()
+        .into_iter()
+        .map(|(id, name)| serde_json::json!({ "id": id, "name": name }))
+        .collect();
     let catalog = serde_json::json!({
         "providers": providers,
         "deciders": deciders,
@@ -329,6 +346,15 @@ pub(crate) fn first_run(hwnd: HWND, text: &str, settings: &Settings) {
         "decider": settings.decider,
         "stt": settings.stt,
         "voice": settings.voice,
+        "talk_key": settings.talk_key.as_str(),
+        "talk_keys": talk_keys,
+        "microphone": settings.microphone,
+        "microphones": super::audio::input_devices(),
+        "voice_engine": settings.voice_engine.as_str(),
+        "voice_name": settings.voice_name,
+        "voices": voices,
+        "cloud_voices": CLOUD_VOICES,
+        "speech": speech.snapshot_json(),
         "tunnel": settings.tunnel_url,
         "tunnelSaved": crate::credentials::read(sharing::TUNNEL_ACCOUNT).is_some(),
         "display": settings.display,
@@ -356,12 +382,25 @@ pub(crate) fn first_run(hwnd: HWND, text: &str, settings: &Settings) {
 /// Post the answer to the page's setup check: the brain's report (agent
 /// categories, a trusted cloudflared, permissions and the tunnel check,
 /// names only) for the selection key the page sent, or why it failed.
+/// Post the answer to the page's setup check: the brain's report (agent
+/// categories, a trusted cloudflared, permissions and the tunnel check,
+/// names only) for the selection key the page sent, or why it failed.
 pub(crate) fn checks(hwnd: HWND, key: &str, result: &Result<String, String>) {
     let message = match result {
         Ok(text) => format!("{{\"checksFor\":{},\"checks\":{text}}}", json(key)),
         Err(e) => format!("{{\"checksFor\":{},\"checksError\":{}}}", json(key), json(e)),
     };
     send(hwnd, &message);
+}
+
+/// Post the on-device speech models' new state (`speech`) and, when a
+/// download just finished ready, the model to use (`speechInstalled`).
+pub(crate) fn speech(hwnd: HWND, speech: &SpeechModels, installed: Option<&str>) {
+    let mut message = serde_json::json!({ "speech": speech.snapshot_json() });
+    if let Some(id) = installed {
+        message["speechInstalled"] = serde_json::json!(id);
+    }
+    send(hwnd, &message.to_string());
 }
 
 /// Post one JSON message to the page in a window (a reply to `saveKey` or

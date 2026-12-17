@@ -27,6 +27,7 @@ use freefall_client_core::fakes;
 use freefall_client_core::plan::PointerSpeed;
 use freefall_client_core::protocol::Mode;
 use freefall_client_core::safety::UserEvent;
+use freefall_client_core::voice::{SpeechJob, SpeechModels};
 use windows::Win32::Foundation::{
     CloseHandle, COLORREF, ERROR_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT,
     WPARAM,
@@ -179,6 +180,7 @@ fn run_app() -> i32 {
         launch,
         Some(monitor),
         pick_target,
+        Some(super::audio::talk_held),
     );
     let app = Rc::new(RefCell::new(TrayApp::new(worker, settings, paths.settings.clone())));
     let tray = match app.borrow_mut().create_tray(&app) {
@@ -340,8 +342,8 @@ fn launch(cmd: &tray::BrainCommand) -> Result<std::process::Child, String> {
     super::brain::spawn(cmd)
 }
 
-fn monitor() -> Result<Box<dyn FnMut() -> Vec<UserEvent>>, String> {
-    let m = super::monitor::Monitor::start()?;
+fn monitor(talk: crate::tray::TalkKey) -> Result<Box<dyn FnMut() -> Vec<UserEvent>>, String> {
+    let m = super::monitor::Monitor::start(Some(talk))?;
     Ok(Box::new(move || m.drain()))
 }
 
@@ -401,6 +403,12 @@ struct TrayApp {
     onboarding: Option<HWND>,
     ask: Option<HWND>,
     status_window: Option<HWND>,
+    /// The on-device speech models on disk, downloading or removing.
+    speech: SpeechModels,
+    /// The output lines of the removal in flight (`speech-model remove`).
+    speech_remove_output: Vec<String>,
+    /// The last speech state posted to the onboarding page.
+    speech_posted: Option<serde_json::Value>,
     icon_added: bool,
     quitting: bool,
 }
@@ -426,6 +434,9 @@ impl TrayApp {
             onboarding: None,
             ask: None,
             status_window: None,
+            speech: SpeechModels::default(),
+            speech_remove_output: Vec::new(),
+            speech_posted: None,
             icon_added: false,
             quitting: false,
         }
@@ -508,6 +519,7 @@ impl TrayApp {
         {
             super::web::checks(hwnd, &key, &result);
         }
+        self.sync_speech();
         let ready: Vec<(Kind, HWND)> = PENDING.with(|p| p.borrow_mut().drain(..).collect());
         for (kind, hwnd) in ready {
             send_state(self, kind, hwnd);
@@ -522,6 +534,127 @@ impl TrayApp {
             self.status = s;
             self.update_tip();
             self.refresh_windows();
+        }
+    }
+
+    /// The background speech-model command's new lines and end: the state
+    /// machine keeps what is on disk, the download progress or the removal
+    /// error, and the onboarding page gets the new snapshot.
+    fn sync_speech(&mut self) {
+        let mut changed = false;
+        let mut installed: Option<String> = None;
+        while let Some((job, lines, done)) = super::speechmodel::poll() {
+            match job {
+                SpeechJob::Status => {
+                    if let Some(ok) = done {
+                        self.speech.end_status(ok, &lines);
+                    } else {
+                        for line in &lines {
+                            self.speech.apply_status_line(line);
+                        }
+                    }
+                    changed = true;
+                }
+                SpeechJob::Install(_) => {
+                    for line in &lines {
+                        self.speech.install_line(line);
+                    }
+                    if done.is_some() {
+                        installed = self.speech.end_install();
+                        changed = true;
+                    } else if !lines.is_empty() {
+                        changed = true;
+                    }
+                }
+                SpeechJob::Remove(_) => {
+                    self.speech_remove_output.extend(lines);
+                    if let Some(ok) = done {
+                        let output = std::mem::take(&mut self.speech_remove_output);
+                        let failed = self.speech.end_remove(ok, &output).is_some();
+                        changed = true;
+                        if failed && !super::speechmodel::running() {
+                            // Files may remain on disk: read the real state.
+                            self.start_speech_job(SpeechJob::Status);
+                        }
+                    }
+                }
+            }
+        }
+        if changed
+            && let Some(hwnd) = self.onboarding
+        {
+            let snapshot = self.speech.snapshot_json();
+            if self.speech_posted.as_ref() != Some(&snapshot) || installed.is_some() {
+                super::web::speech(hwnd, &self.speech, installed.as_deref());
+                self.speech_posted = Some(snapshot);
+            }
+        }
+    }
+
+    /// Start one `speech-model` command in the background: check, download
+    /// or remove. One runs at a time; the page gets the new state.
+    fn start_speech_job(&mut self, job: SpeechJob) {
+        if super::speechmodel::running() {
+            return;
+        }
+        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("freefall-tray.exe"));
+        let fallback = std::env::var_os("FREEFALL_WINDOWS_PYTHON")
+            .or_else(|| std::env::var_os("FREEFALL_PYTHON"))
+            .map(PathBuf::from);
+        let (action, model) = match &job {
+            SpeechJob::Status => ("status", None),
+            SpeechJob::Install(id) => ("install", Some(id.as_str())),
+            SpeechJob::Remove(id) => ("remove", Some(id.as_str())),
+        };
+        let built = match tray::speech_model_command(&exe, fallback, action, model) {
+            Ok(c) => c,
+            Err(_) => {
+                // The bundled brain is missing: on-device models cannot be
+                // checked, downloaded or removed.
+                match &job {
+                    SpeechJob::Status => self.speech.end_status(false, &[]),
+                    SpeechJob::Install(_) => {
+                        let _ = self.speech.end_install();
+                    }
+                    SpeechJob::Remove(_) => {
+                        let _ = self.speech.end_remove(false, &[]);
+                    }
+                }
+                if let Some(hwnd) = self.onboarding {
+                    super::web::speech(hwnd, &self.speech, None);
+                }
+                return;
+            }
+        };
+        let (program, args) = built;
+        match &job {
+            SpeechJob::Status => self.speech.begin_status(),
+            SpeechJob::Install(id) => {
+                if !self.speech.begin_install(id) {
+                    return;
+                }
+            }
+            SpeechJob::Remove(id) => {
+                if !self.speech.begin_remove(id) {
+                    return;
+                }
+                self.speech_remove_output.clear();
+            }
+        }
+        if !super::speechmodel::start(job.clone(), &program, &args) {
+            match &job {
+                SpeechJob::Status => {}
+                SpeechJob::Install(_) => {
+                    let _ = self.speech.end_install();
+                }
+                SpeechJob::Remove(_) => {
+                    let _ = self.speech.end_remove(false, &[]);
+                }
+            }
+        }
+        if let Some(hwnd) = self.onboarding {
+            super::web::speech(hwnd, &self.speech, None);
+            self.speech_posted = Some(self.speech.snapshot_json());
         }
     }
 
@@ -548,6 +681,8 @@ impl TrayApp {
         )?;
         self.onboarding = Some(hwnd);
         present(hwnd);
+        // Read what speech models are on disk (or uploading).
+        self.start_speech_job(SpeechJob::Status);
         Ok(())
     }
 
@@ -661,6 +796,7 @@ impl TrayApp {
             Kind::Onboarding => {
                 if self.onboarding == Some(hwnd) {
                     self.onboarding = None;
+                    self.speech_posted = None;
                 }
             }
             Kind::Ask => {
@@ -796,6 +932,73 @@ fn on_web_message(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND, message: &
         }
         "continue" if kind == Kind::Onboarding => finish_onboarding(app, hwnd, &value),
         "check" if kind == Kind::Onboarding => check_onboarding(app, hwnd, &value),
+        "speech" if kind == Kind::Onboarding => {
+            let action = value.get("action").and_then(|v| v.as_str()).unwrap_or("");
+            let model = value.get("model").and_then(|v| v.as_str()).unwrap_or("");
+            if action == "cancel" {
+                super::speechmodel::cancel();
+                if let Ok(mut a) = app.try_borrow_mut() {
+                    a.speech.cancel();
+                    a.speech_remove_output.clear();
+                    if let Some(h) = a.onboarding {
+                        super::web::speech(h, &a.speech, None);
+                        a.speech_posted = Some(a.speech.snapshot_json());
+                    }
+                }
+                return;
+            }
+            if let Ok(mut a) = app.try_borrow_mut() {
+                match action {
+                    "status" => a.start_speech_job(SpeechJob::Status),
+                    "install" if !model.is_empty() => {
+                        a.start_speech_job(SpeechJob::Install(model.to_string()))
+                    }
+                    "remove" if !model.is_empty() => {
+                        a.start_speech_job(SpeechJob::Remove(model.to_string()))
+                    }
+                    _ => {}
+                }
+            }
+        }
+        "speechCancel" if kind == Kind::Onboarding => {
+            super::speechmodel::cancel();
+            if let Ok(mut a) = app.try_borrow_mut() {
+                a.speech.cancel();
+                a.speech_remove_output.clear();
+                if let Some(h) = a.onboarding {
+                    super::web::speech(h, &a.speech, None);
+                    a.speech_posted = Some(a.speech.snapshot_json());
+                }
+            }
+        }
+        "openMicSettings" if kind == Kind::Onboarding => super::audio::open_microphone_settings(),
+        "testVoice" if kind == Kind::Onboarding => {
+            // Play a test reply in the voice the page has picked (even
+            // before Continue saves it): works during first-run setup,
+            // before any brain session exists. Speaking may take seconds,
+            // so it runs off the UI thread.
+            let engine = value
+                .get("voice_engine")
+                .and_then(|v| v.as_str())
+                .and_then(tray::VoiceEngine::parse);
+            let voice = value
+                .get("voice_name")
+                .and_then(|v| v.as_str())
+                .map(|v| v.trim().to_string())
+                .filter(|v| tray::valid_text(v));
+            let mut s = app.try_borrow().map(|a| a.settings.clone()).unwrap_or_default();
+            if let Some(engine) = engine {
+                s.voice_engine = engine;
+            }
+            if let Some(voice) = voice {
+                s.voice_name = voice;
+            }
+            let _ = std::thread::Builder::new()
+                .name("freefall-test-voice".into())
+                .spawn(move || {
+                    let _ = super::speech::play_once(&s);
+                });
+        }
         "saveKey" if kind == Kind::Onboarding => save_key(hwnd, &value),
         "forgetKey" if kind == Kind::Onboarding => {
             let account = value.get("account").and_then(|v| v.as_str()).unwrap_or("");
@@ -870,6 +1073,33 @@ fn selection_from_page(value: Option<&serde_json::Value>, base: &Settings) -> Re
     }
     if let Some(v) = obj.get("voice").and_then(|v| v.as_bool()) {
         s.voice = v;
+    }
+    if let Some(k) = obj.get("talk_key").and_then(|v| v.as_str()) {
+        let k = k.trim();
+        if !k.is_empty() {
+            s.talk_key = tray::TalkKey::parse(k).ok_or("That talk key is not one Freefall offers.")?;
+        }
+    }
+    if let Some(m) = obj.get("microphone").and_then(|v| v.as_str()) {
+        let m = m.trim();
+        if !tray::valid_text(m) {
+            return Err("That microphone name is too long or holds control characters.".into());
+        }
+        s.microphone = m.to_string();
+    }
+    if let Some(e) = obj.get("voice_engine").and_then(|v| v.as_str()) {
+        let e = e.trim();
+        if !e.is_empty() {
+            s.voice_engine =
+                tray::VoiceEngine::parse(e).ok_or("That reply voice engine is not one Freefall offers.")?;
+        }
+    }
+    if let Some(v) = obj.get("voice_name").and_then(|v| v.as_str()) {
+        let v = v.trim();
+        if !tray::valid_text(v) {
+            return Err("That voice name is too long or holds control characters.".into());
+        }
+        s.voice_name = v.to_string();
     }
     if let Some(d) = obj.get("display").and_then(|v| v.as_u64()) {
         s.display = d.clamp(1, 64) as u32;
@@ -1092,7 +1322,7 @@ fn request_state(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND) {
 
 fn send_state(app: &TrayApp, kind: Kind, hwnd: HWND) {
     match kind {
-        Kind::Onboarding => super::web::first_run(hwnd, FIRST_RUN_TEXT, &app.settings),
+        Kind::Onboarding => super::web::first_run(hwnd, FIRST_RUN_TEXT, &app.settings, &app.speech),
         Kind::Ask | Kind::Status => super::web::status(hwnd, &app.status),
         Kind::Tray => {}
     }

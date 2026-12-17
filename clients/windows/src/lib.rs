@@ -92,7 +92,7 @@ fn real(a: &Args, output: impl FnMut(String)) -> Result<(), String> {
     win::init()?;
     let target = a.private.as_deref().map(win::find_target).transpose()?;
     let backends = win::backends(target, a.exclude.clone())?;
-    let monitor = win::monitor::Monitor::start()?;
+    let monitor = win::monitor::Monitor::start(None)?;
     let hooks = RunHooks {
         // Unused without --private (full screen binds nothing).
         target: target.unwrap_or(FAKE_TARGET),

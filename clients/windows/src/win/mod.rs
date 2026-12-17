@@ -3,6 +3,8 @@
 
 pub mod ax;
 #[rustfmt::skip]
+pub mod audio;
+#[rustfmt::skip]
 pub mod brain;
 pub mod capture;
 pub mod clipboard;
@@ -13,6 +15,8 @@ pub mod jpeg;
 pub mod monitor;
 pub mod overlay;
 pub mod probe;
+pub mod speech;
+pub mod speechmodel;
 #[rustfmt::skip]
 pub mod tray;
 pub mod web;
@@ -62,9 +66,10 @@ pub fn find_target(name: &str) -> Result<TargetBinding, String> {
 }
 
 /// Capture, UI Automation, input, the process probe, the desktop (apps and
-/// folders, the pointer, the frontmost app and the clipboard), and the
-/// overlay (drawings, the companion and Guide's pointer). `target` is the
-/// bound instance in Private mode; None for full screen.
+/// folders, the pointer, the frontmost app and the clipboard), the
+/// overlay (drawings, the companion and Guide's pointer), spoken replies
+/// (the on-device or cloud voice) and push-to-talk capture. `target` is
+/// the bound instance in Private mode; None for full screen.
 pub fn backends(target: Option<TargetBinding>, exclude: Vec<String>) -> Result<Backends, String> {
     Ok(Backends {
         capture: Box::new(capture::WinCapture::new(target, exclude)?),
@@ -74,5 +79,7 @@ pub fn backends(target: Option<TargetBinding>, exclude: Vec<String>) -> Result<B
         desktop: Box::new(desktop::WinDesktop),
         clipboard: Box::new(clipboard::WinClipboard),
         overlay: Box::new(overlay::WinOverlay::default()),
+        speech: Box::new(speech::WinSpeech::new()),
+        audio: Box::new(audio::WinAudioInput::default()),
     })
 }

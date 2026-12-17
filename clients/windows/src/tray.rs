@@ -24,6 +24,130 @@ pub const ASK_TITLE: &str = "Ask Freefall";
 pub const STATUS_TITLE: &str = "Freefall status";
 pub const TRAY_TITLE: &str = "Freefall";
 
+/// What "Play a test reply" reads out loud in setup: one short line in the
+/// chosen voice, no microphone needed.
+pub const TEST_REPLY_TEXT: &str = "Hi, I'm Freefall. Hold the talk keys and tell me what to do.";
+
+/// The shortcut held to talk (Settings > Voice): Ctrl+Space by default.
+/// Holding it in any app opens the microphone and sends the audio to the
+/// brain; releasing samples the pointer for a spoken instant command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TalkKey {
+    #[default]
+    CtrlSpace,
+    CtrlShiftSpace,
+    AltSpace,
+    CtrlAltSpace,
+    F8,
+    F9,
+}
+
+impl TalkKey {
+    /// Every shortcut setup offers, in the order it lists them.
+    pub const ALL: [TalkKey; 6] = [
+        TalkKey::CtrlSpace,
+        TalkKey::CtrlShiftSpace,
+        TalkKey::AltSpace,
+        TalkKey::CtrlAltSpace,
+        TalkKey::F8,
+        TalkKey::F9,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TalkKey::CtrlSpace => "ctrl+space",
+            TalkKey::CtrlShiftSpace => "ctrl+shift+space",
+            TalkKey::AltSpace => "alt+space",
+            TalkKey::CtrlAltSpace => "ctrl+alt+space",
+            TalkKey::F8 => "f8",
+            TalkKey::F9 => "f9",
+        }
+    }
+    pub fn parse(s: &str) -> Option<TalkKey> {
+        let clean: String = s
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_ascii_lowercase();
+        Some(match clean.as_str() {
+            "ctrl+space" | "control+space" => TalkKey::CtrlSpace,
+            "ctrl+shift+space" | "control+shift+space" => TalkKey::CtrlShiftSpace,
+            "alt+space" => TalkKey::AltSpace,
+            "ctrl+alt+space" | "control+alt+space" => TalkKey::CtrlAltSpace,
+            "f8" => TalkKey::F8,
+            "f9" => TalkKey::F9,
+            _ => return None,
+        })
+    }
+    /// The keys shown in setup ("Ctrl+Space", "Ctrl+Shift+Space", ...).
+    pub fn label(self) -> &'static str {
+        match self {
+            TalkKey::CtrlSpace => "Ctrl+Space",
+            TalkKey::CtrlShiftSpace => "Ctrl+Shift+Space",
+            TalkKey::AltSpace => "Alt+Space",
+            TalkKey::CtrlAltSpace => "Ctrl+Alt+Space",
+            TalkKey::F8 => "F8",
+            TalkKey::F9 => "F9",
+        }
+    }
+    /// The virtual keys held with the main key (VK_CONTROL, VK_SHIFT,
+    /// VK_MENU).
+    pub fn modifier_vks(self) -> &'static [u32] {
+        match self {
+            TalkKey::CtrlSpace => &[0x11],
+            TalkKey::CtrlShiftSpace => &[0x11, 0x10],
+            TalkKey::AltSpace => &[0x12],
+            TalkKey::CtrlAltSpace => &[0x11, 0x12],
+            TalkKey::F8 | TalkKey::F9 => &[],
+        }
+    }
+    /// The virtual key that makes the chord (VK_SPACE, VK_F8, VK_F9).
+    pub fn main_vk(self) -> u32 {
+        match self {
+            TalkKey::CtrlSpace | TalkKey::CtrlShiftSpace | TalkKey::AltSpace | TalkKey::CtrlAltSpace => 0x20,
+            TalkKey::F8 => 0x77,
+            TalkKey::F9 => 0x78,
+        }
+    }
+    /// True while the talk keys are held (`down` reads a virtual key's
+    /// current state, the high bit of GetAsyncKeyState).
+    pub fn held(self, down: impl Fn(u32) -> bool) -> bool {
+        down(self.main_vk()) && self.modifier_vks().iter().all(|vk| down(*vk))
+    }
+}
+
+/// The reply voice: this PC's own voice (SAPI, the default: nothing leaves
+/// the PC even when spoken replies are on) or OpenAI's cloud voice (needs
+/// the saved OpenAI key; without one the local voice speaks).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VoiceEngine {
+    #[default]
+    System,
+    OpenAi,
+}
+
+impl VoiceEngine {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            VoiceEngine::System => "system",
+            VoiceEngine::OpenAi => "openai",
+        }
+    }
+    pub fn parse(s: &str) -> Option<VoiceEngine> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "system" | "local" => Some(VoiceEngine::System),
+            "openai" | "cloud" => Some(VoiceEngine::OpenAi),
+            _ => None,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            VoiceEngine::System => "On this PC",
+            VoiceEngine::OpenAi => "OpenAI",
+        }
+    }
+}
+
 pub const FIRST_RUN_TEXT: &str = "\
 Freefall lets you type what you want done and plans it on this PC.
 
@@ -60,6 +184,15 @@ pub struct Settings {
     pub stt: String,
     /// Also speak replies; off by default.
     pub voice: bool,
+    /// The shortcut held to talk (`talk_key`); Ctrl+Space by default.
+    pub talk_key: TalkKey,
+    /// The microphone to open: a device name, empty = the system default.
+    pub microphone: String,
+    /// The reply voice: on this PC (SAPI, the default) or OpenAI.
+    pub voice_engine: VoiceEngine,
+    /// The reply voice name: a system voice id or a cloud voice name;
+    /// empty = the engine's default.
+    pub voice_name: String,
     /// Who the user agreed to receive data: None before the first
     /// acceptance, Some(empty) when accepted with nobody named.
     pub accepted: Option<Vec<String>>,
@@ -103,6 +236,10 @@ impl Default for Settings {
             decider: "local".into(),
             stt: String::new(),
             voice: false,
+            talk_key: TalkKey::CtrlSpace,
+            microphone: String::new(),
+            voice_engine: VoiceEngine::System,
+            voice_name: String::new(),
             accepted: None,
             tunnel_url: String::new(),
             display: 1,
@@ -200,13 +337,20 @@ impl Settings {
 }
 
 /// A spec the settings or the page may send (a model, decider or speech to
-/// text): letters, digits and `: _ - . / @`, at most 200 characters.
+/// text, or an app name): letters, digits and `: _ - . / @`, at most 200
+/// characters.
 pub fn valid_spec(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 200
         && value
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-' | '.' | '/' | '@'))
+}
+
+/// A free-text voice setting (a microphone or voice name): at most 200
+/// characters, no control characters. Empty means the default.
+pub fn valid_text(value: &str) -> bool {
+    value.len() <= 200 && !value.chars().any(|c| c.is_control())
 }
 
 /// `onboarded=1`, `demo=1`, `provider=...`, `model=...`, `decider=...`,
@@ -252,6 +396,28 @@ pub fn parse_settings(text: &str) -> Settings {
                 }
             }
             "voice" => s.voice = value == "1",
+            "talk_key" => {
+                if let Some(k) = TalkKey::parse(value) {
+                    s.talk_key = k;
+                }
+            }
+            "microphone" => {
+                let v = value.trim();
+                if valid_text(v) {
+                    s.microphone = v.to_string();
+                }
+            }
+            "voice_engine" => {
+                if let Some(e) = VoiceEngine::parse(value) {
+                    s.voice_engine = e;
+                }
+            }
+            "voice_name" => {
+                let v = value.trim();
+                if valid_text(v) {
+                    s.voice_name = v.to_string();
+                }
+            }
             "accepted" => {
                 s.accepted = sharing::Consent::parse(Some(value))
                     .accepted
@@ -339,6 +505,14 @@ pub fn render_settings(s: &Settings) -> String {
         out.push_str(&format!("stt={}\n", s.stt));
     }
     out.push_str(&format!("voice={}\n", u8::from(s.voice)));
+    out.push_str(&format!("talk_key={}\n", s.talk_key.as_str()));
+    if !s.microphone.is_empty() {
+        out.push_str(&format!("microphone={}\n", s.microphone));
+    }
+    out.push_str(&format!("voice_engine={}\n", s.voice_engine.as_str()));
+    if !s.voice_name.is_empty() {
+        out.push_str(&format!("voice_name={}\n", s.voice_name));
+    }
     if let Some(accepted) = &s.accepted {
         out.push_str(&format!("accepted={}\n", accepted.join(",")));
     }
@@ -515,6 +689,35 @@ pub fn setup_command(
     Ok((program, args))
 }
 
+/// The brain's on-device speech model command: `speech-model status`,
+/// `install` or `remove` one model (the recommended `parakeet:v3` by
+/// default). It runs the bundled brain's Python directly, so status,
+/// download and removal work without a brain server.
+pub fn speech_model_command(
+    exe: &Path,
+    python_override: Option<PathBuf>,
+    action: &str,
+    model: Option<&str>,
+) -> Result<(PathBuf, Vec<String>), String> {
+    let program = python_program(exe, python_override)?;
+    let mut args = vec![
+        "-B".into(),
+        "-m".into(),
+        "freefall.cli".into(),
+        "speech-model".into(),
+        action.to_string(),
+    ];
+    if matches!(action, "install" | "remove") {
+        args.push(
+            model
+                .filter(|m| !m.is_empty())
+                .unwrap_or("parakeet:v3")
+                .to_string(),
+        );
+    }
+    Ok((program, args))
+}
+
 /// A free loopback port for the Demo brain, so it never uses a brain someone
 /// else started on 8765.
 pub fn free_port() -> Result<u16, String> {
@@ -551,6 +754,10 @@ mod tests {
             decider: "openai:gpt-6-luna".into(),
             stt: "fake:".into(),
             voice: true,
+            talk_key: TalkKey::F9,
+            microphone: "Headset Microphone".into(),
+            voice_engine: VoiceEngine::OpenAi,
+            voice_name: "coral".into(),
             accepted: Some(vec!["Google".into(), "OpenAI".into()]),
             tunnel_url: "wss://abc.trycloudflare.com".into(),
             display: 2,
@@ -658,6 +865,97 @@ mod tests {
         assert_eq!((p.drawings, p.drawings_visible), (false, true));
         let p = parse_settings("drawings=1\ndrawings_visible=0\n");
         assert_eq!((p.drawings, p.drawings_visible), (true, false));
+    }
+
+    #[test]
+    fn voice_settings_default_off_and_round_trip() {
+        let d = Settings::default();
+        assert!(!d.voice);
+        assert_eq!(
+            (d.talk_key, d.microphone.as_str(), d.voice_engine, d.voice_name.as_str()),
+            (TalkKey::CtrlSpace, "", VoiceEngine::System, "")
+        );
+        assert_eq!(d.talk_key.label(), "Ctrl+Space");
+        assert_eq!(VoiceEngine::System.label(), "On this PC");
+        // Every talk key preset parses back from its wire name and label.
+        for k in [
+            TalkKey::CtrlSpace,
+            TalkKey::CtrlShiftSpace,
+            TalkKey::AltSpace,
+            TalkKey::CtrlAltSpace,
+            TalkKey::F8,
+            TalkKey::F9,
+        ] {
+            assert_eq!(TalkKey::parse(k.as_str()), Some(k));
+            assert_eq!(TalkKey::parse(k.label()), Some(k));
+        }
+        assert_eq!(TalkKey::parse("Ctrl + Shift + Space"), Some(TalkKey::CtrlShiftSpace));
+        assert_eq!(TalkKey::parse("space"), None);
+        assert_eq!(VoiceEngine::parse("openai"), Some(VoiceEngine::OpenAi));
+        assert_eq!(VoiceEngine::parse("cloud"), Some(VoiceEngine::OpenAi));
+        assert_eq!(VoiceEngine::parse("system"), Some(VoiceEngine::System));
+        assert_eq!(VoiceEngine::parse("bogus"), None);
+        // The talk keys: main key plus every modifier of the chord.
+        let down = |held: &[u32]| {
+            let held = held.to_vec();
+            move |vk: u32| held.contains(&vk)
+        };
+        assert!(!TalkKey::CtrlSpace.held(down(&[0x20])), "Space alone is not Ctrl+Space");
+        assert!(!TalkKey::CtrlSpace.held(down(&[0x11])));
+        assert!(TalkKey::CtrlSpace.held(down(&[0x11, 0x20])));
+        assert!(TalkKey::CtrlShiftSpace.held(down(&[0x11, 0x10, 0x20])));
+        assert!(!TalkKey::CtrlShiftSpace.held(down(&[0x11, 0x20])));
+        assert!(TalkKey::F8.held(down(&[0x77])));
+        assert!(!TalkKey::F9.held(down(&[0x77])));
+        assert!(TalkKey::F9.held(down(&[0x78])));
+        assert!(TEST_REPLY_TEXT.contains("Hold the talk keys"));
+
+        // The file round-trip keeps the talk key, microphone and voices.
+        let s = Settings {
+            voice: true,
+            talk_key: TalkKey::CtrlAltSpace,
+            microphone: "Microphone Array (Realtek)".into(),
+            voice_engine: VoiceEngine::OpenAi,
+            voice_name: "shimmer".into(),
+            ..Settings::default()
+        };
+        assert_eq!(parse_settings(&render_settings(&s)), s);
+        let p = parse_settings(
+            "talk_key=f8\ntalk_key=bogus\nmicrophone=  Headset  \nmicrophone=bad\u{7}name\nvoice_engine=openai\nvoice_name=coral\nvoice_name=bad\u{1}one\n",
+        );
+        assert_eq!(
+            (p.talk_key, p.microphone.as_str(), p.voice_engine, p.voice_name.as_str()),
+            (TalkKey::F8, "Headset", VoiceEngine::OpenAi, "coral")
+        );
+        let p = parse_settings("talk_key=bogus\nvoice_engine=bogus\nvoice=yes\n");
+        assert_eq!(p, Settings::default());
+    }
+
+    #[test]
+    fn the_speech_model_command_runs_status_install_and_remove() {
+        let root = std::env::temp_dir().join("freefall-tray-speech-model");
+        let exe = root.join("bin").join("freefall-windows.exe");
+        let python = root.join("brain").join("python").join("python.exe");
+        std::fs::create_dir_all(python.parent().unwrap()).unwrap();
+        std::fs::write(&python, b"fixture").unwrap();
+
+        let (program, args) = speech_model_command(&exe, None, "status", None).unwrap();
+        assert_eq!(program, python);
+        assert_eq!(&args[..5], ["-B", "-m", "freefall.cli", "speech-model", "status"]);
+        assert_eq!(args.len(), 5, "status names no model");
+
+        let (_, args) = speech_model_command(&exe, None, "install", None).unwrap();
+        assert_eq!(args.last().unwrap(), "parakeet:v3");
+        let (_, args) = speech_model_command(&exe, None, "install", Some("whisper:small")).unwrap();
+        assert_eq!(args.last().unwrap(), "whisper:small");
+        let (_, args) = speech_model_command(&exe, None, "remove", Some("whisper:turbo")).unwrap();
+        assert_eq!(args[4], "remove");
+        assert_eq!(args.last().unwrap(), "whisper:turbo");
+
+        let missing = std::env::temp_dir().join("freefall-no-install-speech").join("bin").join("freefall-windows.exe");
+        let err = speech_model_command(&missing, None, "status", None).unwrap_err();
+        assert!(err.contains("bundled brain is missing"), "{err}");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

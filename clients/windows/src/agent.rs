@@ -18,11 +18,12 @@ use freefall_client_core::privacy::{CaptureScope, TargetBinding};
 use freefall_client_core::protocol::{BrainEvent, Mode};
 use freefall_client_core::safety::UserEvent;
 use freefall_client_core::transport::WsTransport;
+use freefall_client_core::voice;
 use freefall_client_core::{Client, ClientConfig};
 
 use crate::CLIENT_NAME;
 use crate::sharing;
-use crate::tray::{self, BRAIN_PORT, BrainCommand, Settings};
+use crate::tray::{self, BRAIN_PORT, BrainCommand, Settings, TalkKey};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -89,6 +90,13 @@ pub struct Status {
     /// The active scope and recipient: "Screen → OpenAI", "Private: Safari →
     /// OpenAI", or while idle "Shared with OpenAI when you ask".
     pub sharing: String,
+    /// True while the talk keys are held and the microphone is listening.
+    pub listening: bool,
+    /// The talk key shown in the Ask window (`talk_key`).
+    pub talk_key: TalkKey,
+    /// The latest voice problem (silence, a busy microphone, a missing key,
+    /// a missing speech model, ...), shown until the next talk or task.
+    pub voice_note: Option<String>,
 }
 
 impl Status {
@@ -111,6 +119,9 @@ impl Status {
                 last_request: None,
                 brain_note: None,
                 sharing: String::new(),
+                listening: false,
+                talk_key: settings.talk_key,
+                voice_note: None,
             }
         } else {
             Status {
@@ -126,6 +137,9 @@ impl Status {
                 last_request: None,
                 brain_note: None,
                 sharing: String::new(),
+                listening: false,
+                talk_key: settings.talk_key,
+                voice_note: None,
             }
         }
     }
@@ -157,10 +171,14 @@ impl Status {
                 c.remaining_s
             );
         }
-        if self.sharing.is_empty() {
+        let base = if self.sharing.is_empty() {
             format!("Status: {}", one_line(&self.line, 80))
         } else {
             format!("Status: {} · {}", one_line(&self.line, 80), one_line(&self.sharing, 120))
+        };
+        match &self.voice_note {
+            Some(note) => format!("{base} · Voice: {}", one_line(note, 80)),
+            None => base,
         }
     }
 
@@ -168,10 +186,14 @@ impl Status {
         if let Some(c) = &self.confirm {
             return format!("Freefall — confirm: {} ({} s)", one_line(&c.summary, 80), c.remaining_s);
         }
-        if self.sharing.is_empty() {
+        let base = if self.sharing.is_empty() {
             format!("Freefall — {}", one_line(&self.line, 100))
         } else {
             format!("Freefall — {} · {}", one_line(&self.line, 100), one_line(&self.sharing, 100))
+        };
+        match &self.voice_note {
+            Some(note) => format!("{base} · {}", one_line(note, 80)),
+            None => base,
         }
     }
 
@@ -208,6 +230,9 @@ impl Status {
         }
         if let Some(note) = &self.brain_note {
             out.push_str(&format!("Note: {}\n", one_line(note, 500)));
+        }
+        if let Some(note) = &self.voice_note {
+            out.push_str(&format!("Voice: {}\n", one_line(note, 400)));
         }
         if let Some(request) = &self.last_request {
             out.push_str(&format!("Last request: {}\n", one_line(request, 400)));
@@ -270,8 +295,11 @@ pub type BrainLauncher = fn(&BrainCommand) -> Result<Child, String>;
 /// visible window whose executable is that name (pid plus start time).
 pub type PickTarget = fn(&str) -> Option<TargetBinding>;
 /// Returns the user-input monitor's `drain` closure. It is created on the
-/// worker thread and moves into the session, which owns it.
-pub type MonitorFactory = fn() -> Result<Box<dyn FnMut() -> Vec<UserEvent>>, String>;
+/// worker thread and moves into the session, which owns it. The talk key
+/// chord is filtered out with the key the session uses.
+pub type MonitorFactory = fn(TalkKey) -> Result<Box<dyn FnMut() -> Vec<UserEvent>>, String>;
+/// Whether the talk keys of that shortcut are held now (GetAsyncKeyState).
+pub type TalkPoll = fn(TalkKey) -> bool;
 
 /// The tray app's handle to the worker thread.
 pub struct Worker {
@@ -296,6 +324,7 @@ impl Worker {
         launch: BrainLauncher,
         monitor: Option<MonitorFactory>,
         pick: PickTarget,
+        talk: Option<TalkPoll>,
     ) -> Worker {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (status_tx, status_rx) = mpsc::channel();
@@ -318,6 +347,7 @@ impl Worker {
                     launch,
                     monitor,
                     pick,
+                    talk,
                     demo,
                     settings,
                     keys,
@@ -463,6 +493,7 @@ struct Session {
     launch: BrainLauncher,
     monitor: Option<MonitorFactory>,
     pick: PickTarget,
+    talk: Option<TalkPoll>,
     demo: bool,
     /// The provider, decider and speech to text picked in setup.
     settings: Settings,
@@ -494,6 +525,22 @@ impl Session {
                     return;
                 }
             }
+            // Push to talk (never in Demo, whose fake backends post
+            // nothing): while the talk keys are held the microphone's
+            // chunks go to the brain; releasing sends the release pointer.
+            // In an idle stopped session, holding them connects again.
+            let held = !self.demo && self.talk.is_some_and(|f| f(self.settings.talk_key));
+            if held && self.client.is_none() && self.status.phase != Phase::Starting {
+                if self.ensure_connected() && self.status.phase != Phase::Running {
+                    self.status.phase = Phase::Ready;
+                    self.status.line = "Ready".into();
+                }
+            }
+            let talk = self.client.as_mut().map(|c| c.poll_talk(held));
+            match talk {
+                Some(Err(e)) => self.set_error("Brain connection lost", e),
+                Some(Ok(())) | None => {}
+            }
             if self.client.is_some() {
                 self.step_connected();
             } else {
@@ -508,6 +555,9 @@ impl Session {
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             }
+            // The voice state: listening while the talk keys are held,
+            // and a voice problem the status has not shown yet.
+            self.sync_voice();
             // Clicks on the overlay (Copy, Insert, dismiss) and its next frame
             // (drawings, the companion's animation, Guide's pointer).
             let overlay_err = self.client.as_mut().and_then(|c| c.poll_overlay().err());
@@ -532,7 +582,40 @@ impl Session {
         self.task.state = BrainState::Stopped;
         self.status.brain = BrainState::Stopped;
         self.status.confirm = None;
+        self.status.listening = false;
+        self.status.voice_note = None;
         self.publish();
+    }
+
+    /// The voice state after the microphone and the brain's messages:
+    /// `listening` while the talk keys are held, the "Listening"/"Thinking"
+    /// line when idle, and a voice problem taken once from the session
+    /// (silence, a busy microphone, a busy task, a missing key, a missing
+    /// speech model). While a task runs its line stays; the note is shown
+    /// beside it.
+    fn sync_voice(&mut self) {
+        let Some(client) = self.client.as_mut() else {
+            self.status.listening = false;
+            return;
+        };
+        let talking = client.talking();
+        let note = client.take_voice_note();
+        let was = self.status.listening;
+        self.status.listening = talking;
+        if talking {
+            self.status.voice_note = None;
+            if !was && self.status.phase != Phase::Running {
+                self.status.line = "Listening".into();
+            }
+        } else if was && self.status.phase != Phase::Running {
+            self.status.line = "Thinking".into();
+        }
+        if let Some(line) = note {
+            self.status.voice_note = Some(line.clone());
+            if self.status.phase != Phase::Running {
+                self.status.line = line;
+            }
+        }
     }
 
     fn publish(&mut self) {
@@ -548,6 +631,8 @@ impl Session {
         self.status.line = line.into();
         self.status.error = Some(error);
         self.status.confirm = None;
+        self.status.listening = false;
+        self.status.voice_note = None;
         self.client = None;
         self.current = None;
         self.awaiting = false;
@@ -571,12 +656,15 @@ impl Session {
                 }
                 self.demo = demo;
                 self.settings = settings;
+                self.status.talk_key = self.settings.talk_key;
                 self.keys = keys;
                 self.status.demo = demo;
                 self.status.mode = if demo { Mode::DryRun } else { self.settings.mode };
                 self.status.confirm = None;
                 self.status.brain_note = None;
                 self.status.error = None;
+                self.status.listening = false;
+                self.status.voice_note = None;
                 self.status.answer.clear();
                 self.status.task.clear();
                 self.status.last_request = initial.clone();
@@ -592,6 +680,7 @@ impl Session {
                 }
                 // A stopped/failed session reconnects on the next Ask.
                 self.status.error = None;
+                self.status.voice_note = None;
                 self.status.answer.clear();
                 self.status.task = text.clone();
                 self.status.last_request = Some(text.clone());
@@ -606,6 +695,7 @@ impl Session {
                 }
                 let request = self.status.last_request.clone();
                 self.status.error = None;
+                self.status.voice_note = None;
                 self.status.answer.clear();
                 self.current = None;
                 self.awaiting = false;
@@ -695,6 +785,8 @@ impl Session {
         self.status.line = "Stopped".into();
         self.status.error = None;
         self.status.confirm = None;
+        self.status.listening = false;
+        self.status.voice_note = None;
         self.status.answer.clear();
         self.status.brain = self.task.state;
     }
@@ -777,6 +869,10 @@ impl Session {
         cfg.pointer_speed = self.settings.pointer_speed;
         cfg.drawings = self.settings.drawings;
         cfg.drawings_visible = self.settings.drawings_visible;
+        cfg.voice = self.settings.voice;
+        cfg.voice_engine = self.settings.voice_engine.as_str().into();
+        cfg.voice_name = self.settings.voice_name.clone();
+        cfg.microphone = self.settings.microphone.clone();
         match self.scope() {
             Ok(scope) => cfg.scope = scope,
             Err(e) => {
@@ -800,7 +896,7 @@ impl Session {
         {
             // The real client watches for Esc twice and user takeover. The
             // Demo's fake backends post nothing, so it needs no input hooks.
-            match factory() {
+            match factory(self.settings.talk_key) {
                 Ok(drain) => client.set_user_monitor(drain),
                 Err(e) => {
                     self.set_error("Freefall could not watch for Esc twice", e);
@@ -1022,6 +1118,8 @@ impl Session {
             self.status.phase = Phase::Stopped;
             self.status.line = "Stopped (Esc twice)".into();
             self.status.error = None;
+            self.status.listening = false;
+            self.status.voice_note = None;
             self.status.answer.clear();
             self.status.brain = self.task.state;
             return;
@@ -1057,8 +1155,16 @@ impl Session {
                 }
             }
             BrainEvent::Error(e) => {
-                self.status.error = Some(e.message.clone());
-                self.status.line = format!("Error: {}", one_line(&e.message, 120));
+                if voice::classify_brain_error(&e.code, &e.message).is_some() {
+                    // A voice problem (silence, a busy microphone, a busy
+                    // task, a missing key or speech model): the session
+                    // logged it and left a distinct plain line, which
+                    // `sync_voice` shows. It is never a task or brain error.
+                } else {
+                    self.status.error = Some(e.message.clone());
+                    self.status.line = format!("Error: {}", one_line(&e.message, 120));
+                    self.status.voice_note = None;
+                }
             }
             BrainEvent::TaskUpdated(t) => {
                 let id = t.task_id.to_string();
@@ -1076,6 +1182,7 @@ impl Session {
                             self.status.task = t.title;
                         }
                         self.status.error = None;
+                        self.status.voice_note = None;
                     }
                     "done" | "stopped" => {
                         let is_current = self.current.as_deref() == Some(id.as_str());
@@ -1090,6 +1197,7 @@ impl Session {
                         }
                         self.current = None;
                         self.awaiting = false;
+                        self.status.voice_note = None;
                         self.refresh_answer();
                         if !t.title.is_empty() {
                             self.status.task = t.title;

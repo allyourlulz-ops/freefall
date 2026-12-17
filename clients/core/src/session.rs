@@ -381,10 +381,12 @@ impl<T: Transport> Client<T> {
     fn end_talk(&mut self) -> Result<(), String> {
         self.talking = false;
         let tail = self.b.audio.stop();
-        self.companion.mic_level = 0.0;
         for chunk in tail {
             self.send_audio_chunk(&chunk)?;
         }
+        // The rings fall silent when the microphone closes, even if the
+        // last tail chunk was loud.
+        self.companion.mic_level = 0.0;
         let pointer = self.b.desktop.pointer().map(|p| Point {
             x: p[0].round(),
             y: p[1].round(),
