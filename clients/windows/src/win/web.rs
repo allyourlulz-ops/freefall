@@ -299,9 +299,7 @@ pub(crate) fn first_run(hwnd: HWND, text: &str, settings: &Settings) {
     let recips = settings.recipients();
     let accepted_set: Option<std::collections::BTreeSet<String>> =
         settings.accepted.as_ref().map(|list| list.iter().cloned().collect());
-    let consent = sharing::Consent {
-        accepted: accepted_set,
-    };
+    let consent = sharing::Consent { accepted: accepted_set };
     let unaccepted = consent.unaccepted(&recips);
     let disclosure = sharing::disclosure_text(&recips, false, false);
     let new_line = sharing::new_recipients_line(&unaccepted);

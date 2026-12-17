@@ -50,7 +50,10 @@ pub fn start(program: &Path, args: &[String], env: &[(String, String)], key: &st
         .name("freefall-setup-check".into())
         .spawn(move || {
             let mut p = Command::new(&program);
-            p.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+            p.args(&args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
             for (name, value) in &env {
                 p.env(name, value);
             }

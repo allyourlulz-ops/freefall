@@ -95,8 +95,7 @@ pub const TUNNEL_ACCOUNT: &str = "FREEFALL_TUNNEL_TOKEN";
 
 const MEMORY_SENT: &str = "Memory is on: your requests also carry a short list of your recent tasks and stated \
 preferences, kept only on this PC in ~/.freefall.";
-const MEMORY_LOCAL: &str =
-    "Memory is on: your recent tasks and stated preferences stay on this PC in ~/.freefall.";
+const MEMORY_LOCAL: &str = "Memory is on: your recent tasks and stated preferences stay on this PC in ~/.freefall.";
 
 pub fn provider_named(name: &str) -> Option<&'static Provider> {
     let key = name.trim().to_ascii_lowercase();
@@ -258,9 +257,7 @@ pub fn recipients(
     if vendor == "ollama" {
         add(local_server(local_base_url));
     }
-    if !voice_local
-        && let Some(live) = live_provider
-    {
+    if !voice_local && let Some(live) = live_provider {
         add(provider_company(split_spec(live).0).map(str::to_string));
     }
     if openai_key {
@@ -348,14 +345,21 @@ impl Consent {
         match text {
             None => Consent::default(),
             Some(t) => Consent {
-                accepted: Some(t.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()),
+                accepted: Some(
+                    t.split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect(),
+                ),
             },
         }
     }
 
     /// The settings form: sorted names, or None before the first acceptance.
     pub fn stored(&self) -> Option<String> {
-        self.accepted.as_ref().map(|set| set.iter().cloned().collect::<Vec<_>>().join(","))
+        self.accepted
+            .as_ref()
+            .map(|set| set.iter().cloned().collect::<Vec<_>>().join(","))
     }
 }
 
@@ -387,7 +391,10 @@ pub fn decider_options(provider: &str, model: &str) -> Vec<Decider> {
             name: format!("Structured with {}", p.name),
             spec: format!("structured:{}", provider_spec(provider, model)),
             key_account: Some(key),
-            note: format!("Asks the {} model you picked to answer with a risk score. Uses your {} key.", p.name, p.name),
+            note: format!(
+                "Asks the {} model you picked to answer with a risk score. Uses your {} key.",
+                p.name, p.name
+            ),
         });
     }
     out.push(Decider {
@@ -420,9 +427,11 @@ pub fn decider_key(spec: &str) -> Option<&'static str> {
             let (inner, _) = split_spec(rest);
             provider_named(inner).and_then(|p| p.key_account)
         }
-        "jev" | "typesafe" => {
-            Some(if rest.starts_with("openrouter:") { "OPENROUTER_API_KEY" } else { "TYPESAFE_API_KEY" })
-        }
+        "jev" | "typesafe" => Some(if rest.starts_with("openrouter:") {
+            "OPENROUTER_API_KEY"
+        } else {
+            "TYPESAFE_API_KEY"
+        }),
         "openai" | "openai-decisions" | "decisions" | "openai-responses" => Some("OPENAI_API_KEY"),
         "anthropic" | "claude" => Some("ANTHROPIC_API_KEY"),
         "gemini" | "google" | "gemini-live" | "gemini-computer-use" => Some("GEMINI_API_KEY"),
@@ -488,15 +497,30 @@ mod tests {
         let names: Vec<&str> = PROVIDERS.iter().map(|p| p.name).collect();
         assert_eq!(
             names,
-            ["OpenRouter", "OpenAI", "Anthropic", "Gemini", "DeepSeek", "Local", "ChatGPT plan", "Demo"]
+            [
+                "OpenRouter",
+                "OpenAI",
+                "Anthropic",
+                "Gemini",
+                "DeepSeek",
+                "Local",
+                "ChatGPT plan",
+                "Demo"
+            ]
         );
         assert_eq!(provider_named("openai").unwrap().name, "OpenAI");
         assert_eq!(provider_named("Local").unwrap().key_account, None);
         assert_eq!(provider_named("Demo").unwrap().vendor, "fake");
         assert_eq!(provider_named("ChatGPT plan").unwrap().vendor, "chatgpt");
-        assert_eq!(provider_spec("OpenRouter", ""), "openrouter:google/gemini-3.1-flash-lite");
+        assert_eq!(
+            provider_spec("OpenRouter", ""),
+            "openrouter:google/gemini-3.1-flash-lite"
+        );
         assert_eq!(provider_spec("OpenAI", "gpt-6-luna"), "openai:gpt-6-luna");
-        assert_eq!(provider_spec("gemini:gemini-3.1-flash-lite", ""), "gemini:gemini-3.1-flash-lite");
+        assert_eq!(
+            provider_spec("gemini:gemini-3.1-flash-lite", ""),
+            "gemini:gemini-3.1-flash-lite"
+        );
         assert!(KEY_ACCOUNTS.contains(&"OPENAI_API_KEY") && KEY_ACCOUNTS.contains(&"TYPESAFE_API_KEY"));
     }
 
@@ -505,14 +529,27 @@ mod tests {
         let openai = vec!["OpenAI".to_string()];
         assert_eq!(recipients("OpenAI", None, None, false, None, false), openai);
         assert_eq!(recipients("Demo", None, None, false, None, false), Vec::<String>::new());
-        assert_eq!(recipients("Local", None, None, false, None, false), Vec::<String>::new());
+        assert_eq!(
+            recipients("Local", None, None, false, None, false),
+            Vec::<String>::new()
+        );
         assert_eq!(
             recipients("Local", None, None, false, Some("http://gpu-box.lan:11434/v1"), false),
             vec!["the Ollama server at gpu-box.lan".to_string()]
         );
-        assert_eq!(recipients("Local", None, None, false, Some("http://127.0.0.1:11434/v1"), false), Vec::<String>::new());
         assert_eq!(
-            recipients("OpenRouter", Some("google/gemini-3.1-flash-lite"), None, false, None, false),
+            recipients("Local", None, None, false, Some("http://127.0.0.1:11434/v1"), false),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            recipients(
+                "OpenRouter",
+                Some("google/gemini-3.1-flash-lite"),
+                None,
+                false,
+                None,
+                false
+            ),
             vec!["OpenRouter (Google model)".to_string()]
         );
         assert_eq!(
@@ -525,10 +562,16 @@ mod tests {
         );
         assert_eq!(recipients("Demo", None, None, true, None, false), openai);
         assert_eq!(recipients("ChatGPT plan", None, None, false, None, false), openai);
-        assert_eq!(recipients("OpenAI", Some("gpt-6-luna"), None, true, None, false), openai);
+        assert_eq!(
+            recipients("OpenAI", Some("gpt-6-luna"), None, true, None, false),
+            openai
+        );
         assert!(is_loopback("127.0.0.1") && is_loopback("[::1]") && !is_loopback("gpu-box.lan"));
         assert_eq!(local_server(Some("http://localhost:11434/v1")), None);
-        assert_eq!(local_server(Some("not a url")), Some("the Ollama server at not a url".into()));
+        assert_eq!(
+            local_server(Some("not a url")),
+            Some("the Ollama server at not a url".into())
+        );
     }
 
     #[test]
@@ -539,7 +582,10 @@ mod tests {
             list_names(&["OpenRouter (Google model)".into(), "OpenAI".into()]),
             "OpenRouter (Google model) and OpenAI"
         );
-        assert_eq!(list_names(&["OpenRouter".into(), "Google".into(), "OpenAI".into()]), "OpenRouter, Google and OpenAI");
+        assert_eq!(
+            list_names(&["OpenRouter".into(), "Google".into(), "OpenAI".into()]),
+            "OpenRouter, Google and OpenAI"
+        );
         assert!(disclosure_text(&[], false, false).contains("on this PC only"));
         let text = disclosure_text(&["OpenAI".into(), "Google".into()], false, false);
         assert!(
@@ -552,7 +598,10 @@ mod tests {
         assert!(disclosure_text(&["OpenAI".into()], false, true).contains("Memory is on"));
         assert!(disclosure_text(&[], false, true).contains("~/.freefall"));
         assert_eq!(new_recipients_line(&[]), None);
-        assert_eq!(new_recipients_line(&["Google".into()]).unwrap(), "New since you last agreed: Google.");
+        assert_eq!(
+            new_recipients_line(&["Google".into()]).unwrap(),
+            "New since you last agreed: Google."
+        );
 
         let mut c = Consent::default();
         assert!(!c.covers(&[])); // the first acceptance is needed even with nobody named
@@ -561,12 +610,18 @@ mod tests {
         assert!(c.covers(&[]) && !c.covers(&["OpenAI".into()]));
         c.accept(&["OpenAI".into()]);
         assert!(c.covers(&["OpenAI".into()]));
-        assert_eq!(c.unaccepted(&["OpenAI".into(), "Google".into()]), vec!["Google".to_string()]);
+        assert_eq!(
+            c.unaccepted(&["OpenAI".into(), "Google".into()]),
+            vec!["Google".to_string()]
+        );
         assert_eq!(c.stored().unwrap(), "OpenAI");
         assert_eq!(Consent::parse(None), Consent::default());
         assert_eq!(Consent::parse(Some("")).accepted, Some(BTreeSet::new()));
         assert_eq!(Consent::parse(Some("")).stored().unwrap(), "");
-        assert_eq!(Consent::parse(Some("OpenAI, Google")).stored().unwrap(), "Google,OpenAI");
+        assert_eq!(
+            Consent::parse(Some("OpenAI, Google")).stored().unwrap(),
+            "Google,OpenAI"
+        );
     }
 
     #[test]
@@ -591,8 +646,14 @@ mod tests {
         }
         assert_eq!(decider_key("local"), None);
         assert_eq!(decider_key("openai:gpt-6-luna"), Some("OPENAI_API_KEY"));
-        assert_eq!(decider_key("structured:openrouter:google/gemini-3.1-flash-lite"), Some("OPENROUTER_API_KEY"));
-        assert_eq!(decider_key("jev:openrouter:typesafe/jev-1.14"), Some("OPENROUTER_API_KEY"));
+        assert_eq!(
+            decider_key("structured:openrouter:google/gemini-3.1-flash-lite"),
+            Some("OPENROUTER_API_KEY")
+        );
+        assert_eq!(
+            decider_key("jev:openrouter:typesafe/jev-1.14"),
+            Some("OPENROUTER_API_KEY")
+        );
         assert_eq!(decider_key("jev"), Some("TYPESAFE_API_KEY"));
         assert_eq!(decider_key("fake"), None);
     }
@@ -604,12 +665,32 @@ mod tests {
         assert_eq!(tunnel_issue("https://host.example/mcp", &token), None);
         assert_eq!(tunnel_issue("ws://127.0.0.1:8766/mcp", &token), None);
         assert!(tunnel_issue("ws://host.example", &token).unwrap().contains("wss://"));
-        assert!(tunnel_issue("wss://user:pw@host.example", &token).unwrap().contains("credential"));
-        assert!(tunnel_issue("wss://host.example", "sk-1234").unwrap().contains("random hex secret"));
-        assert!(tunnel_issue("wss://host.example", &"z".repeat(40)).unwrap().contains("random hex secret"));
-        assert!(tunnel_issue("wss://host.example", &"a".repeat(31)).unwrap().contains("random hex secret"));
+        assert!(
+            tunnel_issue("wss://user:pw@host.example", &token)
+                .unwrap()
+                .contains("credential")
+        );
+        assert!(
+            tunnel_issue("wss://host.example", "sk-1234")
+                .unwrap()
+                .contains("random hex secret")
+        );
+        assert!(
+            tunnel_issue("wss://host.example", &"z".repeat(40))
+                .unwrap()
+                .contains("random hex secret")
+        );
+        assert!(
+            tunnel_issue("wss://host.example", &"a".repeat(31))
+                .unwrap()
+                .contains("random hex secret")
+        );
         // The issue never echoes the token.
-        assert!(!tunnel_issue("wss://host.example", "sk-secret-value").unwrap().contains("sk-secret-value"));
+        assert!(
+            !tunnel_issue("wss://host.example", "sk-secret-value")
+                .unwrap()
+                .contains("sk-secret-value")
+        );
         assert!(tunnel_url_issue("not a url").is_some());
     }
 

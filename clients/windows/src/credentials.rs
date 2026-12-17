@@ -25,7 +25,9 @@ pub fn valid_account(account: &str) -> bool {
     !bytes.is_empty()
         && bytes.len() <= 64
         && bytes[0].is_ascii_uppercase()
-        && bytes.iter().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_')
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_')
 }
 
 /// The keys the brain the app starts gets, in its environment: the saved
@@ -47,13 +49,17 @@ pub fn keys(settings: &Settings) -> Vec<(String, String)> {
 /// The accounts among `accounts` that hold a saved credential (names only,
 /// never a value).
 pub fn saved(accounts: &[&str]) -> Vec<String> {
-    accounts.iter().filter(|a| read(a).is_some()).map(|a| a.to_string()).collect()
+    accounts
+        .iter()
+        .filter(|a| read(a).is_some())
+        .map(|a| a.to_string())
+        .collect()
 }
 
 #[cfg(windows)]
 pub fn save(account: &str, key: &str) -> Result<(), String> {
     use windows::Win32::Security::Credentials::{
-        CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CredWriteW,
+        CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredWriteW,
     };
     use windows::core::PWSTR;
 
@@ -88,7 +94,7 @@ pub fn save(account: &str, key: &str) -> Result<(), String> {
 #[cfg(windows)]
 pub fn read(account: &str) -> Option<String> {
     use std::ffi::c_void;
-    use windows::Win32::Security::Credentials::{CREDENTIALW, CRED_TYPE_GENERIC, CredFree, CredReadW};
+    use windows::Win32::Security::Credentials::{CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW};
     use windows::core::PCWSTR;
 
     if !valid_account(account) {
@@ -169,7 +175,11 @@ mod tests {
 
     #[test]
     fn the_brain_gets_only_the_keys_it_needs_and_demo_gets_none() {
-        let mut s = Settings { provider: "OpenAI".into(), decider: "openai:gpt-6-luna".into(), ..Settings::default() };
+        let mut s = Settings {
+            provider: "OpenAI".into(),
+            decider: "openai:gpt-6-luna".into(),
+            ..Settings::default()
+        };
         assert_eq!(s.brain_key_accounts(), ["OPENAI_API_KEY"]);
         s.decider = "jev".into();
         assert_eq!(s.brain_key_accounts(), ["OPENAI_API_KEY", "TYPESAFE_API_KEY"]);
