@@ -643,7 +643,14 @@ async def assert_private(s):
     guard (its counts go in the run result). See freefall/privacy.py."""
     from .privacy import FrameGuard
 
-    els = await s.ax_query() or []
+    els = []
+    # The first UIA read on Windows can take longer than one AX timeout
+    # (the UI Automation cache is cold): retry briefly before refusing.
+    for _ in range(4):
+        els = await s.ax_query() or []
+        if els and s.ax_windows and s.ax_frame:
+            break
+        await asyncio.sleep(0.5)
     if not els or not s.ax_windows or not s.ax_frame:
         raise RuntimeError("no FixtureApp elements or windows over AX; refusing to send frames")
     guard = FrameGuard(s.ax_windows, size=tuple(s.ax_frame))
