@@ -224,10 +224,13 @@ OS-neutral decisions and `tests/brain_platform.rs`; the four desktop tests
 in `tests/e2e_windows.rs` skip until `FREEFALL_WINDOWS_E2E=1` is set.
 `packaging/build-msi.ps1` built `Freefall-0.2.0-x64.msi`, and
 `packaging/check-msi-tray.ps1` passed its clean-install proof there:
-install, Start menu shortcut, first-run explanation, no-key Demo, one tray
-instance, typed Ask and Status, Stop, Retry, Quit stopping only its own
-brain child, a separate brain used but never owned, the installed CLI and
-uninstall. The proof drives the WebView2 pages over the WebView2 DevTools
+install, Start menu shortcut, first-run explanation, the Agent page's
+model picker naming the recipient, Continue waiting for the disclosure
+(and asking again when another model names a new recipient), the
+Permissions and Voice tabs, no-key Demo, one tray instance, typed Ask and
+Status, Stop, Retry, Quit stopping only its own brain child, a separate
+brain used but never owned, the installed CLI and uninstall. The proof
+drives the WebView2 pages over the WebView2 DevTools
 protocol on a loopback port the tray app adds for that run
 (`FREEFALL_UI_BROWSER_ARGS`), and reads the installed CLI's output, so it
 does not need the .NET UI Automation client-side providers. The machine
