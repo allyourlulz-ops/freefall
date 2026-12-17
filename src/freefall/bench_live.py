@@ -293,9 +293,7 @@ class Bench:
             raise RuntimeError("calibration failed: the Windows fixture has no field and Press me button over AX")
         if field.get("n") is None or button.get("n") is None:
             raise RuntimeError("calibration failed: the Windows fixture elements have no table numbers")
-        return [
-            f'type #{field["n"]} "Jev"\npress #{button["n"]}\ndone "pressed Jev"\n'
-        ]
+        return [f'type #{field["n"]} "Jev"\npress #{button["n"]}\ndone "pressed Jev"\n']
 
     async def _read_fixture(self, proc) -> None:
         assert proc.stdout is not None
@@ -476,9 +474,7 @@ class Bench:
         self.cfg.provider = planner
         await self.fixture_up()
         tag = mode if client == "headless" else f"{mode}-{client}"
-        proc, s, fh = await self.client_up(
-            self.out_dir / f"freefall-{tag}-{i}.log", client, timeout_s=timeout_s
-        )
+        proc, s, fh = await self.client_up(self.out_dir / f"freefall-{tag}-{i}.log", client, timeout_s=timeout_s)
         tele = None
         guard = None
         watchdog = None

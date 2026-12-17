@@ -552,7 +552,7 @@ def test_windows_voice_push_to_talk_spoken_replies_and_speech_models():
 def test_windows_live_voice_screen_benchmark_and_tray_preview():
     protocol = (ROOT / "clients/core/src/protocol.rs").read_text(encoding="utf-8")
     for needle in [
-        'pub const CAPABILITIES: [&str; 5]',
+        "pub const CAPABILITIES: [&str; 5]",
         '"live"',
         "pub struct LiveStart",
         "pub struct LiveState",
@@ -565,7 +565,7 @@ def test_windows_live_voice_screen_benchmark_and_tray_preview():
         assert needle in protocol, needle
     core = (ROOT / "clients/core/src/session.rs").read_text(encoding="utf-8")
     for needle in [
-        'CAPABILITIES[4]',
+        "CAPABILITIES[4]",
         "pub fn start_live",
         "pub fn stop_live",
         "pub fn poll_live",
@@ -613,7 +613,7 @@ def test_windows_live_voice_screen_benchmark_and_tray_preview():
     tray = (ROOT / "clients/windows/src/tray.rs").read_text(encoding="utf-8")
     for needle in [
         "pub const LIVE_DEFAULT",
-        'pub const LIVE_PROVIDERS: [LiveProvider; 2]',
+        "pub const LIVE_PROVIDERS: [LiveProvider; 2]",
         '"Gemini Live"',
         '"OpenAI Realtime"',
         "LIVE_VENDORS",
