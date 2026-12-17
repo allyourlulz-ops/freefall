@@ -279,9 +279,9 @@ function LiveToggle({ status }: { status?: Status }) {
         <div className="flex items-center gap-2">
           <span className="text-[12.5px] font-semibold text-(--ink)">Live</span>
           {mic ? (
-            <GlassPill className="h-[22px] px-2.5 text-[11px] font-semibold" role="status" aria-label="Microphone on">
-              Mic on
-            </GlassPill>
+            <span role="status" aria-label="Microphone on">
+              <GlassPill className="h-[22px] px-2.5 text-[11px] font-semibold">Mic on</GlassPill>
+            </span>
           ) : null}
           {status?.sharing ? (
             <span className="truncate text-[11.5px] text-(--ink-2)" aria-label="Sharing">
