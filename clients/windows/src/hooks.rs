@@ -110,7 +110,9 @@ pub struct TalkFilter {
 fn key_event(down: bool, vk: u32, extra: usize, t: f64) -> UserEvent {
     UserEvent {
         kind: if down {
-            UserEventKind::KeyDown { escape: vk == VK_ESCAPE }
+            UserEventKind::KeyDown {
+                escape: vk == VK_ESCAPE,
+            }
         } else {
             UserEventKind::KeyUp
         },
@@ -142,14 +144,7 @@ impl TalkFilter {
     /// One key event from the keyboard hook (`down`: pressed, not
     /// released; `mod_down`: whether a virtual key is down now). Returns
     /// the events to forward to the session.
-    pub fn key(
-        &mut self,
-        down: bool,
-        vk: u32,
-        extra: usize,
-        t: f64,
-        mod_down: &dyn Fn(u32) -> bool,
-    ) -> Vec<UserEvent> {
+    pub fn key(&mut self, down: bool, vk: u32, extra: usize, t: f64, mod_down: &dyn Fn(u32) -> bool) -> Vec<UserEvent> {
         if self.modifiers.contains(&vk) {
             if down {
                 if self.down {
@@ -254,9 +249,15 @@ mod tests {
         // Ctrl+Space: the whole chord is swallowed, never a takeover.
         let mut f = TalkFilter::new(TalkKey::CtrlSpace);
         held.borrow_mut().push(0x11);
-        assert!(f.key(true, 0x11, 0, 0.0, &down).is_empty(), "Ctrl waits for the talk key");
+        assert!(
+            f.key(true, 0x11, 0, 0.0, &down).is_empty(),
+            "Ctrl waits for the talk key"
+        );
         held.borrow_mut().push(0x20);
-        assert!(f.key(true, 0x20, 0, 0.1, &down).is_empty(), "Ctrl+Space is the talk key");
+        assert!(
+            f.key(true, 0x20, 0, 0.1, &down).is_empty(),
+            "Ctrl+Space is the talk key"
+        );
         assert!(f.key(true, 0x20, 0, 0.15, &down).is_empty(), "key repeat while held");
         held.borrow_mut().retain(|k| *k != 0x20);
         assert!(f.key(false, 0x20, 0, 0.3, &down).is_empty());

@@ -152,8 +152,7 @@ pub fn audio_line(problem: AudioProblem, detail: &str) -> String {
         }
         AudioProblem::LocalSpeech => {
             if detail.is_empty() {
-                "On-device speech is not ready. Download the speech model in Set up… > Voice, or type instead."
-                    .into()
+                "On-device speech is not ready. Download the speech model in Set up… > Voice, or type instead.".into()
             } else {
                 detail.to_string()
             }
@@ -217,7 +216,9 @@ pub const LOCAL_SPEECH_MODELS: [LocalSpeechModel; 4] = [
 pub const DEFAULT_SPEECH_MODEL: &str = "parakeet:v3";
 
 /// The OpenAI voice names the cloud reply voice offers.
-pub const CLOUD_VOICES: [&str; 9] = ["alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"];
+pub const CLOUD_VOICES: [&str; 9] = [
+    "alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer",
+];
 
 /// The catalog entry for `id`, if setup offers it.
 pub fn speech_model(id: &str) -> Option<&'static LocalSpeechModel> {
@@ -251,9 +252,7 @@ impl SpeechModelState {
                 let p = rest?.parse::<f64>().ok()?;
                 SpeechModelState::Downloading(p.clamp(0.0, 1.0))
             }
-            "error" => SpeechModelState::Failed(
-                rest.unwrap_or("The speech model could not be installed.").to_string(),
-            ),
+            "error" => SpeechModelState::Failed(rest.unwrap_or("The speech model could not be installed.").to_string()),
             _ => return None,
         })
     }
@@ -436,8 +435,7 @@ impl SpeechModels {
         let Some(state) = SpeechModelState::from_line(line) else {
             return;
         };
-        if let (SpeechModelState::Downloading(p), SpeechModelState::Downloading(before)) =
-            (&state, self.state(&id))
+        if let (SpeechModelState::Downloading(p), SpeechModelState::Downloading(before)) = (&state, self.state(&id))
             && *p < before
         {
             return;
@@ -454,10 +452,8 @@ impl SpeechModels {
             SpeechModelState::Ready => Some(id),
             SpeechModelState::Failed(_) => None,
             _ => {
-                self.states.insert(
-                    id,
-                    SpeechModelState::Failed("The download stopped. Try again.".into()),
-                );
+                self.states
+                    .insert(id, SpeechModelState::Failed("The download stopped. Try again.".into()));
                 None
             }
         }
@@ -652,7 +648,10 @@ mod tests {
     #[test]
     fn the_catalog_is_the_macos_one() {
         let ids: Vec<&str> = LOCAL_SPEECH_MODELS.iter().map(|m| m.id).collect();
-        assert_eq!(ids, ["parakeet:v3", "canary:180m-flash", "whisper:small", "whisper:turbo"]);
+        assert_eq!(
+            ids,
+            ["parakeet:v3", "canary:180m-flash", "whisper:small", "whisper:turbo"]
+        );
         assert_eq!(speech_model(DEFAULT_SPEECH_MODEL).unwrap().name, "Parakeet v3");
         assert_eq!(speech_model("parakeet:v3").unwrap().size, "670 MB");
         assert!(speech_model("whisper:large").is_none());
@@ -665,7 +664,10 @@ mod tests {
     fn status_lines_parse_and_models_round_trip() {
         assert_eq!(SpeechModelState::from_line("missing"), Some(SpeechModelState::Missing));
         assert_eq!(SpeechModelState::from_line("ready"), Some(SpeechModelState::Ready));
-        assert_eq!(SpeechModelState::from_line("unavailable"), Some(SpeechModelState::Unavailable));
+        assert_eq!(
+            SpeechModelState::from_line("unavailable"),
+            Some(SpeechModelState::Unavailable)
+        );
         assert_eq!(
             SpeechModelState::from_line("progress 0.84"),
             Some(SpeechModelState::Downloading(0.84))
@@ -680,12 +682,20 @@ mod tests {
         );
         assert_eq!(
             SpeechModelState::from_line("error"),
-            Some(SpeechModelState::Failed("The speech model could not be installed.".into()))
+            Some(SpeechModelState::Failed(
+                "The speech model could not be installed.".into()
+            ))
         );
         assert_eq!(SpeechModelState::from_line("progress x"), None);
         assert_eq!(SpeechModelState::from_line("parakeet:v3 missing"), None);
-        assert_eq!(speech_model_status("parakeet:v3 ready"), Some(("parakeet:v3".into(), SpeechModelState::Ready)));
-        assert_eq!(speech_model_status("parakeet:v3 missing"), Some(("parakeet:v3".into(), SpeechModelState::Missing)));
+        assert_eq!(
+            speech_model_status("parakeet:v3 ready"),
+            Some(("parakeet:v3".into(), SpeechModelState::Ready))
+        );
+        assert_eq!(
+            speech_model_status("parakeet:v3 missing"),
+            Some(("parakeet:v3".into(), SpeechModelState::Missing))
+        );
         assert_eq!(speech_model_status("nope:v1 ready"), None);
         assert_eq!(speech_model_status("progress 0.5"), None);
         assert_eq!(speech_model_status("parakeet:v3  ready"), None);
@@ -706,7 +716,10 @@ mod tests {
             removal_error(false, &["error Cannot remove the speech model: denied".to_string()]),
             Some("Cannot remove the speech model: denied".into())
         );
-        assert_eq!(removal_error(false, &[]), Some("The speech model could not be removed.".into()));
+        assert_eq!(
+            removal_error(false, &[]),
+            Some("The speech model could not be removed.".into())
+        );
     }
 
     #[test]
@@ -716,7 +729,12 @@ mod tests {
         s.begin_status();
         s.end_status(
             true,
-            &["parakeet:v3 ready".into(), "canary:180m-flash missing".into(), "whisper:small missing".into(), "whisper:turbo missing".into()],
+            &[
+                "parakeet:v3 ready".into(),
+                "canary:180m-flash missing".into(),
+                "whisper:small missing".into(),
+                "whisper:turbo missing".into(),
+            ],
         );
         assert_eq!(s.state("parakeet:v3"), SpeechModelState::Ready);
         assert_eq!(s.state("whisper:small"), SpeechModelState::Missing);
@@ -746,8 +764,14 @@ mod tests {
         assert!(s.begin_install("whisper:turbo"));
         s.install_line("progress 0.3");
         assert_eq!(s.end_install(), None);
-        assert_eq!(s.state("whisper:turbo"), SpeechModelState::Failed("The download stopped. Try again.".into()));
-        assert_eq!(s.snapshot_json()["models"][3]["error"], json!("The download stopped. Try again."));
+        assert_eq!(
+            s.state("whisper:turbo"),
+            SpeechModelState::Failed("The download stopped. Try again.".into())
+        );
+        assert_eq!(
+            s.snapshot_json()["models"][3]["error"],
+            json!("The download stopped. Try again.")
+        );
 
         // Adding the download again works, and an error line keeps its reason.
         assert!(s.begin_install("whisper:turbo"));
@@ -777,7 +801,10 @@ mod tests {
         let failed = s.end_remove(false, &["error Cannot remove the speech model: access denied".into()]);
         assert_eq!(
             failed,
-            Some(("parakeet:v3".into(), "Cannot remove the speech model: access denied".into()))
+            Some((
+                "parakeet:v3".into(),
+                "Cannot remove the speech model: access denied".into()
+            ))
         );
         assert_eq!(s.state("parakeet:v3"), SpeechModelState::Ready);
         assert_eq!(
@@ -796,7 +823,11 @@ mod tests {
         s.end_status(true, &["parakeet:v3 missing".into()]);
         assert!(s.available);
         assert_eq!(s.state("parakeet:v3"), SpeechModelState::Missing);
-        assert_eq!(s.state("whisper:turbo"), SpeechModelState::Missing, "unnamed models are missing");
+        assert_eq!(
+            s.state("whisper:turbo"),
+            SpeechModelState::Missing,
+            "unnamed models are missing"
+        );
 
         let mut s = SpeechModels::default();
         s.end_status(true, &["needs-runtime".into(), "parakeet:v3 missing".into()]);

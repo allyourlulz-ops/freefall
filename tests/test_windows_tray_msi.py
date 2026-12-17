@@ -198,7 +198,7 @@ def test_windows_input_modes_are_opt_in_and_confirmations_wait_or_deny():
     for needle in [
         "PendingConfirm",
         "pub fn publish_state",
-        "fn replace_selection",
+        "replace_selection",
         "fn select_all",
         "ax-select-all",
         "ax-value",

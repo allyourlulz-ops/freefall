@@ -11,9 +11,9 @@ use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::ptr::null_mut;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -21,8 +21,8 @@ use freefall_client_core::backend::Speech;
 use freefall_client_core::voice::CLOUD_VOICES;
 use windows::Win32::Foundation::WAIT_OBJECT_0;
 use windows::Win32::Media::Audio::{
-    CALLBACK_NULL, HWAVEOUT, WAVEFORMATEX, WAVEHDR, WAVE_FORMAT_PCM, WAVE_MAPPER, WHDR_DONE,
-    waveOutClose, waveOutOpen, waveOutPrepareHeader, waveOutReset, waveOutUnprepareHeader, waveOutWrite,
+    CALLBACK_NULL, HWAVEOUT, WAVE_FORMAT_PCM, WAVE_MAPPER, WAVEFORMATEX, WAVEHDR, WHDR_DONE, waveOutClose, waveOutOpen,
+    waveOutPrepareHeader, waveOutReset, waveOutUnprepareHeader, waveOutWrite,
 };
 use windows::Win32::Media::Speech::{
     ISpObjectToken, ISpVoice, SPF_ASYNC, SPF_IS_NOT_XML, SPF_PURGEBEFORESPEAK, SpObjectToken, SpVoice,
@@ -357,11 +357,7 @@ impl Worker {
         // SAFETY: the wide string outlives the call; SPF_ASYNC queues the
         // line after any still queued, read as plain text (never XML).
         unsafe {
-            let _ = voice.Speak(
-                PCWSTR(words.as_ptr()),
-                (SPF_ASYNC.0 | SPF_IS_NOT_XML.0) as u32,
-                None,
-            );
+            let _ = voice.Speak(PCWSTR(words.as_ptr()), (SPF_ASYNC.0 | SPF_IS_NOT_XML.0) as u32, None);
         }
     }
 
@@ -396,11 +392,7 @@ impl Worker {
         if let Some(voice) = self.sapi.as_ref() {
             // SAFETY: purge every queued line and stop at once (no text).
             unsafe {
-                let _ = voice.Speak(
-                    PCWSTR::null(),
-                    (SPF_ASYNC.0 | SPF_PURGEBEFORESPEAK.0) as u32,
-                    None,
-                );
+                let _ = voice.Speak(PCWSTR::null(), (SPF_ASYNC.0 | SPF_PURGEBEFORESPEAK.0) as u32, None);
             }
         }
     }
@@ -563,15 +555,8 @@ fn cloud_stream(
         let mut buf = vec![0u8; available as usize];
         let mut read: u32 = 0;
         // SAFETY: `buf` holds `available` bytes; WinHTTP writes at most that.
-        unsafe {
-            WinHttpReadData(
-                request.0,
-                buf.as_mut_ptr() as *mut c_void,
-                available,
-                &mut read,
-            )
-        }
-        .map_err(|e| e.to_string())?;
+        unsafe { WinHttpReadData(request.0, buf.as_mut_ptr() as *mut c_void, available, &mut read) }
+            .map_err(|e| e.to_string())?;
         if read == 0 {
             break;
         }
