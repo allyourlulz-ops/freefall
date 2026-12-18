@@ -81,6 +81,12 @@ fn write_text(text: &str) -> Result<(), String> {
     put(CF_UNICODETEXT, bytes)
 }
 
+/// Copy plain text from a tray dialog (the History window's Copy log): a
+/// failure is reported to the caller, never fatal.
+pub(crate) fn copy_text(text: &str) -> Result<(), String> {
+    write_text(text)
+}
+
 impl Clipboard for WinClipboard {
     fn write_png(&mut self, png: &[u8]) -> Result<(), String> {
         write_png(png)

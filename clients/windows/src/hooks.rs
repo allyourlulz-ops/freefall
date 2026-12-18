@@ -11,7 +11,7 @@
 
 use freefall_client_core::safety::{UserEvent, UserEventKind};
 
-use crate::tray::TalkKey;
+use crate::tray::Shortcut;
 
 pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_KEYUP: u32 = 0x0101;
@@ -121,10 +121,20 @@ fn key_event(down: bool, vk: u32, extra: usize, t: f64) -> UserEvent {
     }
 }
 
+fn modifier_is_down(mod_down: &dyn Fn(u32) -> bool, vk: u32) -> bool {
+    match vk {
+        0x11 => mod_down(0x11) || mod_down(0xA2),
+        0x10 => mod_down(0x10) || mod_down(0xA1),
+        0x12 => mod_down(0x12) || mod_down(0xA5),
+        0x5B => mod_down(0x5B) || mod_down(0x5C),
+        _ => mod_down(vk),
+    }
+}
+
 impl TalkFilter {
-    pub fn new(talk: TalkKey) -> Self {
+    pub fn new(talk: Shortcut) -> Self {
         TalkFilter {
-            modifiers: talk.modifier_vks().to_vec(),
+            modifiers: talk.modifier_vks(),
             main: talk.main_vk(),
             pending: Vec::new(),
             down: false,
@@ -163,7 +173,7 @@ impl TalkFilter {
                 if self.down {
                     return Vec::new(); // key repeat while the talk key is held
                 }
-                if self.modifiers.iter().all(|m| mod_down(*m)) {
+                if self.modifiers.iter().all(|m| modifier_is_down(mod_down, *m)) {
                     // The talk chord: its modifiers and its main key are swallowed.
                     self.pending.clear();
                     self.down = true;
@@ -247,7 +257,7 @@ mod tests {
         let down = |vk: u32| held.borrow().contains(&vk);
 
         // Ctrl+Space: the whole chord is swallowed, never a takeover.
-        let mut f = TalkFilter::new(TalkKey::CtrlSpace);
+        let mut f = TalkFilter::new(Shortcut::parse("ctrl+space").unwrap());
         held.borrow_mut().push(0x11);
         assert!(
             f.key(true, 0x11, 0, 0.0, &down).is_empty(),
@@ -293,7 +303,7 @@ mod tests {
 
         // Esc while the talk key is held still stops (Esc twice); a modifier
         // pressed after the talk key is the user's own.
-        let mut f = TalkFilter::new(TalkKey::CtrlSpace);
+        let mut f = TalkFilter::new(Shortcut::parse("ctrl+space").unwrap());
         held.borrow_mut().extend([0x11, 0x20]);
         assert!(f.key(true, 0x11, 0, 4.0, &down).is_empty());
         assert!(f.key(true, 0x20, 0, 4.05, &down).is_empty());
@@ -304,7 +314,7 @@ mod tests {
         assert_eq!(out.len(), 1);
 
         // F8 has no modifiers: F8 is swallowed, Ctrl+F8 keeps Ctrl.
-        let mut f = TalkFilter::new(TalkKey::F8);
+        let mut f = TalkFilter::new(Shortcut::parse("f8").unwrap());
         held.borrow_mut().clear();
         let out = f.key(true, 0x11, 0, 5.0, &down);
         assert_eq!(out.len(), 1, "Ctrl is not part of the F8 chord");
@@ -314,7 +324,7 @@ mod tests {
         assert!(out.is_empty());
 
         // Ctrl+Shift+Space needs both modifiers; Shift+Space alone is not it.
-        let mut f = TalkFilter::new(TalkKey::CtrlShiftSpace);
+        let mut f = TalkFilter::new(Shortcut::parse("ctrl+shift+space").unwrap());
         held.borrow_mut().clear();
         held.borrow_mut().extend([0x10, 0x20]);
         assert!(f.key(true, 0x10, 0, 6.0, &down).is_empty());
@@ -322,7 +332,7 @@ mod tests {
         assert_eq!(out.len(), 2, "Shift and Space go out without Ctrl");
 
         // Mouse input while a modifier waits sends it on first.
-        let mut f = TalkFilter::new(TalkKey::CtrlSpace);
+        let mut f = TalkFilter::new(Shortcut::parse("ctrl+space").unwrap());
         held.borrow_mut().clear();
         held.borrow_mut().push(0x11);
         assert!(f.key(true, 0x11, 0, 7.0, &down).is_empty());

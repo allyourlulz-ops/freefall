@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::hooks::{self, Pumped, TalkFilter};
-use crate::tray::TalkKey;
+use crate::tray::Shortcut;
 
 static SINK: OnceLock<Mutex<Option<Sender<UserEvent>>>> = OnceLock::new();
 static FILTER: OnceLock<Mutex<TalkFilter>> = OnceLock::new();
@@ -94,7 +94,7 @@ pub struct Monitor {
 impl Monitor {
     /// Install both hooks. One monitor per process. `talk`: the talk key
     /// chord to filter out (None: every key is the user's own).
-    pub fn start(talk: Option<TalkKey>) -> Result<Monitor, String> {
+    pub fn start(talk: Option<Shortcut>) -> Result<Monitor, String> {
         let (tx, rx) = channel();
         let sink = SINK.get_or_init(|| Mutex::new(None));
         *sink.lock().map_err(|_| "monitor: poisoned")? = Some(tx);

@@ -1169,6 +1169,7 @@ def cmd_setup(args) -> int:
             tunnel_token=os.environ.get("FREEFALL_TUNNEL_TOKEN", ""),
             live_provider=getattr(args, "live_provider", None),
             voice_local=bool(getattr(args, "voice_local", False)),
+            memory_on=bool(getattr(args, "memory_on", False)),
         )
     except Exception as exc:  # the app reads a JSON error instead of a traceback
         if as_json:
@@ -1369,6 +1370,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     st.add_argument("--voice-local", action="store_true", help="speech-to-text stays on this PC")
     st.add_argument("--voice", action="store_true", help="also speak replies")
+    st.add_argument("--memory-on", action="store_true", help="memory is on (the disclosure says what it sends)")
     st.add_argument(
         "--saved",
         action="append",

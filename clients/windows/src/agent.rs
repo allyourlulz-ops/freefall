@@ -5,6 +5,7 @@
 //! the brain it started (Quit). The tray UI only sends commands and draws the
 //! latest [`Status`], so its message loop never blocks on capture or a model.
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin};
 use std::sync::Arc;
@@ -15,15 +16,16 @@ use std::time::{Duration, Instant};
 
 use freefall_client_core::backend::Backends;
 use freefall_client_core::privacy::{CaptureScope, TargetBinding};
-use freefall_client_core::protocol::{BrainEvent, Mode};
+use freefall_client_core::protocol::{BrainEvent, ClockReport, Mode, TaskUpdated};
 use freefall_client_core::safety::UserEvent;
 use freefall_client_core::transport::WsTransport;
 use freefall_client_core::voice;
 use freefall_client_core::{Client, ClientConfig};
 
 use crate::CLIENT_NAME;
+use crate::history::{self, MemoryStore, Step, TaskBook, TaskRecord};
 use crate::sharing;
-use crate::tray::{self, BRAIN_PORT, BrainCommand, Settings, TalkKey};
+use crate::tray::{self, BRAIN_PORT, BrainCommand, Settings, Shortcut};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -106,10 +108,31 @@ pub struct Status {
     /// Speech-to-text stays on this PC: Live is refused while it is so.
     pub voice_stays_local: bool,
     /// The talk key shown in the Ask window (`talk_key`).
-    pub talk_key: TalkKey,
+    pub talk_key: Shortcut,
     /// The latest voice problem (silence, a busy microphone, a missing key,
     /// a missing speech model, ...), shown until the next talk or task.
     pub voice_note: Option<String>,
+    /// Task history, newest first (at most 200), for Now, Recent and the
+    /// History window.
+    pub history: Vec<TaskRecord>,
+    /// Whether memory is on (Set up…), and what it remembers: recent tasks
+    /// and stated preferences, newest first. Inspectable and clearable
+    /// there; only a short summary goes to the planner (`memory.set`).
+    pub memory_on: bool,
+    pub memory_tasks: Vec<String>,
+    pub memory_preferences: Vec<String>,
+}
+
+impl Status {
+    /// The task the Ask window shows as Now: the active one, if any.
+    pub fn current_task(&self) -> Option<&TaskRecord> {
+        self.history.iter().find(|t| t.state == "active")
+    }
+
+    /// The latest finished tasks (at most 3), newest first, for Recent.
+    pub fn recent_tasks(&self) -> Vec<&TaskRecord> {
+        self.history.iter().filter(|t| t.state != "active").take(3).collect()
+    }
 }
 
 impl Status {
@@ -140,6 +163,10 @@ impl Status {
                 voice_stays_local: settings.voice_stays_local(),
                 talk_key: settings.talk_key,
                 voice_note: None,
+                history: Vec::new(),
+                memory_on: settings.memory,
+                memory_tasks: Vec::new(),
+                memory_preferences: Vec::new(),
             }
         } else {
             Status {
@@ -163,6 +190,10 @@ impl Status {
                 voice_stays_local: settings.voice_stays_local(),
                 talk_key: settings.talk_key,
                 voice_note: None,
+                history: Vec::new(),
+                memory_on: settings.memory,
+                memory_tasks: Vec::new(),
+                memory_preferences: Vec::new(),
             }
         }
     }
@@ -349,6 +380,11 @@ pub enum Command {
     Confirm(bool),
     /// Turn the always-on Live session on or off.
     Live(bool),
+    /// Clear every remembered task and preference (Set up… > Memory).
+    ClearMemory,
+    /// Replay a stored title in Dry-run: `replay: true`, so the brain
+    /// starts it as a model task and memory never stores it again.
+    Replay(String),
     Quit,
 }
 
@@ -360,9 +396,9 @@ pub type PickTarget = fn(&str) -> Option<TargetBinding>;
 /// Returns the user-input monitor's `drain` closure. It is created on the
 /// worker thread and moves into the session, which owns it. The talk key
 /// chord is filtered out with the key the session uses.
-pub type MonitorFactory = fn(TalkKey) -> Result<Box<dyn FnMut() -> Vec<UserEvent>>, String>;
+pub type MonitorFactory = fn(Shortcut) -> Result<Box<dyn FnMut() -> Vec<UserEvent>>, String>;
 /// Whether the talk keys of that shortcut are held now (GetAsyncKeyState).
-pub type TalkPoll = fn(TalkKey) -> bool;
+pub type TalkPoll = fn(Shortcut) -> bool;
 
 /// The tray app's handle to the worker thread.
 pub struct Worker {
@@ -399,6 +435,14 @@ impl Worker {
             .name("freefall-tray-session".into())
             .spawn(move || {
                 let demo = initial.demo;
+                let history_path = history::default_history_path();
+                let book = TaskBook::load(&history_path);
+                let memory = MemoryStore::new(history::default_memory_path());
+                let mut status = initial;
+                status.history = book.tasks.clone();
+                status.memory_on = settings.memory;
+                status.memory_tasks = memory.contents.tasks.iter().map(|e| e.text.clone()).collect();
+                status.memory_preferences = memory.contents.preferences.iter().map(|e| e.text.clone()).collect();
                 let mut w = Session {
                     tx: status_tx,
                     rx: cmd_rx,
@@ -414,7 +458,7 @@ impl Worker {
                     demo,
                     settings,
                     keys,
-                    status: initial,
+                    status,
                     task: TaskRunner::default(),
                     client: None,
                     current: None,
@@ -422,6 +466,15 @@ impl Worker {
                     published: None,
                     state_sent: Instant::now(),
                     live_wanted: false,
+                    book,
+                    history_path,
+                    memory,
+                    remembered_ids: HashSet::new(),
+                    command_lines: HashMap::new(),
+                    confirm_started: HashMap::new(),
+                    results_seen: 0,
+                    replay_next: false,
+                    lists_dirty: false,
                 };
                 w.run();
             })
@@ -467,6 +520,19 @@ impl Worker {
     /// Turn Live on or off from the popover's Live switch.
     pub fn live(&self, on: bool) {
         let _ = self.tx.send(Command::Live(on));
+    }
+
+    /// Clear every remembered task and preference, and tell the brain.
+    pub fn clear_memory(&self) {
+        let _ = self.tx.send(Command::ClearMemory);
+    }
+
+    /// Replay a stored History title in Dry-run (never remembered again).
+    pub fn replay(&self, text: &str) {
+        let text = text.trim();
+        if !text.is_empty() {
+            let _ = self.tx.send(Command::Replay(text.to_string()));
+        }
     }
 
     pub fn stop_task(&self) {
@@ -581,6 +647,23 @@ struct Session {
     /// scope change). Cleared by turning Live off, a failed start or a lost
     /// connection.
     live_wanted: bool,
+    /// Task history (newest first) and where it is saved.
+    book: TaskBook,
+    history_path: PathBuf,
+    /// The user's local memory, stored on this PC; sent with memory.set.
+    memory: MemoryStore,
+    /// Task ids of this brain session already recorded in memory.
+    remembered_ids: HashSet<String>,
+    /// The line of each command the brain sent, for its step.
+    command_lines: HashMap<String, String>,
+    /// When a confirmation for a command started (its wait inside Act).
+    confirm_started: HashMap<String, f64>,
+    /// How many CommandResults were already recorded as steps.
+    results_seen: usize,
+    /// The next request is a History replay (`replay: true`).
+    replay_next: bool,
+    /// The status's history or memory lists changed and must be refreshed.
+    lists_dirty: bool,
 }
 
 impl Session {
@@ -624,6 +707,9 @@ impl Session {
             }
             if self.client.is_some() {
                 self.step_connected();
+                if self.client.is_some() {
+                    self.sync_results();
+                }
             } else {
                 match self.rx.recv_timeout(Duration::from_millis(100)) {
                     Ok(cmd) => {
@@ -817,6 +903,10 @@ impl Session {
     }
 
     fn publish(&mut self) {
+        if self.lists_dirty {
+            self.sync_lists();
+            self.lists_dirty = false;
+        }
         self.status.voice_stays_local = self.settings.voice_stays_local();
         // While Live is on the Live model's company receives data too; while
         // a task, the talk keys or Live are active, the scope line is active.
@@ -825,6 +915,73 @@ impl Session {
         if self.published.as_ref() != Some(&self.status) {
             let _ = self.tx.send(self.status.clone());
             self.published = Some(self.status.clone());
+        }
+    }
+
+    /// Copy the history and memory into the status the windows show.
+    fn sync_lists(&mut self) {
+        self.status.history = self.book.tasks.clone();
+        self.status.memory_on = self.settings.memory;
+        self.status.memory_tasks = self.memory.contents.tasks.iter().map(|e| e.text.clone()).collect();
+        self.status.memory_preferences = self.memory.contents.preferences.iter().map(|e| e.text.clone()).collect();
+    }
+
+    /// The brain session id, when connected: task and command ids belong
+    /// to one brain run.
+    fn brain_session(&self) -> Option<String> {
+        self.client.as_ref().and_then(|c| c.session.clone())
+    }
+
+    /// Send the planner context: the memory when on, else "" (clears the
+    /// brain's memory and its earlier tasks of this session).
+    fn send_memory(&mut self) {
+        let text = if self.settings.memory { self.memory.context() } else { String::new() };
+        if let Some(client) = self.client.as_mut() {
+            let _ = client.set_memory(&text);
+        }
+    }
+
+    /// Clear every remembered task and preference, save, and tell the brain.
+    fn clear_memory_now(&mut self) {
+        self.memory.clear();
+        self.send_memory();
+        self.lists_dirty = true;
+        self.publish();
+    }
+
+    /// Record the completed commands whose results arrived since the last
+    /// call as steps of the active task, then save the history.
+    fn sync_results(&mut self) {
+        let Some(client) = self.client.as_ref() else {
+            return;
+        };
+        if client.results.len() <= self.results_seen {
+            return;
+        }
+        let session = client.session.clone();
+        let results: Vec<freefall_client_core::protocol::CommandResult> =
+            client.results[self.results_seen..].to_vec();
+        self.results_seen = client.results.len();
+        let mut changed = false;
+        for r in results {
+            let line = self.command_lines.remove(&r.cmd_id).unwrap_or_default();
+            let via = r
+                .observed
+                .as_ref()
+                .and_then(|o| o.get("via"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let mut step = Step::new(&r.cmd_id, &line, r.ok, via);
+            if let Some(w) = self.confirm_started.remove(&r.cmd_id) {
+                step.waited_ms = Some((history::now_ms() - w).max(0.0));
+            }
+            if self.book.record(step, session.as_deref()) {
+                changed = true;
+            }
+        }
+        if changed {
+            self.book.save(&self.history_path);
+            self.lists_dirty = true;
         }
     }
 
@@ -865,6 +1022,7 @@ impl Session {
                 self.demo = demo;
                 self.settings = settings;
                 self.status.talk_key = self.settings.talk_key;
+                self.lists_dirty = true;
                 self.keys = keys;
                 self.status.demo = demo;
                 self.status.mode = if demo { Mode::DryRun } else { self.settings.mode };
@@ -927,6 +1085,31 @@ impl Session {
                 // The UI sets the flag too; clear it after handling so the
                 // next Ask or Retry is not stopped before it starts.
                 self.stop_task();
+                true
+            }
+            Command::ClearMemory => {
+                self.clear_memory_now();
+                true
+            }
+            Command::Replay(text) => {
+                // History replays a stored title, which may have been
+                // written by the model or Live: it runs in Dry-run with
+                // replay: true, so the brain never remembers it again.
+                if matches!(self.status.phase, Phase::Running) {
+                    self.stop_task();
+                }
+                self.client = None; // a fresh session with Dry-run mode
+                self.settings.mode = Mode::DryRun;
+                self.status.mode = Mode::DryRun;
+                self.status.error = None;
+                self.status.voice_note = None;
+                self.status.answer.clear();
+                self.status.task = text.clone();
+                self.status.last_request = Some(text.clone());
+                self.current = None;
+                self.awaiting = false;
+                self.replay_next = true;
+                self.begin(Some(text));
                 true
             }
             Command::Confirm(approved) => {
@@ -1190,6 +1373,13 @@ impl Session {
             return false;
         }
         self.client = Some(client);
+        // Task and command ids belong to this brain session; the memory
+        // context goes before any queued request, so its plan gets it.
+        self.remembered_ids.clear();
+        self.command_lines.clear();
+        self.confirm_started.clear();
+        self.results_seen = 0;
+        self.send_memory();
         if self.live_wanted {
             // A reconnect (settings or scope change, Live from a stopped or
             // failed session) turns the microphone and live session back on.
@@ -1314,6 +1504,8 @@ impl Session {
     }
 
     fn send_request(&mut self, request: String) {
+        let replay = self.replay_next;
+        self.replay_next = false;
         self.status.error = None;
         self.status.answer.clear();
         self.status.task = request.clone();
@@ -1350,7 +1542,12 @@ impl Session {
                 return;
             }
         }
-        if let Err(e) = client.send_text(&request) {
+        let sent = if replay {
+            client.send_replay(&request)
+        } else {
+            client.send_text(&request)
+        };
+        if let Err(e) = sent {
             self.set_error("Could not send the request", e);
         }
     }
@@ -1452,7 +1649,21 @@ impl Session {
                 }
             }
             BrainEvent::TaskUpdated(t) => {
-                let id = t.task_id.to_string();
+                let id = t.id_string();
+                let now = history::now_ms();
+                let session = self.brain_session();
+                let mode = self.status.mode.as_str();
+                self.book.update(&t, session.as_deref(), mode, now);
+                // Only tasks the user started in the app go into memory,
+                // once per brain session, and never Demo's scripted run.
+                if history::remembers(&t, self.settings.memory, self.demo)
+                    && self.remembered_ids.insert(id.clone())
+                    && self.memory.record(&t.title, now)
+                {
+                    self.send_memory();
+                }
+                self.book.save(&self.history_path);
+                self.lists_dirty = true;
                 match t.state.as_str() {
                     "active" => {
                         self.current = Some(id);
@@ -1504,10 +1715,27 @@ impl Session {
                     _ => {}
                 }
             }
-            BrainEvent::Commands(_)
-            | BrainEvent::ConfirmRequest(_)
-            | BrainEvent::AxQuery(_)
-            | BrainEvent::ClockReport(_)
+            BrainEvent::ClockReport(c) => {
+                let session = self.brain_session();
+                if self.book.clock(&c, session.as_deref()) {
+                    self.book.save(&self.history_path);
+                    self.lists_dirty = true;
+                }
+            }
+            BrainEvent::Commands(c) => {
+                for cmd in &c.cmds {
+                    self.command_lines.insert(cmd.cmd_id.clone(), cmd.line.clone());
+                }
+            }
+            BrainEvent::ConfirmRequest(r) => {
+                // Only a confirmation that waits for Now or Cancel is shown
+                // to the user: its wait is part of the step's Act clock.
+                let waiting = self.client.as_ref().is_some_and(|c| c.pending_confirm().is_some());
+                if waiting && let Some(id) = &r.cmd_id {
+                    self.confirm_started.insert(id.clone(), history::now_ms());
+                }
+            }
+            BrainEvent::AxQuery(_)
             | BrainEvent::LiveState(_)
             | BrainEvent::LiveTranscript(_)
             | BrainEvent::LiveActivity(_)
@@ -1642,10 +1870,10 @@ mod tests {
     fn the_status_names_the_talk_key_and_a_voice_problem() {
         let mut s = Status::initial(Settings {
             onboarded: true,
-            talk_key: TalkKey::F8,
+            talk_key: Shortcut::parse("f8").unwrap(),
             ..Settings::default()
         });
-        assert_eq!(s.talk_key, TalkKey::F8);
+        assert_eq!(s.talk_key, Shortcut::parse("f8").unwrap());
         assert!(!s.listening && s.voice_note.is_none());
         assert!(!s.summary().contains("Voice:"));
         // A voice problem while a task runs is shown beside the task, never

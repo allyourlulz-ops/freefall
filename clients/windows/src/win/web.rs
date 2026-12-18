@@ -32,7 +32,7 @@ use wry::{Rect, Theme, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWin
 use super::tray::Kind;
 use crate::agent::{Phase, Status};
 use crate::sharing;
-use crate::tray::{Settings, TalkKey};
+use crate::tray::{Settings, Shortcut};
 use freefall_client_core::voice::{CLOUD_VOICES, SpeechModels};
 
 thread_local! {
@@ -195,6 +195,7 @@ pub(crate) fn open(
         Kind::Onboarding => "onboarding",
         Kind::Ask => "ask",
         Kind::Status => "status",
+        Kind::History => "history",
         Kind::Tray => return Ok(()),
     };
     let theme = if dark { "dark" } else { "light" };
@@ -278,8 +279,40 @@ pub(crate) fn status(hwnd: HWND, st: &Status) {
             "voice_stays_local": st.voice_stays_local,
             "talk_key": st.talk_key.label(),
             "voice_note": st.voice_note,
+            "steps": st.current_task().map(|t| serde_json::to_value(&t.steps).unwrap_or_default()).unwrap_or(serde_json::json!([])),
+            "recent": serde_json::to_value(st.recent_tasks()).unwrap_or_default(),
         }
     });
+    send(hwnd, &message.to_string());
+}
+
+/// Post the task history (newest first) to the History window.
+pub(crate) fn history(hwnd: HWND, st: &Status) {
+    let message = serde_json::json!({ "history": st.history });
+    send(hwnd, &message.to_string());
+}
+
+/// Post the memory entries (for inspection and Clear) to the setup page.
+pub(crate) fn memory(hwnd: HWND, st: &Status) {
+    let message = serde_json::json!({
+        "memory": {
+            "on": st.memory_on,
+            "tasks": st.memory_tasks,
+            "preferences": st.memory_preferences,
+        }
+    });
+    send(hwnd, &message.to_string());
+}
+
+/// Post the per-app notes answer (`notes --json`) to the setup page.
+pub(crate) fn notes(hwnd: HWND, answer: &crate::app_notes::Answer) {
+    let message = serde_json::json!({ "notes": answer });
+    send(hwnd, &message.to_string());
+}
+
+/// Post why a shortcut could not be registered (another app holds it).
+pub(crate) fn shortcut_notes(hwnd: HWND, open: Option<&str>, shortcut: Option<&str>) {
+    let message = serde_json::json!({ "openNote": open, "shortcutNote": shortcut });
     send(hwnd, &message.to_string());
 }
 
@@ -317,7 +350,7 @@ pub(crate) fn first_run(hwnd: HWND, text: &str, settings: &Settings, speech: &Sp
         settings.accepted.as_ref().map(|list| list.iter().cloned().collect());
     let consent = sharing::Consent { accepted: accepted_set };
     let unaccepted = consent.unaccepted(&recips);
-    let disclosure = sharing::disclosure_text(&recips, false, false);
+    let disclosure = sharing::disclosure_text(&recips, false, settings.memory);
     let new_line = sharing::new_recipients_line(&unaccepted);
     let displays: Vec<serde_json::Value> = super::capture::display_list()
         .into_iter()
@@ -335,7 +368,7 @@ pub(crate) fn first_run(hwnd: HWND, text: &str, settings: &Settings, speech: &Sp
         .map(|(name, _)| name)
         .take(8)
         .collect();
-    let talk_keys: Vec<serde_json::Value> = TalkKey::ALL
+    let talk_keys: Vec<serde_json::Value> = Shortcut::PRESETS
         .iter()
         .map(|k| serde_json::json!({ "id": k.as_str(), "label": k.label() }))
         .collect();
@@ -367,6 +400,9 @@ pub(crate) fn first_run(hwnd: HWND, text: &str, settings: &Settings, speech: &Sp
         "voice": settings.voice,
         "talk_key": settings.talk_key.as_str(),
         "talk_keys": talk_keys,
+        "open_key": settings.open_key.map(|k| k.as_str()),
+        "stop_key": settings.stop_key.map(|k| k.as_str()),
+        "memory": settings.memory,
         "microphone": settings.microphone,
         "microphones": super::audio::input_devices(),
         "voice_engine": settings.voice_engine.as_str(),

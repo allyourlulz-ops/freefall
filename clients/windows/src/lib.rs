@@ -22,6 +22,7 @@
 
 #[rustfmt::skip]
 pub mod agent;
+pub mod app_notes;
 pub mod background;
 pub mod credentials;
 pub mod frame;

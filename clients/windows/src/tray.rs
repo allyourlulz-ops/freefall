@@ -23,97 +23,489 @@ pub const BRAIN_PORT: u16 = 8765;
 pub const FIRST_RUN_TITLE: &str = "Welcome to Freefall";
 pub const ASK_TITLE: &str = "Ask Freefall";
 pub const STATUS_TITLE: &str = "Freefall status";
+pub const HISTORY_TITLE: &str = "Freefall history";
 pub const TRAY_TITLE: &str = "Freefall";
 
 /// What "Play a test reply" reads out loud in setup: one short line in the
 /// chosen voice, no microphone needed.
 pub const TEST_REPLY_TEXT: &str = "Hi, I'm Freefall. Hold the talk keys and tell me what to do.";
 
-/// The shortcut held to talk (Settings > Voice): Ctrl+Space by default.
-/// Holding it in any app opens the microphone and sends the audio to the
-/// brain; releasing samples the pointer for a spoken instant command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TalkKey {
-    #[default]
-    CtrlSpace,
-    CtrlShiftSpace,
-    AltSpace,
-    CtrlAltSpace,
-    F8,
-    F9,
+/// A global keyboard shortcut: one key plus modifiers. Pure, so the rules
+/// (defaults, conflicts, display) are tested without registering anything.
+/// The talk shortcut is held (GetAsyncKeyState); open and stop are
+/// registered as Windows hotkeys (RegisterHotKey) for press actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shortcut {
+    /// Canonical key name from `KEYS`: "space", "f8", "a", "1", "tab", ...
+    pub key: &'static str,
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub win: bool,
 }
 
-impl TalkKey {
-    /// Every shortcut setup offers, in the order it lists them.
-    pub const ALL: [TalkKey; 6] = [
-        TalkKey::CtrlSpace,
-        TalkKey::CtrlShiftSpace,
-        TalkKey::AltSpace,
-        TalkKey::CtrlAltSpace,
-        TalkKey::F8,
-        TalkKey::F9,
+/// Every key a shortcut may use: its canonical name and virtual key.
+const KEYS: &[(&str, u32)] = &[
+    ("space", 0x20),
+    ("tab", 0x09),
+    ("return", 0x0D),
+    ("backspace", 0x08),
+    ("delete", 0x2E),
+    ("insert", 0x2D),
+    ("home", 0x24),
+    ("end", 0x23),
+    ("pageup", 0x21),
+    ("pagedown", 0x22),
+    ("esc", 0x1B),
+    ("up", 0x26),
+    ("down", 0x28),
+    ("left", 0x25),
+    ("right", 0x27),
+    ("pause", 0x13),
+    ("print", 0x2C),
+    ("f1", 0x70),
+    ("f2", 0x71),
+    ("f3", 0x72),
+    ("f4", 0x73),
+    ("f5", 0x74),
+    ("f6", 0x75),
+    ("f7", 0x76),
+    ("f8", 0x77),
+    ("f9", 0x78),
+    ("f10", 0x79),
+    ("f11", 0x7A),
+    ("f12", 0x7B),
+    ("f13", 0x7C),
+    ("f14", 0x7D),
+    ("f15", 0x7E),
+    ("f16", 0x7F),
+    ("f17", 0x80),
+    ("f18", 0x81),
+    ("f19", 0x82),
+    ("f20", 0x83),
+    ("f21", 0x84),
+    ("f22", 0x85),
+    ("f23", 0x86),
+    ("f24", 0x87),
+    ("a", 0x41),
+    ("b", 0x42),
+    ("c", 0x43),
+    ("d", 0x44),
+    ("e", 0x45),
+    ("f", 0x46),
+    ("g", 0x47),
+    ("h", 0x48),
+    ("i", 0x49),
+    ("j", 0x4A),
+    ("k", 0x4B),
+    ("l", 0x4C),
+    ("m", 0x4D),
+    ("n", 0x4E),
+    ("o", 0x4F),
+    ("p", 0x50),
+    ("q", 0x51),
+    ("r", 0x52),
+    ("s", 0x53),
+    ("t", 0x54),
+    ("u", 0x55),
+    ("v", 0x56),
+    ("w", 0x57),
+    ("x", 0x58),
+    ("y", 0x59),
+    ("z", 0x5A),
+    ("0", 0x30),
+    ("1", 0x31),
+    ("2", 0x32),
+    ("3", 0x33),
+    ("4", 0x34),
+    ("5", 0x35),
+    ("6", 0x36),
+    ("7", 0x37),
+    ("8", 0x38),
+    ("9", 0x39),
+    ("comma", 0xBC),
+    ("period", 0xBE),
+    ("slash", 0xBF),
+    ("semicolon", 0xBA),
+    ("quote", 0xDE),
+    ("bracketleft", 0xDB),
+    ("bracketright", 0xDD),
+    ("backslash", 0xDC),
+    ("minus", 0xBD),
+    ("equal", 0xBB),
+    ("backquote", 0xC0),
+];
+
+fn key_vk(key: &str) -> Option<u32> {
+    KEYS.iter().find(|(n, _)| *n == key).map(|(_, vk)| *vk)
+}
+
+fn canonical_key(token: &str) -> Option<&'static str> {
+    let t = token.trim().to_ascii_lowercase();
+    let alias = match t.as_str() {
+        "escape" => "esc",
+        "enter" => "return",
+        "del" => "delete",
+        "ins" => "insert",
+        "pgup" | "page_up" => "pageup",
+        "pgdn" | "page_down" => "pagedown",
+        "arrowup" | "uparrow" => "up",
+        "arrowdown" | "downarrow" => "down",
+        "arrowleft" | "leftarrow" => "left",
+        "arrowright" | "rightarrow" => "right",
+        "spacebar" => "space",
+        "," => "comma",
+        "." => "period",
+        "/" => "slash",
+        ";" => "semicolon",
+        "'" => "quote",
+        "[" => "bracketleft",
+        "]" => "bracketright",
+        "\\" => "backslash",
+        "-" => "minus",
+        "=" => "equal",
+        "`" => "backquote",
+        other => other,
+    };
+    KEYS.iter().find(|(n, _)| *n == alias).map(|(n, _)| *n)
+}
+
+impl Shortcut {
+    /// Push to talk: hold Ctrl+Space.
+    pub const fn default_talk() -> Shortcut {
+        Shortcut {
+            key: "space",
+            ctrl: true,
+            shift: false,
+            alt: false,
+            win: false,
+        }
+    }
+
+    /// Open the Ask window from any app: Win+Shift+Space (not Win+Space,
+    /// which Windows uses to switch the keyboard input).
+    pub const fn default_open() -> Shortcut {
+        Shortcut {
+            key: "space",
+            ctrl: false,
+            shift: true,
+            alt: false,
+            win: true,
+        }
+    }
+
+    /// Every shortcut the Voice page offers as quick picks.
+    pub const PRESETS: [Shortcut; 7] = [
+        Shortcut::default_talk(),
+        Shortcut {
+            key: "space",
+            ctrl: true,
+            shift: true,
+            alt: false,
+            win: false,
+        },
+        Shortcut {
+            key: "space",
+            ctrl: false,
+            shift: false,
+            alt: true,
+            win: false,
+        },
+        Shortcut {
+            key: "space",
+            ctrl: true,
+            shift: false,
+            alt: true,
+            win: false,
+        },
+        Shortcut {
+            key: "f8",
+            ctrl: false,
+            shift: false,
+            alt: false,
+            win: false,
+        },
+        Shortcut {
+            key: "f9",
+            ctrl: false,
+            shift: false,
+            alt: false,
+            win: false,
+        },
+        Shortcut::default_open(),
     ];
 
-    pub fn as_str(self) -> &'static str {
-        match self {
-            TalkKey::CtrlSpace => "ctrl+space",
-            TalkKey::CtrlShiftSpace => "ctrl+shift+space",
-            TalkKey::AltSpace => "alt+space",
-            TalkKey::CtrlAltSpace => "ctrl+alt+space",
-            TalkKey::F8 => "f8",
-            TalkKey::F9 => "f9",
+    /// "ctrl+space" -> Shortcut; None when a key is unknown, there is no
+    /// non-modifier key, or there is more than one.
+    pub fn parse(combo: &str) -> Option<Shortcut> {
+        let mut s = Shortcut {
+            key: "",
+            ctrl: false,
+            shift: false,
+            alt: false,
+            win: false,
+        };
+        for raw in combo.split('+') {
+            let tok = raw.trim().to_ascii_lowercase();
+            match tok.as_str() {
+                "control" | "ctrl" | "rightctrl" | "rightcontrol" => s.ctrl = true,
+                "shift" | "rightshift" => s.shift = true,
+                "alt" | "option" | "rightalt" | "rightoption" => s.alt = true,
+                "win" | "windows" | "cmd" | "meta" | "super" | "rightwin" => s.win = true,
+                "" => return None,
+                _ => {
+                    if !s.key.is_empty() {
+                        return None;
+                    }
+                    let key = canonical_key(&tok)?;
+                    if key_vk(key).is_none() {
+                        return None;
+                    }
+                    s.key = key;
+                }
+            }
         }
+        (!s.key.is_empty()).then_some(s)
     }
-    pub fn parse(s: &str) -> Option<TalkKey> {
-        let clean: String = s
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .collect::<String>()
-            .to_ascii_lowercase();
-        Some(match clean.as_str() {
-            "ctrl+space" | "control+space" => TalkKey::CtrlSpace,
-            "ctrl+shift+space" | "control+shift+space" => TalkKey::CtrlShiftSpace,
-            "alt+space" => TalkKey::AltSpace,
-            "ctrl+alt+space" | "control+alt+space" => TalkKey::CtrlAltSpace,
-            "f8" => TalkKey::F8,
-            "f9" => TalkKey::F9,
-            _ => return None,
-        })
-    }
-    /// The keys shown in setup ("Ctrl+Space", "Ctrl+Shift+Space", ...).
-    pub fn label(self) -> &'static str {
-        match self {
-            TalkKey::CtrlSpace => "Ctrl+Space",
-            TalkKey::CtrlShiftSpace => "Ctrl+Shift+Space",
-            TalkKey::AltSpace => "Alt+Space",
-            TalkKey::CtrlAltSpace => "Ctrl+Alt+Space",
-            TalkKey::F8 => "F8",
-            TalkKey::F9 => "F9",
+
+    /// The settings form: `ctrl+space`, `win+shift+space`, `f8`.
+    pub fn as_str(self) -> String {
+        let mut parts: Vec<&str> = Vec::new();
+        if self.win {
+            parts.push("win");
         }
-    }
-    /// The virtual keys held with the main key (VK_CONTROL, VK_SHIFT,
-    /// VK_MENU).
-    pub fn modifier_vks(self) -> &'static [u32] {
-        match self {
-            TalkKey::CtrlSpace => &[0x11],
-            TalkKey::CtrlShiftSpace => &[0x11, 0x10],
-            TalkKey::AltSpace => &[0x12],
-            TalkKey::CtrlAltSpace => &[0x11, 0x12],
-            TalkKey::F8 | TalkKey::F9 => &[],
+        if self.ctrl {
+            parts.push("ctrl");
         }
+        if self.alt {
+            parts.push("alt");
+        }
+        if self.shift {
+            parts.push("shift");
+        }
+        parts.push(self.key);
+        parts.join("+")
     }
-    /// The virtual key that makes the chord (VK_SPACE, VK_F8, VK_F9).
+
+    /// The display name: `Ctrl+Space`, `Win+Shift+Space`, `F8`.
+    pub fn label(self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if self.win {
+            parts.push("Win".into());
+        }
+        if self.ctrl {
+            parts.push("Ctrl".into());
+        }
+        if self.alt {
+            parts.push("Alt".into());
+        }
+        if self.shift {
+            parts.push("Shift".into());
+        }
+        parts.push(
+            match self.key {
+                "space" => "Space".to_string(),
+                "pageup" => "Page Up".to_string(),
+                "pagedown" => "Page Down".to_string(),
+                k if k.len() == 1 && k.as_bytes()[0].is_ascii_lowercase() => k.to_ascii_uppercase(),
+                k => {
+                    let mut chars = k.chars();
+                    match chars.next() {
+                        Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
+                        None => String::new(),
+                    }
+                }
+            },
+        );
+        parts.join("+")
+    }
+
+    /// For VoiceOver: "Ctrl and Space", "Windows, Shift and Space".
+    pub fn words(self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if self.win {
+            parts.push("Windows".into());
+        }
+        if self.ctrl {
+            parts.push("Control".into());
+        }
+        if self.alt {
+            parts.push("Alt".into());
+        }
+        if self.shift {
+            parts.push("Shift".into());
+        }
+        let key = match self.key {
+            "space" => "Space".to_string(),
+            "pageup" => "Page Up".to_string(),
+            "pagedown" => "Page Down".to_string(),
+            k if k.len() == 1 && k.as_bytes()[0].is_ascii_lowercase() => k.to_ascii_uppercase(),
+            k => k.to_string(),
+        };
+        parts.push(key);
+        if parts.len() == 1 {
+            return parts.remove(0);
+        }
+        format!("{} and {}", parts[..parts.len() - 1].join(", "), parts[parts.len() - 1])
+    }
+
+    /// The virtual key that makes the chord.
     pub fn main_vk(self) -> u32 {
-        match self {
-            TalkKey::CtrlSpace | TalkKey::CtrlShiftSpace | TalkKey::AltSpace | TalkKey::CtrlAltSpace => 0x20,
-            TalkKey::F8 => 0x77,
-            TalkKey::F9 => 0x78,
-        }
+        key_vk(self.key).unwrap_or(0)
     }
-    /// True while the talk keys are held (`down` reads a virtual key's
+
+    /// The virtual keys of the modifiers held with it.
+    pub fn modifier_vks(self) -> Vec<u32> {
+        let mut out = Vec::new();
+        if self.ctrl {
+            out.push(0x11);
+        }
+        if self.alt {
+            out.push(0x12);
+        }
+        if self.shift {
+            out.push(0x10);
+        }
+        if self.win {
+            out.push(0x5B);
+        }
+        out
+    }
+
+    fn modifier_down(self, down: &dyn Fn(u32) -> bool) -> bool {
+        (!self.ctrl || down(0x11) || down(0xA2))
+            && (!self.alt || down(0x12) || down(0xA5))
+            && (!self.shift || down(0x10) || down(0xA1))
+            && (!self.win || down(0x5B) || down(0x5C))
+    }
+
+    /// True while the chord's keys are held (`down` reads a virtual key's
     /// current state, the high bit of GetAsyncKeyState).
     pub fn held(self, down: impl Fn(u32) -> bool) -> bool {
-        down(self.main_vk()) && self.modifier_vks().iter().all(|vk| down(*vk))
+        self.modifier_down(&down) && down(self.main_vk())
+    }
+
+    /// F1 to F24: safe without Ctrl, Alt or Win.
+    pub fn is_function_key(self) -> bool {
+        self.key.starts_with('f')
+            && self.key.len() >= 2
+            && self.key[1..].parse::<u8>().is_ok_and(|n| (1..=24).contains(&n))
+    }
+}
+
+/// A conflict that makes a shortcut unsafe (blocking) or warns about one
+/// Windows itself may act on first (kept with a note).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShortcutConflict {
+    pub message: String,
+    pub blocking: bool,
+}
+
+/// Common Windows shortcuts Freefall refuses (or warns about).
+fn known_shortcut(s: Shortcut) -> Option<(&'static str, bool)> {
+    let combo = s.as_str();
+    let known: &[(&str, &str, bool)] = &[
+        ("alt+tab", "the app switcher", true),
+        ("alt+shift+tab", "the app switcher", true),
+        ("alt+f4", "closing a window", true),
+        ("alt+esc", "switching windows", true),
+        ("win+space", "switching the keyboard input", false),
+        ("win+tab", "Task View", true),
+        ("win+d", "Show Desktop", true),
+        ("win+e", "File Explorer", true),
+        ("win+l", "Lock", true),
+        ("win+r", "Run", true),
+        ("win+s", "Search", true),
+        ("win+q", "Search", true),
+        ("win+i", "Settings", true),
+        ("win+x", "the Quick Link menu", true),
+        ("win+a", "Quick Settings", true),
+        ("win+shift+s", "Snipping Tool", true),
+        ("win+ctrl+d", "a new virtual desktop", true),
+        ("win+ctrl+left", "switching virtual desktops", true),
+        ("win+ctrl+right", "switching virtual desktops", true),
+        ("win+ctrl+f4", "closing a virtual desktop", true),
+        ("ctrl+shift+esc", "Task Manager", true),
+        ("ctrl+alt+delete", "the Windows security screen", true),
+        ("ctrl+alt+tab", "the app switcher", true),
+        ("ctrl+c", "Copy", true),
+        ("ctrl+v", "Paste", true),
+        ("ctrl+x", "Cut", true),
+        ("ctrl+z", "Undo", true),
+        ("ctrl+y", "Redo", true),
+        ("ctrl+shift+z", "Redo", true),
+        ("ctrl+a", "Select All", true),
+        ("ctrl+s", "Save", true),
+        ("ctrl+p", "Print", true),
+        ("ctrl+f", "Find", true),
+        ("ctrl+n", "New", true),
+        ("ctrl+shift+n", "a new window", true),
+        ("ctrl+o", "Open", true),
+        ("ctrl+t", "New Tab", true),
+        ("ctrl+shift+t", "Reopen Tab", true),
+        ("ctrl+w", "Close Tab", true),
+        ("ctrl+shift+w", "Close Window", true),
+        ("ctrl+backspace", "deleting a word", true),
+        ("ctrl+delete", "deleting a word", true),
+        ("alt+print", "copying the window picture", true),
+        ("print", "copying the screen", true),
+    ];
+    known.iter().find(|(c, _, _)| *c == combo).map(|(_, what, blocking)| (*what, *blocking))
+}
+
+/// Nil when `s` is fine. `others` are the other Freefall shortcuts (talk,
+/// open and stop): each must be unique. Esc is kept for stopping; a plain
+/// key without Ctrl, Alt or Win (other than F1-F24) would fire while typing;
+/// and Windows' own shortcuts are refused (or warned about).
+pub fn shortcut_conflict(s: Shortcut, others: &[Option<Shortcut>]) -> Option<ShortcutConflict> {
+    let display = s.label();
+    if s.key == "esc" {
+        return Some(ShortcutConflict {
+            message: "Esc is kept for stopping: Esc twice always stops everything.".into(),
+            blocking: true,
+        });
+    }
+    if others.iter().flatten().any(|o| *o == s) {
+        return Some(ShortcutConflict {
+            message: format!("{display} is already a Freefall shortcut. Each one needs its own keys."),
+            blocking: true,
+        });
+    }
+    if !s.ctrl && !s.alt && !s.win && !s.is_function_key() {
+        return Some(ShortcutConflict {
+            message: "Add Ctrl, Alt or Win so normal typing never triggers it.".into(),
+            blocking: true,
+        });
+    }
+    if let Some((what, blocking)) = known_shortcut(s) {
+        return Some(ShortcutConflict {
+            message: format!("{display} is used by Windows for {what}."),
+            blocking,
+        });
+    }
+    None
+}
+
+/// True when a shortcut may be saved: no blocking conflict.
+pub fn shortcut_allowed(s: Shortcut, others: &[Option<Shortcut>]) -> bool {
+    !shortcut_conflict(s, others).is_some_and(|c| c.blocking)
+}
+
+/// Replaces a saved shortcut that became unsafe (rules tightened or a
+/// duplicate) with its default or none.
+fn sanitize_shortcuts(s: &mut Settings) {
+    if !shortcut_allowed(s.talk_key, &[]) {
+        s.talk_key = Shortcut::default_talk();
+    }
+    if let Some(stop) = s.stop_key
+        && !shortcut_allowed(stop, &[Some(s.talk_key)])
+    {
+        s.stop_key = None;
+    }
+    if let Some(open) = s.open_key
+        && !shortcut_allowed(open, &[Some(s.talk_key), s.stop_key])
+    {
+        s.open_key = None;
     }
 }
 
@@ -235,7 +627,10 @@ Try Demo (no key, no network)
 Try Demo uses a scripted model on this PC and a simulated screen. It needs no API key and makes no network connection. It dry-runs one request: it shows what it would do and clicks or types nothing in your apps.
 
 Stop and quit
-Stop in the tray stops the current task. Quit stops the brain Freefall started. Esc twice also stops a run.";
+Stop in the tray stops the current task. Quit stops the brain Freefall started. Esc twice also stops a run.
+
+Memory, notes and shortcuts
+Memory is on by default: a short list of your recent tasks and stated preferences stays on this PC in ~/.freefall, readable by you alone. A short summary goes with each request to the model you pick. View or clear it in Set up…; per-app notes and your shortcuts are there too.";
 
 /// The first-run request: the scripted Demo model plans it and posts nothing.
 pub const DEMO_REQUEST: &str =
@@ -260,8 +655,17 @@ pub struct Settings {
     pub stt: String,
     /// Also speak replies; off by default.
     pub voice: bool,
-    /// The shortcut held to talk (`talk_key`); Ctrl+Space by default.
-    pub talk_key: TalkKey,
+    /// The shortcut held to talk; Ctrl+Space by default.
+    pub talk_key: Shortcut,
+    /// The shortcut that opens the Ask window (the command box) from any
+    /// app; Win+Shift+Space by default, None when turned off.
+    pub open_key: Option<Shortcut>,
+    /// Also stop everything with this shortcut. Esc twice always stops too
+    /// and cannot be turned off. None by default.
+    pub stop_key: Option<Shortcut>,
+    /// Remember recent tasks and stated preferences on this PC; on by
+    /// default, inspectable and clearable in Set up….
+    pub memory: bool,
     /// The microphone to open: a device name, empty = the system default.
     pub microphone: String,
     /// The reply voice: on this PC (SAPI, the default) or OpenAI.
@@ -315,7 +719,10 @@ impl Default for Settings {
             decider: "local".into(),
             stt: String::new(),
             voice: false,
-            talk_key: TalkKey::CtrlSpace,
+            talk_key: Shortcut::default_talk(),
+            open_key: Some(Shortcut::default_open()),
+            stop_key: None,
+            memory: true,
             microphone: String::new(),
             voice_engine: VoiceEngine::System,
             voice_name: String::new(),
@@ -511,10 +918,17 @@ pub fn parse_settings(text: &str) -> Settings {
             }
             "voice" => s.voice = value == "1",
             "talk_key" => {
-                if let Some(k) = TalkKey::parse(value) {
+                if let Some(k) = Shortcut::parse(value) {
                     s.talk_key = k;
                 }
             }
+            "open_key" => {
+                s.open_key = if value.is_empty() { None } else { Shortcut::parse(value) };
+            }
+            "stop_key" => {
+                s.stop_key = if value.is_empty() { None } else { Shortcut::parse(value) };
+            }
+            "memory" => s.memory = value == "1",
             "microphone" => {
                 let v = value.trim();
                 if valid_text(v) {
@@ -613,6 +1027,7 @@ pub fn parse_settings(text: &str) -> Settings {
             _ => {}
         }
     }
+    sanitize_shortcuts(&mut s);
     s
 }
 
@@ -630,6 +1045,15 @@ pub fn render_settings(s: &Settings) -> String {
     }
     out.push_str(&format!("voice={}\n", u8::from(s.voice)));
     out.push_str(&format!("talk_key={}\n", s.talk_key.as_str()));
+    out.push_str(&format!(
+        "open_key={}\n",
+        s.open_key.map(|k| k.as_str()).unwrap_or_default()
+    ));
+    out.push_str(&format!(
+        "stop_key={}\n",
+        s.stop_key.map(|k| k.as_str()).unwrap_or_default()
+    ));
+    out.push_str(&format!("memory={}\n", u8::from(s.memory)));
     if !s.microphone.is_empty() {
         out.push_str(&format!("microphone={}\n", s.microphone));
     }
@@ -814,6 +1238,9 @@ pub fn setup_command(
     if settings.voice {
         args.push("--voice".into());
     }
+    if settings.memory {
+        args.push("--memory-on".into());
+    }
     if !settings.tunnel_url.is_empty() {
         args.extend(["--tunnel-url".into(), settings.tunnel_url.clone()]);
     }
@@ -823,6 +1250,20 @@ pub fn setup_command(
         }
     }
     Ok((program, args))
+}
+
+/// The brain's per-app notes command (`freefall notes --json ...`) run by
+/// the bundled brain's Python directly: listing, adding, removing and
+/// clearing notes work without a brain server.
+pub fn notes_command(
+    exe: &Path,
+    python_override: Option<PathBuf>,
+    action: &str,
+    app: Option<&str>,
+    note: Option<&str>,
+) -> Result<(PathBuf, Vec<String>), String> {
+    let program = python_program(exe, python_override)?;
+    Ok((program, crate::app_notes::args(action, app, note, None)))
 }
 
 /// The brain's on-device speech model command: `speech-model status`,
@@ -890,7 +1331,10 @@ mod tests {
             decider: "openai:gpt-6-luna".into(),
             stt: "fake:".into(),
             voice: true,
-            talk_key: TalkKey::F9,
+            talk_key: Shortcut::parse("f9").unwrap(),
+            open_key: Some(Shortcut::parse("ctrl+win+f8").unwrap()),
+            stop_key: Some(Shortcut::parse("ctrl+alt+f9").unwrap()),
+            memory: false,
             microphone: "Headset Microphone".into(),
             voice_engine: VoiceEngine::OpenAi,
             voice_name: "coral".into(),
@@ -1010,24 +1454,27 @@ mod tests {
         assert!(!d.voice);
         assert_eq!(
             (d.talk_key, d.microphone.as_str(), d.voice_engine, d.voice_name.as_str()),
-            (TalkKey::CtrlSpace, "", VoiceEngine::System, "")
+            (Shortcut::default_talk(), "", VoiceEngine::System, "")
         );
         assert_eq!(d.talk_key.label(), "Ctrl+Space");
+        assert_eq!(d.open_key.map(|k| k.label()), Some("Win+Shift+Space".into()));
+        assert_eq!(d.stop_key, None);
+        assert!(d.memory);
         assert_eq!(VoiceEngine::System.label(), "On this PC");
-        // Every talk key preset parses back from its wire name and label.
-        for k in [
-            TalkKey::CtrlSpace,
-            TalkKey::CtrlShiftSpace,
-            TalkKey::AltSpace,
-            TalkKey::CtrlAltSpace,
-            TalkKey::F8,
-            TalkKey::F9,
-        ] {
-            assert_eq!(TalkKey::parse(k.as_str()), Some(k));
-            assert_eq!(TalkKey::parse(k.label()), Some(k));
+        // Every preset parses back from its wire name and label.
+        for k in Shortcut::PRESETS {
+            assert_eq!(Shortcut::parse(&k.as_str()), Some(k));
+            assert_eq!(Shortcut::parse(&k.label()), Some(k));
         }
-        assert_eq!(TalkKey::parse("Ctrl + Shift + Space"), Some(TalkKey::CtrlShiftSpace));
-        assert_eq!(TalkKey::parse("space"), None);
+        assert_eq!(
+            Shortcut::parse("Ctrl + Shift + Space"),
+            Some(Shortcut::parse("ctrl+shift+space").unwrap())
+        );
+        assert_eq!(Shortcut::parse("space"), Some(Shortcut::parse("space").unwrap()));
+        assert_eq!(Shortcut::parse("ctrl+shift"), None, "no non-modifier key");
+        assert_eq!(Shortcut::parse("ctrl+a+b"), None, "two keys");
+        assert_eq!(Shortcut::parse("ctrl+bogus"), None);
+        assert_eq!(Shortcut::parse(""), None);
         assert_eq!(VoiceEngine::parse("openai"), Some(VoiceEngine::OpenAi));
         assert_eq!(VoiceEngine::parse("cloud"), Some(VoiceEngine::OpenAi));
         assert_eq!(VoiceEngine::parse("system"), Some(VoiceEngine::System));
@@ -1037,20 +1484,32 @@ mod tests {
             let held = held.to_vec();
             move |vk: u32| held.contains(&vk)
         };
-        assert!(!TalkKey::CtrlSpace.held(down(&[0x20])), "Space alone is not Ctrl+Space");
-        assert!(!TalkKey::CtrlSpace.held(down(&[0x11])));
-        assert!(TalkKey::CtrlSpace.held(down(&[0x11, 0x20])));
-        assert!(TalkKey::CtrlShiftSpace.held(down(&[0x11, 0x10, 0x20])));
-        assert!(!TalkKey::CtrlShiftSpace.held(down(&[0x11, 0x20])));
-        assert!(TalkKey::F8.held(down(&[0x77])));
-        assert!(!TalkKey::F9.held(down(&[0x77])));
-        assert!(TalkKey::F9.held(down(&[0x78])));
+        let ctrl_space = Shortcut::parse("ctrl+space").unwrap();
+        let ctrl_shift_space = Shortcut::parse("ctrl+shift+space").unwrap();
+        let f8 = Shortcut::parse("f8").unwrap();
+        let f9 = Shortcut::parse("f9").unwrap();
+        assert!(!ctrl_space.held(down(&[0x20])), "Space alone is not Ctrl+Space");
+        assert!(!ctrl_space.held(down(&[0x11])));
+        assert!(ctrl_space.held(down(&[0x11, 0x20])));
+        assert!(ctrl_shift_space.held(down(&[0x11, 0x10, 0x20])));
+        assert!(!ctrl_shift_space.held(down(&[0x11, 0x20])));
+        assert!(f8.held(down(&[0x77])));
+        assert!(!f9.held(down(&[0x77])));
+        assert!(f9.held(down(&[0x78])));
+        // Win accepts either Windows key.
+        let open = Shortcut::default_open();
+        assert!(open.held(down(&[0x5B, 0x10, 0x20])));
+        assert!(open.held(down(&[0x5C, 0x10, 0x20])));
+        assert_eq!(open.words(), "Windows, Shift and Space");
         assert!(TEST_REPLY_TEXT.contains("Hold the talk keys"));
 
-        // The file round-trip keeps the talk key, microphone and voices.
+        // The file round-trip keeps the shortcuts, memory, microphone and voices.
         let s = Settings {
             voice: true,
-            talk_key: TalkKey::CtrlAltSpace,
+            talk_key: Shortcut::parse("ctrl+alt+space").unwrap(),
+            open_key: Some(Shortcut::parse("ctrl+win+pause").unwrap()),
+            stop_key: Some(Shortcut::parse("ctrl+alt+f9").unwrap()),
+            memory: false,
             microphone: "Microphone Array (Realtek)".into(),
             voice_engine: VoiceEngine::OpenAi,
             voice_name: "shimmer".into(),
@@ -1058,14 +1517,85 @@ mod tests {
         };
         assert_eq!(parse_settings(&render_settings(&s)), s);
         let p = parse_settings(
-            "talk_key=f8\ntalk_key=bogus\nmicrophone=  Headset  \nmicrophone=bad\u{7}name\nvoice_engine=openai\nvoice_name=coral\nvoice_name=bad\u{1}one\n",
+            "talk_key=f8\ntalk_key=bogus\nopen_key=\nstop_key=ctrl+alt+f9\nmemory=0\nmicrophone=  Headset  \nmicrophone=bad\u{7}name\nvoice_engine=openai\nvoice_name=coral\nvoice_name=bad\u{1}one\n",
         );
         assert_eq!(
-            (p.talk_key, p.microphone.as_str(), p.voice_engine, p.voice_name.as_str()),
-            (TalkKey::F8, "Headset", VoiceEngine::OpenAi, "coral")
+            (p.talk_key, p.open_key, p.stop_key, p.memory, p.microphone.as_str(), p.voice_engine, p.voice_name.as_str()),
+            (
+                f8,
+                None,
+                Some(f9),
+                false,
+                "Headset",
+                VoiceEngine::OpenAi,
+                "coral"
+            )
         );
-        let p = parse_settings("talk_key=bogus\nvoice_engine=bogus\nvoice=yes\n");
+        let p = parse_settings("talk_key=bogus\nopen_key=bogus\nstop_key=bogus\nmemory=yes\nvoice_engine=bogus\nvoice=yes\n");
         assert_eq!(p, Settings::default());
+    }
+
+    #[test]
+    fn shortcuts_are_configurable_and_conflicts_are_refused_or_warned() {
+        let talk = Shortcut::parse("ctrl+alt+k").unwrap();
+        let open = Shortcut::default_open();
+        let stop = Shortcut::parse("alt+f9").unwrap();
+        let short = talk;
+        assert!(shortcut_allowed(talk, &[Some(open), Some(stop)]));
+        assert!(shortcut_allowed(stop, &[Some(talk), Some(open)]));
+        // A duplicate of another Freefall shortcut is refused.
+        let dup = shortcut_conflict(open, &[Some(talk), Some(open)]).unwrap();
+        assert!(dup.blocking && dup.message.contains("already a Freefall shortcut"), "{}", dup.message);
+        // A plain letter or Space would fire while typing.
+        let plain = Shortcut::parse("space").unwrap();
+        let c = shortcut_conflict(plain, &[]).unwrap();
+        assert!(c.blocking && c.message.contains("Add Ctrl, Alt or Win"), "{}", c.message);
+        // Function keys are fine without a modifier.
+        assert!(shortcut_allowed(Shortcut::parse("f9").unwrap(), &[]));
+        // Esc is kept for stopping.
+        let esc = shortcut_conflict(Shortcut::parse("esc").unwrap(), &[]).unwrap();
+        assert!(esc.blocking && esc.message.contains("Esc twice always stops"), "{}", esc.message);
+        // Windows' own shortcuts: copy is refused, Win+Space only warns.
+        assert!(!shortcut_allowed(Shortcut::parse("ctrl+c").unwrap(), &[]));
+        let warn = shortcut_conflict(Shortcut::parse("win+space").unwrap(), &[]).unwrap();
+        assert!(!warn.blocking && warn.message.contains("switching the keyboard input"), "{}", warn.message);
+        // A saved shortcut that became unsafe (duplicate) falls back on load.
+        let s = parse_settings(&render_settings(&Settings {
+            talk_key: short,
+            open_key: Some(short),
+            stop_key: Some(short),
+            ..Settings::default()
+        }));
+        assert_eq!(s.talk_key, short);
+        assert_eq!(s.open_key, None, "a duplicate is dropped");
+        assert_eq!(s.stop_key, None);
+        // The open shortcut can be turned off and stays off on reload.
+        let off = parse_settings(&render_settings(&Settings {
+            open_key: None,
+            ..Settings::default()
+        }));
+        assert_eq!(off.open_key, None);
+        // The first-run check names memory when it is on.
+        let root = std::env::temp_dir().join("freefall-tray-setup-memory");
+        let exe = root.join("bin").join("freefall-windows.exe");
+        let python = root.join("brain").join("python").join("python.exe");
+        std::fs::create_dir_all(python.parent().unwrap()).unwrap();
+        std::fs::write(&python, b"fixture").unwrap();
+        let (program, args) = setup_command(&exe, None, &Settings::default(), &[]).unwrap();
+        assert_eq!(program, python);
+        assert!(args.contains(&"--memory-on".to_string()));
+        let (_, off_args) = setup_command(
+            &exe,
+            None,
+            &Settings {
+                memory: false,
+                ..Settings::default()
+            },
+            &[],
+        )
+        .unwrap();
+        assert!(!off_args.contains(&"--memory-on".to_string()));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -29,7 +29,7 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{PCWSTR, PSTR, PWSTR};
 
-use crate::tray::TalkKey;
+use crate::tray::Shortcut;
 
 const SAMPLE_RATE: u32 = 24_000;
 const CHANNELS: u16 = 1;
@@ -195,7 +195,7 @@ pub fn open_microphone_settings() {
 
 /// True while the talk keys of `key` are held down (`GetAsyncKeyState`'s
 /// high bit).
-pub fn talk_held(key: TalkKey) -> bool {
+pub fn talk_held(key: Shortcut) -> bool {
     key.held(|vk| {
         // SAFETY: GetAsyncKeyState only reads key state.
         unsafe { GetAsyncKeyState(vk as i32) < 0 }

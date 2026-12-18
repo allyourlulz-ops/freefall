@@ -36,6 +36,10 @@ use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, CreateSolidBrush, SetWin
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
+    UnregisterHotKey,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
@@ -50,15 +54,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_CYSCREEN, SW_HIDE, SW_SHOWNORMAL, SendMessageW, SetForegroundWindow, SetTimer,
     SetWindowLongPtrW, ShowWindow, TrackPopupMenuEx, TranslateMessage, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY,
-    WM_LBUTTONUP, WM_NCCREATE, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_RBUTTONUP, WM_TIMER,
+    WM_HOTKEY, WM_LBUTTONUP, WM_NCCREATE, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_RBUTTONUP, WM_TIMER,
     WNDCLASSEXW, WNDCLASS_STYLES, WS_EX_DLGMODALFRAME, WS_EX_TOOLWINDOW, WS_OVERLAPPED, WS_POPUP,
     WS_SYSMENU,
 };
 use windows::core::PCWSTR;
 
 use crate::agent::{Phase, Status, Worker};
+use crate::app_notes::{self, Answer};
 use crate::tray::{
-    self, ASK_TITLE, DEMO_REQUEST, FIRST_RUN_TEXT, FIRST_RUN_TITLE, STATUS_TITLE, Settings,
+    self, ASK_TITLE, DEMO_REQUEST, FIRST_RUN_TEXT, FIRST_RUN_TITLE, HISTORY_TITLE, STATUS_TITLE, Settings,
     TRAY_TITLE,
 };
 
@@ -196,6 +201,9 @@ fn run_app() -> i32 {
         fatal("Freefall could not start", &e);
         return 1;
     }
+    // The open and stop shortcuts are Windows hotkeys from the start
+    // (onboarding included); a conflict is named in the pages.
+    app.borrow_mut().apply_hotkeys();
     let started = {
         let mut a = app.borrow_mut();
         let s = a.settings.clone();
@@ -316,6 +324,27 @@ use windows::Win32::UI::WindowsAndMessaging::MF_CHECKED;
 const CMD_DISPLAY_BASE: u32 = 1100;
 const CMD_APP_BASE: u32 = 1200;
 const CMD_LIVE: u32 = 1007;
+const CMD_HISTORY: u32 = 1008;
+/// The global hotkeys registered for the open and stop shortcuts.
+const HOTKEY_OPEN: i32 = 1;
+const HOTKEY_STOP: i32 = 2;
+
+fn hotkey_modifiers(k: tray::Shortcut) -> HOT_KEY_MODIFIERS {
+    let mut m = MOD_NOREPEAT;
+    if k.win {
+        m |= MOD_WIN;
+    }
+    if k.ctrl {
+        m |= MOD_CONTROL;
+    }
+    if k.alt {
+        m |= MOD_ALT;
+    }
+    if k.shift {
+        m |= MOD_SHIFT;
+    }
+    m
+}
 
 /// The displays the picker offers: "Display N (W×H)" in points.
 fn picker_displays() -> Vec<(u32, String)> {
@@ -343,7 +372,7 @@ fn launch(cmd: &tray::BrainCommand) -> Result<std::process::Child, String> {
     super::brain::spawn(cmd)
 }
 
-fn monitor(talk: crate::tray::TalkKey) -> Result<Box<dyn FnMut() -> Vec<UserEvent>>, String> {
+fn monitor(talk: crate::tray::Shortcut) -> Result<Box<dyn FnMut() -> Vec<UserEvent>>, String> {
     let m = super::monitor::Monitor::start(Some(talk))?;
     Ok(Box::new(move || m.drain()))
 }
@@ -381,6 +410,7 @@ pub(crate) enum Kind {
     Onboarding,
     Ask,
     Status,
+    History,
 }
 
 struct WindowState {
@@ -404,6 +434,15 @@ struct TrayApp {
     onboarding: Option<HWND>,
     ask: Option<HWND>,
     status_window: Option<HWND>,
+    history: Option<HWND>,
+    /// The registered global hotkeys (open the Ask window, stop) and why
+    /// one could not be registered (another app already holds it).
+    open_hotkey: bool,
+    stop_hotkey: bool,
+    open_note: Option<String>,
+    shortcut_note: Option<String>,
+    /// The memory snapshot the setup page last got (never re-sent unchanged).
+    memory_posted: Option<(bool, Vec<String>, Vec<String>)>,
     /// The on-device speech models on disk, downloading or removing.
     speech: SpeechModels,
     /// The output lines of the removal in flight (`speech-model remove`).
@@ -435,6 +474,12 @@ impl TrayApp {
             onboarding: None,
             ask: None,
             status_window: None,
+            history: None,
+            open_hotkey: false,
+            stop_hotkey: false,
+            open_note: None,
+            shortcut_note: None,
+            memory_posted: None,
             speech: SpeechModels::default(),
             speech_remove_output: Vec::new(),
             speech_posted: None,
@@ -521,6 +566,7 @@ impl TrayApp {
             super::web::checks(hwnd, &key, &result);
         }
         self.sync_speech();
+        self.sync_notes();
         let ready: Vec<(Kind, HWND)> = PENDING.with(|p| p.borrow_mut().drain(..).collect());
         for (kind, hwnd) in ready {
             send_state(self, kind, hwnd);
@@ -535,6 +581,55 @@ impl TrayApp {
             self.status = s;
             self.update_tip();
             self.refresh_windows();
+        }
+    }
+
+    /// Post the notes answer when the background command ends. A command
+    /// that could not start reads as "did not answer".
+    fn sync_notes(&mut self) {
+        if let Some(out) = super::notesmodel::poll() {
+            let answer = app_notes::parse(&out).unwrap_or_else(|| Answer::failed("The notes command did not answer."));
+            if let Some(h) = self.onboarding {
+                super::web::notes(h, &answer);
+            }
+        }
+    }
+
+    /// Register the open and stop shortcuts as Windows hotkeys (press
+    /// actions); a shortcut another app already holds is named in Set up…
+    /// and in the Ask window instead of failing silently.
+    fn apply_hotkeys(&mut self) {
+        let Some(tray) = self.tray else {
+            return;
+        };
+        if self.open_hotkey {
+            let _ = unsafe { UnregisterHotKey(Some(tray), HOTKEY_OPEN) };
+            self.open_hotkey = false;
+        }
+        if self.stop_hotkey {
+            let _ = unsafe { UnregisterHotKey(Some(tray), HOTKEY_STOP) };
+            self.stop_hotkey = false;
+        }
+        self.open_note = None;
+        self.shortcut_note = None;
+        if let Some(k) = self.settings.open_key {
+            let ok = unsafe { RegisterHotKey(Some(tray), HOTKEY_OPEN, hotkey_modifiers(k), k.main_vk()) }.is_ok();
+            if ok {
+                self.open_hotkey = true;
+            } else {
+                self.open_note = Some(format!("{} is already used by another app. Pick another shortcut.", k.label()));
+            }
+        }
+        if let Some(k) = self.settings.stop_key {
+            let ok = unsafe { RegisterHotKey(Some(tray), HOTKEY_STOP, hotkey_modifiers(k), k.main_vk()) }.is_ok();
+            if ok {
+                self.stop_hotkey = true;
+            } else {
+                self.shortcut_note = Some(format!("{} is already used by another app. Pick another shortcut.", k.label()));
+            }
+        }
+        for h in [self.onboarding, self.ask].into_iter().flatten() {
+            super::web::shortcut_notes(h, self.open_note.as_deref(), self.shortcut_note.as_deref());
         }
     }
 
@@ -660,10 +755,27 @@ impl TrayApp {
     }
 
     /// Post the current status to the open Ask and Status pages (the page
-    /// draws the status pill and the summary panel).
-    fn refresh_windows(&self) {
+    /// draws the status pill, the summary panel, the active steps and
+    /// Recent), the history to the History window, and the memory to the
+    /// setup page when it changed.
+    fn refresh_windows(&mut self) {
         for h in [self.ask, self.status_window].into_iter().flatten() {
             super::web::status(h, &self.status);
+            super::web::shortcut_notes(h, self.open_note.as_deref(), self.shortcut_note.as_deref());
+        }
+        if let Some(h) = self.history {
+            super::web::history(h, &self.status);
+        }
+        if let Some(h) = self.onboarding {
+            let snap = (
+                self.status.memory_on,
+                self.status.memory_tasks.clone(),
+                self.status.memory_preferences.clone(),
+            );
+            if self.memory_posted.as_ref() != Some(&snap) {
+                self.memory_posted = Some(snap);
+                super::web::memory(h, &self.status);
+            }
         }
     }
 
@@ -733,6 +845,26 @@ impl TrayApp {
         Ok(())
     }
 
+    fn show_history(&mut self, app: &Rc<RefCell<TrayApp>>) -> Result<(), String> {
+        if let Some(h) = self.history {
+            self.refresh_windows();
+            present(h);
+            return Ok(());
+        }
+        let hwnd = create_window_for(
+            Kind::History,
+            HISTORY_TITLE,
+            800,
+            520,
+            self.hinstance,
+            app.clone(),
+        )?;
+        self.history = Some(hwnd);
+        self.refresh_windows();
+        present(hwnd);
+        Ok(())
+    }
+
     /// The tray picker: share another display, or Private for one running app
     /// (its executable name). Saved in settings.ini; the session restarts with it.
     fn pick_scope(&mut self, display: Option<u32>, private: Option<String>) -> Result<(), String> {
@@ -766,6 +898,7 @@ impl TrayApp {
         }
         tray::save_settings(&self.settings_path, &s)?;
         self.settings = s;
+        self.apply_hotkeys();
         Ok(())
     }
 
@@ -798,6 +931,7 @@ impl TrayApp {
                 if self.onboarding == Some(hwnd) {
                     self.onboarding = None;
                     self.speech_posted = None;
+                    self.memory_posted = None;
                 }
             }
             Kind::Ask => {
@@ -808,6 +942,11 @@ impl TrayApp {
             Kind::Status => {
                 if self.status_window == Some(hwnd) {
                     self.status_window = None;
+                }
+            }
+            Kind::History => {
+                if self.history == Some(hwnd) {
+                    self.history = None;
                 }
             }
             Kind::Tray => {}
@@ -902,11 +1041,14 @@ fn create_window_for(
 }
 
 /// A JSON message from the page in a tray dialog (see `app.tsx`): `ready`
-/// asks for the first-run text, the setup catalog or the current status,
-/// `ask` sends a request, `saveKey` and `forgetKey` keep a key in the Windows
-/// Credential Manager, `demo`/`continue` finish the first run, `quit` quits,
-/// `close` closes the Ask or Status window, and `drag` moves the window by
-/// its header.
+/// asks for the first-run text, the setup catalog, the current status or
+/// the history, `ask` sends a request, `saveKey` and `forgetKey` keep a key
+/// in the Windows Credential Manager, `demo`/`continue` finish the first
+/// run, `quit` quits, `close` closes the Ask, Status or History window,
+/// `history` opens the History window, `replay` re-runs a stored title in
+/// Dry-run, `copyLog` copies a task's steps, `memory` clears the remembered
+/// tasks, `notes` lists/adds/removes/clears per-app notes through the brain,
+/// and `drag` moves the window by its header.
 fn on_web_message(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND, message: &str) {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(message) else {
         return;
@@ -1019,6 +1161,55 @@ fn on_web_message(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND, message: &
             super::web::message(hwnd, &key_reply(account, result).to_string());
         }
         "quit" if kind == Kind::Onboarding => quit_app(app),
+        "history" if kind != Kind::Onboarding => {
+            if let Ok(mut a) = app.try_borrow_mut() {
+                let _ = a.show_history(app);
+            }
+        }
+        "replay" if kind == Kind::History => {
+            let text = value.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            if let Ok(a) = app.try_borrow() {
+                a.worker.replay(text);
+            }
+        }
+        "copyLog" if kind == Kind::History => {
+            let text = value.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            let _ = super::clipboard::copy_text(text);
+        }
+        "memory" if kind == Kind::Onboarding => {
+            let action = value.get("action").and_then(|v| v.as_str()).unwrap_or("");
+            if action == "clear"
+                && let Ok(a) = app.try_borrow()
+            {
+                a.worker.clear_memory();
+            } else if action == "refresh"
+                && let Ok(a) = app.try_borrow()
+            {
+                super::web::memory(hwnd, &a.status);
+            }
+        }
+        "notes" if kind == Kind::Onboarding => {
+            let action = value.get("action").and_then(|v| v.as_str()).unwrap_or("list");
+            if action == "cancel" {
+                super::notesmodel::cancel();
+            } else {
+                let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("freefall-tray.exe"));
+                let fallback = std::env::var_os("FREEFALL_WINDOWS_PYTHON")
+                    .or_else(|| std::env::var_os("FREEFALL_PYTHON"))
+                    .map(PathBuf::from);
+                let app_name = value.get("app").and_then(|v| v.as_str());
+                let note = value.get("note").and_then(|v| v.as_str());
+                match tray::notes_command(&exe, fallback, action, app_name, note) {
+                    Ok((program, args)) => {
+                        if !super::notesmodel::start(&program, &args) {
+                            // One command at a time: the page is disabled
+                            // while one runs, so nothing is lost.
+                        }
+                    }
+                    Err(e) => super::web::notes(hwnd, &Answer::failed(&e)),
+                }
+            }
+        }
         "close" if kind != Kind::Tray => {
             let _ = unsafe { DestroyWindow(hwnd) };
         }
@@ -1086,8 +1277,32 @@ fn selection_from_page(value: Option<&serde_json::Value>, base: &Settings) -> Re
     if let Some(k) = obj.get("talk_key").and_then(|v| v.as_str()) {
         let k = k.trim();
         if !k.is_empty() {
-            s.talk_key = tray::TalkKey::parse(k).ok_or("That talk key is not one Freefall offers.")?;
+            s.talk_key =
+                tray::Shortcut::parse(k).ok_or("That talk key is not one Freefall offers.")?;
         }
+    }
+    if let Some(v) = obj.get("open_key") {
+        s.open_key = match v {
+            serde_json::Value::Null => None,
+            serde_json::Value::String(k) if k.trim().is_empty() => None,
+            serde_json::Value::String(k) => Some(
+                tray::Shortcut::parse(k).ok_or("That open shortcut is not one Freefall offers.")?,
+            ),
+            _ => return Err("That open shortcut could not be read.".into()),
+        };
+    }
+    if let Some(v) = obj.get("stop_key") {
+        s.stop_key = match v {
+            serde_json::Value::Null => None,
+            serde_json::Value::String(k) if k.trim().is_empty() => None,
+            serde_json::Value::String(k) => Some(
+                tray::Shortcut::parse(k).ok_or("That stop shortcut is not one Freefall offers.")?,
+            ),
+            _ => return Err("That stop shortcut could not be read.".into()),
+        };
+    }
+    if let Some(b) = obj.get("memory").and_then(|v| v.as_bool()) {
+        s.memory = b;
     }
     if let Some(m) = obj.get("microphone").and_then(|v| v.as_str()) {
         let m = m.trim();
@@ -1164,6 +1379,21 @@ fn selection_from_page(value: Option<&serde_json::Value>, base: &Settings) -> Re
     // (never quietly a dry run).
     if s.mode == Mode::Drive && !s.drive_consent {
         return Err("Drive mode needs Allow Drive mode first.".into());
+    }
+    // Each shortcut must be its own safe chord (not Esc, not a Windows
+    // shortcut, not a plain key).
+    if let Some(c) = tray::shortcut_conflict(s.talk_key, &[]) {
+        return Err(c.message);
+    }
+    if let Some(stop) = s.stop_key
+        && let Some(c) = tray::shortcut_conflict(stop, &[Some(s.talk_key)])
+    {
+        return Err(c.message);
+    }
+    if let Some(open) = s.open_key
+        && let Some(c) = tray::shortcut_conflict(open, &[Some(s.talk_key), s.stop_key])
+    {
+        return Err(c.message);
     }
     if let Some(u) = obj.get("tunnel").and_then(|v| v.as_str()) {
         let u = u.trim();
@@ -1341,8 +1571,16 @@ fn request_state(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND) {
 
 fn send_state(app: &TrayApp, kind: Kind, hwnd: HWND) {
     match kind {
-        Kind::Onboarding => super::web::first_run(hwnd, FIRST_RUN_TEXT, &app.settings, &app.speech),
-        Kind::Ask | Kind::Status => super::web::status(hwnd, &app.status),
+        Kind::Onboarding => {
+            super::web::first_run(hwnd, FIRST_RUN_TEXT, &app.settings, &app.speech);
+            super::web::memory(hwnd, &app.status);
+            super::web::shortcut_notes(hwnd, app.open_note.as_deref(), app.shortcut_note.as_deref());
+        }
+        Kind::Ask | Kind::Status => {
+            super::web::status(hwnd, &app.status);
+            super::web::shortcut_notes(hwnd, app.open_note.as_deref(), app.shortcut_note.as_deref());
+        }
+        Kind::History => super::web::history(hwnd, &app.status),
         Kind::Tray => {}
     }
 }
@@ -1436,6 +1674,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         CMD_STATUS => {
                             let _ = a.show_status(&app);
                         }
+                        CMD_HISTORY => {
+                            let _ = a.show_history(&app);
+                        }
                         CMD_SETUP => {
                             let _ = a.show_onboarding(&app);
                         }
@@ -1443,6 +1684,18 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         CMD_STOP => a.worker.stop_task(),
                         CMD_LIVE => a.worker.live(!a.status.live),
                         _ => {}
+                    }
+                }
+                return LRESULT(0);
+            }
+            if msg == WM_HOTKEY {
+                let id = wparam.0 as i32;
+                if let Ok(mut a) = app.try_borrow_mut() {
+                    a.poll();
+                    if id == HOTKEY_OPEN {
+                        let _ = a.show_ask(&app);
+                    } else if id == HOTKEY_STOP {
+                        a.worker.stop_task();
                     }
                 }
                 return LRESULT(0);
@@ -1468,7 +1721,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 return LRESULT(0);
             }
         }
-        Kind::Onboarding | Kind::Ask | Kind::Status => {
+        Kind::Onboarding | Kind::Ask | Kind::Status | Kind::History => {
             if msg == WM_CLOSE {
                 if kind == Kind::Onboarding {
                     quit_app(&app);
@@ -1552,6 +1805,9 @@ fn show_menu(app: &Rc<RefCell<TrayApp>>, tray: HWND) {
             CMD_STATUS => {
                 let _ = a.show_status(app);
             }
+            CMD_HISTORY => {
+                let _ = a.show_history(app);
+            }
             CMD_SETUP => {
                 let _ = a.show_onboarding(app);
             }
@@ -1593,6 +1849,16 @@ fn fill_menu(menu: HMENU, s: &Status, settings: &crate::tray::Settings) -> Resul
         "Ask…",
     )?;
     append_menu(menu, MF_STRING, CMD_STATUS, "Status…")?;
+    append_menu(
+        menu,
+        if s.history.is_empty() {
+            MF_STRING | MF_GRAYED
+        } else {
+            MF_STRING
+        },
+        CMD_HISTORY,
+        "History…",
+    )?;
     append_menu(menu, MF_STRING, CMD_SETUP, "Set up…")?;
     append_menu(
         menu,
@@ -1649,8 +1915,10 @@ fn append_menu(menu: HMENU, flags: MENU_ITEM_FLAGS, id: u32, text: &str) -> Resu
 }
 
 fn quit_app(app: &Rc<RefCell<TrayApp>>) {
-    // A speech-model download or check still running is stopped with the app.
+    // A speech-model download, a notes command or a check still running is
+    // stopped with the app.
     super::speechmodel::cancel();
+    super::notesmodel::cancel();
     let (windows, tray_hwnd) = {
         let mut a = match app.try_borrow_mut() {
             Ok(a) => a,
@@ -1661,7 +1929,12 @@ fn quit_app(app: &Rc<RefCell<TrayApp>>) {
         }
         a.quitting = true;
         a.worker.quit();
-        let windows = [a.onboarding.take(), a.ask.take(), a.status_window.take()]
+        let windows = [
+            a.onboarding.take(),
+            a.ask.take(),
+            a.status_window.take(),
+            a.history.take(),
+        ]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>();
