@@ -99,6 +99,8 @@ type OnboardingInfo = {
   talk_keys?: TalkKeyOption[]
   open_key?: string | null
   stop_key?: string | null
+  openNote?: string | null
+  shortcutNote?: string | null
   memory?: boolean
   microphone?: string
   microphones?: string[]
@@ -989,6 +991,8 @@ function Onboarding({
     setDrawingsVisible(info.drawings_visible ?? true)
     setOpenKey(info.open_key === undefined ? 'win+shift+space' : info.open_key)
     setStopKey(info.stop_key ?? null)
+    setOpenNote(info.openNote ?? null)
+    setShortcutNote(info.shortcutNote ?? null)
     setMemory(info.memory ?? true)
     setAccepted(info.accepted)
     setKeysSaved(info.keysSaved)

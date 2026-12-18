@@ -321,7 +321,14 @@ pub(crate) fn shortcut_notes(hwnd: HWND, open: Option<&str>, shortcut: Option<&s
 /// key accounts saved in the Windows Credential Manager (names only, never a
 /// key), the voice choices (talk keys, microphones, voices and the speech
 /// models on disk) and the settings picked so far.
-pub(crate) fn first_run(hwnd: HWND, text: &str, settings: &Settings, speech: &SpeechModels) {
+pub(crate) fn first_run(
+    hwnd: HWND,
+    text: &str,
+    settings: &Settings,
+    speech: &SpeechModels,
+    open_note: Option<&str>,
+    shortcut_note: Option<&str>,
+) {
     let providers: Vec<serde_json::Value> = sharing::PROVIDERS
         .iter()
         .map(|p| {
@@ -402,6 +409,8 @@ pub(crate) fn first_run(hwnd: HWND, text: &str, settings: &Settings, speech: &Sp
         "talk_keys": talk_keys,
         "open_key": settings.open_key.map(|k| k.as_str()),
         "stop_key": settings.stop_key.map(|k| k.as_str()),
+        "openNote": open_note,
+        "shortcutNote": shortcut_note,
         "memory": settings.memory,
         "microphone": settings.microphone,
         "microphones": super::audio::input_devices(),

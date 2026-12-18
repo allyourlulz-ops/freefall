@@ -1577,7 +1577,14 @@ fn request_state(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND) {
 fn send_state(app: &TrayApp, kind: Kind, hwnd: HWND) {
     match kind {
         Kind::Onboarding => {
-            super::web::first_run(hwnd, FIRST_RUN_TEXT, &app.settings, &app.speech);
+            super::web::first_run(
+                hwnd,
+                FIRST_RUN_TEXT,
+                &app.settings,
+                &app.speech,
+                app.open_note.as_deref(),
+                app.shortcut_note.as_deref(),
+            );
             super::web::memory(hwnd, &app.status);
             super::web::shortcut_notes(hwnd, app.open_note.as_deref(), app.shortcut_note.as_deref());
         }

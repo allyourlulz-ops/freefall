@@ -21,6 +21,9 @@ struct Running {
     stdout: Arc<Mutex<Vec<u8>>>,
     child: Arc<Mutex<Option<Child>>>,
     cancelled: Arc<AtomicBool>,
+    /// Set by the reader thread after the pipe ends: only then is the whole
+    /// answer in `stdout` (the child may exit before the pipe is drained).
+    done: Arc<AtomicBool>,
     started: Instant,
 }
 
@@ -43,6 +46,7 @@ pub fn start(program: &Path, args: &[String]) -> bool {
     let stdout = Arc::new(Mutex::new(Vec::new()));
     let child_slot: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
     let cancelled = Arc::new(AtomicBool::new(false));
+    let done = Arc::new(AtomicBool::new(false));
     let mut command = Command::new(program);
     command
         .args(args)
@@ -58,6 +62,7 @@ pub fn start(program: &Path, args: &[String]) -> bool {
         let out_t = Arc::clone(&stdout);
         let child_t = Arc::clone(&child_slot);
         let cancelled_t = Arc::clone(&cancelled);
+        let done_t = Arc::clone(&done);
         let spawned = thread::Builder::new()
             .name("freefall-notes".into())
             .spawn(move || {
@@ -80,19 +85,25 @@ pub fn start(program: &Path, args: &[String]) -> bool {
                 {
                     let _ = child.wait();
                 }
+                done_t.store(true, Ordering::SeqCst);
             });
-        if spawned.is_err()
-            && let Ok(mut slot) = child_slot.lock()
-            && let Some(child) = slot.as_mut()
-        {
-            let _ = child.kill();
+        if spawned.is_err() {
+            done.store(true, Ordering::SeqCst);
+            if let Ok(mut slot) = child_slot.lock()
+                && let Some(child) = slot.as_mut()
+            {
+                let _ = child.kill();
+            }
         }
+    } else {
+        done.store(true, Ordering::SeqCst);
     }
     RUNNING.with(|r| {
         *r.borrow_mut() = Some(Running {
             stdout,
             child: child_slot,
             cancelled,
+            done,
             started: Instant::now(),
         });
     });
@@ -106,14 +117,7 @@ pub fn poll() -> Option<String> {
     RUNNING.with(|r| {
         let mut slot = r.borrow_mut();
         let running = slot.as_ref()?;
-        let done = running
-            .child
-            .lock()
-            .map(|mut c| match c.as_mut() {
-                Some(child) => child.try_wait().map(|s| s.is_some()).unwrap_or(true),
-                None => true,
-            })
-            .unwrap_or(true);
+        let done = running.done.load(Ordering::SeqCst);
         let timed_out = running.started.elapsed() > TIMEOUT;
         if !done && !timed_out {
             return None;
