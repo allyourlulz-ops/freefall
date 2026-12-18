@@ -376,7 +376,7 @@ try {
   $AppPid = $tray.Id
   $ask = Show-Ask 40
   Start-Sleep -Seconds 36
-  if ((Requests).Count -ne 0) { throw "the daily check ran while it was off: $((Requests) -join ', ')" }
+  if (@(Requests).Count -ne 0) { throw "the daily check ran while it was off: $(@(Requests) -join ', ')" }
   $askText = Get-PageText "ask"
   if ($askText -like "*is available (you have*") { throw "an update note appeared while the daily check was off" }
   Post-TrayCommand 1005
@@ -394,7 +394,7 @@ try {
     if ($t -like "*Freefall 0.3.0 is available (you have 0.2.0).*" -and $t -like "*Download*" -and $t -like "*Later*") { $t } else { $null }
   } "the Ask page to show the daily check's note" 60
   $seen = Requests
-  if (@($seen | Where-Object { $_ -like "GET /api/repos/*/releases" }).Count -ne 1) {
+  if (@($seen | Where-Object { $_ -like "GET /api/repos/*/releases*" }).Count -ne 1) {
     throw "the daily check did not ask once: $($seen -join ', ')"
   }
   if (@($seen | Where-Object { $_ -like "*Freefall-windows-x64.msi*" }).Count -ne 0) {
@@ -405,14 +405,14 @@ try {
   Write-Host "  on: one releases request, the Ask note shows, nothing downloaded"
 
   Write-Host "5/9 Check for Updates asks to download; Later keeps the offer; Download verifies the MSI"
-  $before = (Requests).Count
+  $before = @(Requests).Count
   Post-TrayCommand 1009
   $text = Get-TextWhen "update" "Freefall 0.3.0 is available (you have 0.2.0). Download?" 30
   foreach ($needle in @("from GitHub", "Freefall checks its signature before anything is installed.",
                         "Download", "Later", "Release notes")) {
     if ($text -notlike "*$needle*") { throw "the download prompt is missing: $needle" }
   }
-  if ((Requests).Count -ne $before) { throw "asking to download asked GitHub again" }
+  if (@(Requests).Count -ne $before) { throw "asking to download asked GitHub again" }
   Invoke-PageClick "update" "Later"
   Wait-No-Window "Freefall update"
   if ((Get-InstalledVersion) -ne "0.2.0") { throw "Later changed the installed app" }
@@ -428,7 +428,7 @@ try {
   }
   if ((Get-InstalledVersion) -ne "0.2.0") { throw "Download changed the installed app" }
   if (-not (Test-Path -LiteralPath $Downloaded)) { throw "the verified MSI was not kept until the install" }
-  if ((Requests | Where-Object { $_ -like "*Freefall-windows-x64.msi*" }).Count -lt 1) { throw "the MSI was not downloaded" }
+  if (@(Requests | Where-Object { $_ -like "*Freefall-windows-x64.msi*" }).Count -lt 1) { throw "the MSI was not downloaded" }
   Write-Host "  the MSI matched the signed manifest and SHA-256; Restart still waits for the user"
 
   Write-Host "6/9 Restart waits for a running task, then installs 0.3.0 and opens it again"
