@@ -1079,10 +1079,10 @@ impl TrayApp {
                 self.update_releases_url = o.releases_url.clone();
             }
             crate::update::Outcome::NoKey(_, releases)
-            | crate::update::Outcome::Failed(_, releases) => {
-                if releases.is_some() {
-                    self.update_releases_url = releases.clone();
-                }
+            | crate::update::Outcome::Failed(_, releases)
+                if releases.is_some() =>
+            {
+                self.update_releases_url = releases.clone();
             }
             _ => {}
         }
