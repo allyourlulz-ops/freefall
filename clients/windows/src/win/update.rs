@@ -392,7 +392,7 @@ pub fn installed_product() -> Option<Installed> {
             RegEnumKeyExW(
                 products,
                 index,
-                windows::core::PWSTR(name.as_mut_ptr()),
+                Some(windows::core::PWSTR(name.as_mut_ptr())),
                 &mut len,
                 None,
                 None,
