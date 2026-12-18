@@ -18,7 +18,8 @@
 
 use std::path::Path;
 
-/// This build's version (MAJOR.MINOR.PATCH).
+/// This build's version (MAJOR.MINOR.PATCH): the fallback for the installed
+/// version when Windows Installer has no Freefall product (a development run).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The platform the brain's updater reports for Windows x64.

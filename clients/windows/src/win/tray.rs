@@ -193,7 +193,7 @@ fn run_app() -> i32 {
     // starts in a row offer to go back to the previous version.
     crate::update::record_launch(
         &crate::update::state_path(&paths.data_dir),
-        crate::update::VERSION,
+        &TrayApp::current_version(),
     );
     let tray = match app.borrow_mut().create_tray(&app) {
         Ok(h) => h,
@@ -839,6 +839,15 @@ impl TrayApp {
         std::env::current_exe().unwrap_or_else(|_| PathBuf::from("freefall-tray.exe"))
     }
 
+    /// The installed version: Windows Installer's DisplayVersion for the
+    /// Freefall product (the MSI's ProductVersion), or this build's own
+    /// version when it was not installed from an MSI.
+    fn current_version() -> String {
+        super::update::installed_product()
+            .map(|p| p.version)
+            .unwrap_or_else(|| crate::update::VERSION.to_string())
+    }
+
     fn python_fallback() -> Option<PathBuf> {
         std::env::var_os("FREEFALL_WINDOWS_PYTHON")
             .or_else(|| std::env::var_os("FREEFALL_PYTHON"))
@@ -956,7 +965,8 @@ impl TrayApp {
             return;
         }
         let exe = Self::tray_exe();
-        let built = tray::update_command(&exe, Self::python_fallback(), None);
+        let current = Self::current_version();
+        let built = tray::update_command(&exe, Self::python_fallback(), &current, None);
         let (program, args) = match built {
             Ok(c) => c,
             Err(e) => {
@@ -989,7 +999,7 @@ impl TrayApp {
                 self.update_releases_url.clone(),
             )
         } else {
-            crate::update::parse_outcome(&done.output, crate::update::VERSION)
+            crate::update::parse_outcome(&done.output, &Self::current_version())
         };
         self.handle_check_outcome(app, outcome, trigger);
     }
@@ -1067,7 +1077,7 @@ impl TrayApp {
             let _ = self.show_update_prompt(app, prompt);
             return;
         }
-        match crate::update::parse_outcome(&done.output, crate::update::VERSION) {
+        match crate::update::parse_outcome(&done.output, &Self::current_version()) {
             crate::update::Outcome::Downloaded(got) => {
                 let path = got.path.clone().unwrap_or_default();
                 let candidate = super::update::signature_of(Path::new(&path));
@@ -1125,7 +1135,7 @@ impl TrayApp {
         let Some(old) = crate::update::rollback_version(&crate::update::state_path(&profile)) else {
             return;
         };
-        let prompt = crate::update::rollback_prompt(crate::update::VERSION, &old);
+        let prompt = crate::update::rollback_prompt(&Self::current_version(), &old);
         let _ = self.show_update_prompt(app, prompt);
     }
 
@@ -1207,7 +1217,8 @@ impl TrayApp {
         let profile = self.profile();
         let dir = crate::update::updates_dir(&profile).display().to_string();
         let exe = Self::tray_exe();
-        let built = tray::update_command(&exe, Self::python_fallback(), Some(&dir));
+        let current = Self::current_version();
+        let built = tray::update_command(&exe, Self::python_fallback(), &current, Some(&dir));
         let (program, args) = match built {
             Ok(c) => c,
             Err(e) => {
@@ -1370,10 +1381,10 @@ impl TrayApp {
         let health = crate::update::record_brain(
             &crate::update::state_path(&profile),
             ok,
-            crate::update::VERSION,
+            &Self::current_version(),
         );
         if let crate::update::Health::OfferRollback(to) = health {
-            let prompt = crate::update::rollback_prompt(crate::update::VERSION, &to);
+            let prompt = crate::update::rollback_prompt(&Self::current_version(), &to);
             let _ = self.show_update_prompt(app, prompt);
         }
     }

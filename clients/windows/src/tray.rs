@@ -1306,17 +1306,18 @@ pub fn notes_command(
 /// The brain's update command run by the bundled brain's Python directly:
 /// `freefall update check --json` (or `download --json --progress --to
 /// DIR`), in isolated mode (`-I`) so the user's Python setup stays out.
-/// `--platform windows-x64` and this build's version are passed; the
+/// `--platform windows-x64` and the installed version are passed; the
 /// signed manifest and the SHA-256 are checked by the brain.
 pub fn update_command(
     exe: &Path,
     python_override: Option<PathBuf>,
+    current: &str,
     download_to: Option<&str>,
 ) -> Result<(PathBuf, Vec<String>), String> {
     let program = python_program(exe, python_override)?;
     let rest = match download_to {
-        Some(dir) => crate::update::download_args(crate::update::VERSION, dir),
-        None => crate::update::check_args(crate::update::VERSION),
+        Some(dir) => crate::update::download_args(current, dir),
+        None => crate::update::check_args(current),
     };
     let mut args = vec!["-I".to_string(), "-B".to_string()];
     args.extend(rest);
@@ -1534,7 +1535,7 @@ mod tests {
         let exe = dir.join("bin").join("freefall-tray.exe");
         let py = dir.join("python.exe");
         std::fs::write(&py, b"").unwrap();
-        let (_, args) = update_command(&exe, Some(py.clone()), None).unwrap();
+        let (_, args) = update_command(&exe, Some(py.clone()), "0.2.0", None).unwrap();
         assert_eq!(args[0], "-I");
         let head: Vec<&str> = args[1..].iter().map(String::as_str).collect();
         assert_eq!(
@@ -1547,13 +1548,13 @@ mod tests {
                 "check",
                 "--json",
                 "--current",
-                crate::update::VERSION,
+                "0.2.0",
                 "--platform",
                 "windows-x64"
             ]
         );
         let (_, args) =
-            update_command(&exe, Some(py.clone()), Some("C:\\p\\Updates")).unwrap();
+            update_command(&exe, Some(py.clone()), "0.2.0", Some("C:\\p\\Updates")).unwrap();
         assert!(args.windows(2).any(|w| w == ["--to", "C:\\p\\Updates"]));
         assert!(args.iter().any(|a| a == "download"));
         assert!(args.iter().any(|a| a == "--progress"));
