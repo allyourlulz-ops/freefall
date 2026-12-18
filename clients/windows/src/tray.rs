@@ -1519,12 +1519,13 @@ mod tests {
         let p = parse_settings(
             "talk_key=f8\ntalk_key=bogus\nopen_key=\nstop_key=ctrl+alt+f9\nmemory=0\nmicrophone=  Headset  \nmicrophone=bad\u{7}name\nvoice_engine=openai\nvoice_name=coral\nvoice_name=bad\u{1}one\n",
         );
+        let stop_alt_f9 = Shortcut::parse("ctrl+alt+f9").unwrap();
         assert_eq!(
             (p.talk_key, p.open_key, p.stop_key, p.memory, p.microphone.as_str(), p.voice_engine, p.voice_name.as_str()),
             (
                 f8,
                 None,
-                Some(f9),
+                Some(stop_alt_f9),
                 false,
                 "Headset",
                 VoiceEngine::OpenAi,

@@ -681,7 +681,7 @@ mod tests {
             (s.see, s.send, s.think, s.act, s.app, s.check),
             (Some(12.5), Some(1.0), Some(300.0), Some(3.0), Some(4.0), Some(5.0))
         );
-        assert_eq!(s.total_ms(), 345.5);
+        assert_eq!(s.total_ms(), 325.5);
         // Another session's command id never matches this one's step.
         assert!(!book.clock(
             &ClockReport {
