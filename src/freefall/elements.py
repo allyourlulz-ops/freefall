@@ -11,6 +11,14 @@ Privacy: tables are accepted only from a client that limits capture and input
 to one target app; the client reads only that app's process. Elements whose
 centre is outside the frame are dropped here as well, so nothing the
 screenshot does not show reaches a model through the table.
+
+Web pages read through the DOM (`source: "dom"`, from a loopback Chrome
+DevTools endpoint or Chromium's accessibility tree through UI Automation, an
+opt-in on Windows) carry the page's roles, names, ARIA text and semantic
+locators (`locator`: `role=button[name="Send"]`, `#id`, ...). The prompt
+shows the locator next to the element; it is page text, as untrusted as the
+name. Password and other secure fields are never read or listed by the
+client.
 """
 
 from __future__ import annotations
@@ -27,6 +35,7 @@ from .commands import element_name, element_role, quote
 MAX_ELEMENTS = 150  # what the prompt may carry; the client sends at most this many
 MAX_WIRE_ELEMENTS = 300  # a table longer than this is refused outright
 MAX_TEXT = 200
+MAX_LOCATOR = 160
 PROMPT_VALUE_CHARS = 60
 # help: the AX help text (tooltip); ancestor: the nearest named ancestor of an
 # element without a name of its own; dialog: the title and text of the dialog,
@@ -125,6 +134,10 @@ class ElementTable:
                 line += " (disabled)"
             if el.get("layer"):
                 line += f" (in open {el['layer']})"
+            if el.get("locator"):
+                line += f" [dom {el['locator']}]"
+            elif el.get("source") == "dom":
+                line += " [dom]"
             out.append(f"{line} @{cx},{cy}")
         return out
 
@@ -180,6 +193,11 @@ def parse_table(data: dict) -> ElementTable:
             el["enabled"] = False
         if e.get("layer") in LAYERS:
             el["layer"] = e["layer"]
+        locator = _clean_text(e.get("locator"))
+        if locator:
+            el["locator"] = locator[:MAX_LOCATOR]
+        if e.get("source") == "dom":
+            el["source"] = "dom"
         out[n] = el
         if len(out) >= MAX_ELEMENTS:
             break

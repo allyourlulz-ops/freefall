@@ -10,6 +10,7 @@ pub mod backend;
 pub mod clipboard;
 pub mod consent;
 pub mod disclosure;
+pub mod dom;
 pub mod draw;
 pub mod fakes;
 pub mod gate;

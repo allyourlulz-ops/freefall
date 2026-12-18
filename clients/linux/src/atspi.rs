@@ -114,6 +114,8 @@ pub fn to_ax(a: &Accessible, app: TargetBinding) -> AxNode {
         } else {
             a.children.iter().map(|c| to_ax(c, app)).collect()
         },
+        source: None,
+        locator: None,
     }
 }
 

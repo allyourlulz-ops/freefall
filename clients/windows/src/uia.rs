@@ -180,6 +180,8 @@ pub fn to_ax(e: &UiaElement, start_time: &dyn Fn(u32) -> Option<u64>) -> AxNode 
         } else {
             e.children.iter().map(|c| to_ax(c, start_time)).collect()
         },
+        source: None,
+        locator: None,
     }
 }
 

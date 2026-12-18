@@ -251,6 +251,12 @@ pub struct AxNode {
     /// button under "Delete Report 12? This cannot be undone." as a delete.
     pub dialog: bool,
     pub children: Vec<AxNode>,
+    /// "dom" for a web page element read from Chrome DevTools or Chromium's
+    /// accessibility tree through UI Automation; None for native rows.
+    pub source: Option<&'static str>,
+    /// A semantic locator of a DOM element (`role=button[name="Send"]`,
+    /// `#id` or `[data-testid=...]`): page text, untrusted.
+    pub locator: Option<String>,
 }
 
 /// Longest `dialog` text, in characters (as on macOS).
@@ -357,6 +363,8 @@ pub fn element_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) 
             y: n.rect[1],
             w: n.rect[2],
             h: n.rect[3],
+            source: n.source.map(str::to_string),
+            locator: n.locator.clone(),
         })
         .collect();
     (table, truncated)

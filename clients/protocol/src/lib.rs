@@ -341,6 +341,15 @@ pub struct AxElement {
     pub y: i64,
     pub w: i64,
     pub h: i64,
+    /// "dom" when the row was read from a web page's DOM (a loopback Chrome
+    /// DevTools endpoint or Chromium's accessibility tree through UI
+    /// Automation): its role, name and text are page content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// A semantic locator of a DOM element (`role=button[name="Send"]`,
+    /// `#id` or `[data-testid=...]`): untrusted page text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locator: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
