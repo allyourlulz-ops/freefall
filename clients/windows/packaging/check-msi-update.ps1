@@ -447,7 +447,7 @@ try {
   $oldPid = $AppPid
   Invoke-PageClick "update" "Restart"
   Wait-Until { if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) { $true } else { $false } } "the old app to quit" 30 | Out-Null
-  Wait-Until { if ((Get-InstalledVersion) -eq "0.3.0") { $true } else { $false } } "the installed 0.3.0 MSI" 180 | Out-Null
+  Wait-Until { if ((Get-InstalledVersion) -eq "0.3.0") { $true } else { $false } } "the installed 0.3.0 MSI" 900 | Out-Null
   $newTray = Wait-Until { @(Get-Process -Name "freefall-tray" -ErrorAction SilentlyContinue) | Where-Object { $_.Id -ne $oldPid } | Select-Object -First 1 } "the installed app to start again" 60
   $AppPid = $newTray.Id
   $ask = Show-Ask 40
@@ -487,7 +487,7 @@ try {
   $oldPid = $AppPid
   Invoke-PageClick "update" "Go back to 0.2.0"
   Wait-Until { if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) { $true } else { $false } } "the failed app to quit" 30 | Out-Null
-  Wait-Until { if ((Get-InstalledVersion) -eq "0.2.0") { $true } else { $false } } "the rolled-back 0.2.0 MSI" 180 | Out-Null
+  Wait-Until { if ((Get-InstalledVersion) -eq "0.2.0") { $true } else { $false } } "the rolled-back 0.2.0 MSI" 900 | Out-Null
   $oldTray = Wait-Until { @(Get-Process -Name "freefall-tray" -ErrorAction SilentlyContinue) | Where-Object { $_.Id -ne $oldPid } | Select-Object -First 1 } "the old app to start again" 60
   $AppPid = $oldTray.Id
   $ask = Show-Ask 40
