@@ -19,7 +19,10 @@
 //! through ValuePattern and reads it back. A protected (higher integrity)
 //! target is refused before any UIA call (`protected_target`).
 
+use std::time::{Duration, Instant};
+
 use freefall_client_core::backend::{Accessibility, AxAction};
+use freefall_client_core::dom as web;
 use freefall_client_core::privacy::{AxNode, TargetBinding};
 use freefall_client_core::protocol::AxElement;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
@@ -27,11 +30,11 @@ use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
     IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern, IUIAutomationSelectionItemPattern,
     IUIAutomationTextPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope_Subtree,
-    UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId,
-    UIA_ExpandCollapsePatternId, UIA_HelpTextPropertyId, UIA_InvokePatternId, UIA_IsDialogPropertyId,
-    UIA_IsEnabledPropertyId, UIA_IsPasswordPropertyId, UIA_LegacyIAccessiblePatternId, UIA_NamePropertyId,
-    UIA_PROPERTY_ID, UIA_ProcessIdPropertyId, UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_TogglePatternId,
-    UIA_ValuePatternId, UIA_WindowIsModalPropertyId,
+    UIA_AriaPropertiesPropertyId, UIA_AriaRolePropertyId, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId,
+    UIA_ClassNamePropertyId, UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId, UIA_HelpTextPropertyId,
+    UIA_InvokePatternId, UIA_IsDialogPropertyId, UIA_IsEnabledPropertyId, UIA_IsPasswordPropertyId,
+    UIA_LegacyIAccessiblePatternId, UIA_NamePropertyId, UIA_PROPERTY_ID, UIA_ProcessIdPropertyId,
+    UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_TogglePatternId, UIA_ValuePatternId, UIA_WindowIsModalPropertyId,
 };
 use windows::core::BSTR;
 
@@ -53,6 +56,8 @@ const _: () = {
     assert!(UIA_ClassNamePropertyId.0 == property::CLASS_NAME);
     assert!(UIA_WindowIsModalPropertyId.0 == property::WINDOW_IS_MODAL);
     assert!(UIA_IsDialogPropertyId.0 == property::IS_DIALOG);
+    assert!(UIA_AriaRolePropertyId.0 == property::ARIA_ROLE);
+    assert!(UIA_AriaPropertiesPropertyId.0 == property::ARIA_PROPERTIES);
 };
 
 /// Bounds of one read, so a huge app cannot stall the session.
@@ -73,18 +78,41 @@ unsafe fn cached_bool(e: &IUIAutomationElement, id: i32) -> bool {
         .unwrap_or(false)
 }
 
+/// A cached string property (ARIA role, ARIA properties); empty when it is
+/// not cached, not supported or not a string.
+unsafe fn cached_string(e: &IUIAutomationElement, id: i32) -> String {
+    // SAFETY: a cached read on an element from this thread's UIA client.
+    unsafe { e.GetCachedPropertyValue(UIA_PROPERTY_ID(id)) }
+        .ok()
+        .and_then(|v| BSTR::try_from(&v).ok())
+        .map(|b| b.to_string())
+        .unwrap_or_default()
+}
+
 pub struct WinAx {
     /// Background mode (#747): focus-stealing UIA actions are refused.
     background: bool,
+    /// Opt-in browser and Electron perception: the bound page's DOM is read
+    /// from a loopback Chrome DevTools endpoint already enabled for the
+    /// target app, or Chromium accessibility is turned on through UI
+    /// Automation and read with the tree.
+    web_dom: bool,
     uia: IUIAutomation,
     cache: IUIAutomationCacheRequest,
     /// Live elements of the last read, indexed by `UiaElement::handle`.
     store: Vec<IUIAutomationElement>,
     last: Vec<UiaElement>,
+    /// The bound page's DevTools connection, the time to try again after a
+    /// failed read and its last DOM rows (frame pixels).
+    dom: Option<super::dom::WebDom>,
+    dom_retry: Option<Instant>,
+    dom_rows: Vec<AxNode>,
+    /// Chromium accessibility was asked for through UI Automation.
+    chromium_asked: bool,
 }
 
 impl WinAx {
-    pub fn new(background: bool) -> Result<WinAx, String> {
+    pub fn new(background: bool, web_dom: bool) -> Result<WinAx, String> {
         // SAFETY: COM is initialized (MTA) by win::init.
         unsafe {
             let uia: IUIAutomation =
@@ -97,16 +125,26 @@ impl WinAx {
                 // An older system refuses IsDialog: the others still tell a dialog.
                 let _ = cache.AddProperty(UIA_PROPERTY_ID(id));
             }
+            for id in property::ARIA {
+                // Chromium sets ARIA roles and properties on web content;
+                // elsewhere they are absent.
+                let _ = cache.AddProperty(UIA_PROPERTY_ID(id));
+            }
             cache.SetTreeScope(TreeScope_Subtree).map_err(err("tree scope"))?;
             cache
                 .SetTreeFilter(&uia.ControlViewCondition().map_err(err("control view"))?)
                 .map_err(err("tree filter"))?;
             Ok(WinAx {
                 background,
+                web_dom,
                 uia,
                 cache,
                 store: Vec::new(),
                 last: Vec::new(),
+                dom: None,
+                dom_retry: None,
+                dom_rows: Vec::new(),
+                chromium_asked: false,
             })
         }
     }
@@ -130,6 +168,8 @@ impl WinAx {
                 class_name: e.CachedClassName().map(|s| s.to_string()).unwrap_or_default(),
                 is_dialog: cached_bool(e, property::IS_DIALOG),
                 is_modal: cached_bool(e, property::WINDOW_IS_MODAL),
+                aria_role: cached_string(e, property::ARIA_ROLE),
+                aria_properties: cached_string(e, property::ARIA_PROPERTIES),
                 // Screen rect for now; mapped to frame pixels by `tree`.
                 rect: [
                     r.left as i64,
@@ -294,10 +334,115 @@ fn map_rects(e: &mut UiaElement, region: [f64; 4], frame: [u32; 2]) {
     }
 }
 
+/// A node's rect lies inside the page viewport (frame pixels, with a 2 px
+/// rounding margin).
+fn inside_rect(rect: [i64; 4], viewport: [i64; 4]) -> bool {
+    rect[0] >= viewport[0] - 2
+        && rect[1] >= viewport[1] - 2
+        && rect[0] + rect[2] <= viewport[0] + viewport[2] + 2
+        && rect[1] + rect[3] <= viewport[1] + viewport[3] + 2
+}
+
+/// The UI Automation rows of the page window the DOM rows replace:
+/// everything inside the page viewport is dropped (the browser chrome
+/// around it and a window node whose rect covers the viewport stay).
+fn outside_rect(node: &AxNode, viewport: [i64; 4]) -> Option<AxNode> {
+    if node.role != "window" && inside_rect(node.rect, viewport) {
+        return None;
+    }
+    let mut kept = node.clone();
+    kept.children = node
+        .children
+        .iter()
+        .filter_map(|c| outside_rect(c, viewport))
+        .collect();
+    Some(kept)
+}
+
+/// A DOM row of the last read matches the element the brain named: same
+/// role, names and rect (one pixel).
+fn dom_same(n: &AxNode, el: &AxElement) -> bool {
+    n.role == el.role
+        && (&n.title, &n.label, &n.placeholder, &n.id) == (&el.title, &el.label, &el.placeholder, &el.id)
+        && (n.rect[0] - el.x).abs() <= 1
+        && (n.rect[1] - el.y).abs() <= 1
+        && (n.rect[2] - el.w).abs() <= 1
+        && (n.rect[3] - el.h).abs() <= 1
+}
+
+impl WinAx {
+    /// Turn Chromium's accessibility on through UI Automation, once: the
+    /// target's Chromium windows and their render widget child windows get
+    /// a UIA request (the WM_GETOBJECT call ElementFromHandle sends), which
+    /// makes Chromium build its accessibility tree for UI Automation to
+    /// read. The renderer builds it right after, so the first read waits a
+    /// moment.
+    fn ask_chromium(&mut self, windows: &[isize]) {
+        if self.chromium_asked {
+            return;
+        }
+        let mut asks: Vec<isize> = Vec::new();
+        for hwnd in windows {
+            let class = probe::class_name(probe::hwnd(*hwnd));
+            if !winlist::is_chromium_class(&class) {
+                continue;
+            }
+            asks.push(*hwnd);
+            for child in probe::child_windows(*hwnd) {
+                if probe::class_name(probe::hwnd(child)) == winlist::CHROMIUM_RENDER_CLASS {
+                    asks.push(child);
+                }
+            }
+        }
+        if asks.is_empty() {
+            return;
+        }
+        for hwnd in asks {
+            // SAFETY: a window of the bound target, checked just above.
+            let _ = unsafe { self.uia.ElementFromHandleBuildCache(probe::hwnd(hwnd), &self.cache) };
+        }
+        self.chromium_asked = true;
+        std::thread::sleep(Duration::from_millis(120));
+    }
+
+    /// Act on a DOM row when UI Automation does not have it (Chromium's
+    /// accessibility tree dormant): a click, focus or typing inside the page
+    /// through the DevTools page connection, never the OS pointer. The row
+    /// must still be in the fresh DOM rows `tree` read just before, or the
+    /// command is refused as `stale_target`.
+    fn act_dom(&mut self, element: &AxElement, action: &AxAction) -> Result<&'static str, String> {
+        let done: Result<&'static str, String> = match self.dom.as_mut() {
+            Some(dom) => {
+                let Some(node) = dom.rows.iter().find(|n| dom_same(n, element)).cloned() else {
+                    return Err("stale_target".into());
+                };
+                let Some(backend) = node.backend_id else {
+                    return Err("stale_target".into());
+                };
+                match action {
+                    AxAction::Press => dom.press(&node, super::dom::READ_TIMEOUT).map(|()| "dom-press"),
+                    AxAction::Focus => dom.focus(backend, super::dom::READ_TIMEOUT).map(|()| "dom-focus"),
+                    AxAction::Insert(text) => dom.insert(backend, text, super::dom::READ_TIMEOUT).map(|()| "dom-insert"),
+                }
+            }
+            None => return Err("stale_target".into()),
+        };
+        if done.is_err() {
+            // A failed or timed-out DevTools call drops the connection; the
+            // next read discovers the endpoint again.
+            self.dom = None;
+            self.dom_rows.clear();
+            self.dom_retry = Some(Instant::now() + Duration::from_secs(3));
+        }
+        done.map_err(|e| format!("dom_action: {e}"))
+    }
+}
+
 impl Accessibility for WinAx {
     fn tree(&mut self, target: TargetBinding, region: [f64; 4], frame: [u32; 2]) -> Result<Vec<AxNode>, String> {
         self.store.clear();
         self.last.clear();
+        self.dom_rows.clear();
         if probe::start_time(target.pid) != Some(target.start_time) {
             return Err("uia: the target app exited".into());
         }
@@ -310,10 +455,15 @@ impl Accessibility for WinAx {
             .map(|(hwnd, _)| (hwnd, probe::class_name(probe::hwnd(hwnd))))
             .collect();
         let classes: Vec<(isize, &str)> = classes.iter().map(|(h, c)| (*h, c.as_str())).collect();
-        for hwnd in winlist::ax_windows(&classes) {
+        let win_list = winlist::ax_windows(&classes);
+        if self.web_dom {
+            self.ask_chromium(&win_list);
+        }
+        let mut roots: Vec<(isize, usize)> = Vec::new();
+        for hwnd in &win_list {
             // A Store app is read from its CoreWindow: the frame around it
             // belongs to the frame host, and to_ax drops other processes' nodes.
-            let (pid, root) = probe::owner_of(probe::hwnd(hwnd));
+            let (pid, root) = probe::owner_of(probe::hwnd(*hwnd));
             if pid != target.pid {
                 continue; // changed owner between the list and the read
             }
@@ -324,10 +474,61 @@ impl Accessibility for WinAx {
             };
             let mut e = self.read(&root, false, 0)?;
             map_rects(&mut e, region, frame);
+            roots.push((*hwnd, self.last.len()));
             self.last.push(e);
         }
         let start = probe::memo_start_time();
-        Ok(self.last.iter().map(|e| uia::to_ax(e, &start)).collect())
+        let mut merged: Vec<(isize, AxNode)> = roots
+            .iter()
+            .map(|(h, i)| (*h, uia::to_ax(&self.last[*i], &start)))
+            .collect();
+        if self.web_dom {
+            if self.dom.is_none() && self.dom_retry.is_none_or(|t| Instant::now() >= t) {
+                self.dom = super::dom::WebDom::discover(target, region, frame);
+                if self.dom.is_none() {
+                    self.dom_retry = Some(Instant::now() + Duration::from_secs(3));
+                }
+            }
+            let mut done: Option<Result<([i64; 4], isize), ()>> = None;
+            if let Some(dom) = self.dom.as_mut() {
+                let wframe = windows
+                    .iter()
+                    .find(|(h, w)| *h == dom.hwnd && w.owner == target)
+                    .and_then(|(_, w)| web::frame_rect(w.rect, region, frame));
+                if let Some(wframe) = wframe {
+                    done = Some(
+                        dom.refresh(region, frame, wframe)
+                            .map(|()| (dom.viewport_frame, dom.hwnd))
+                            .map_err(|_| ()),
+                    );
+                }
+            }
+            match done {
+                Some(Ok((viewport, page_hwnd))) => {
+                    if let Some(dom) = self.dom.as_ref() {
+                        self.dom_rows = dom.rows.clone();
+                    }
+                    let mut out: Vec<AxNode> = Vec::new();
+                    for (hwnd, node) in merged.drain(..) {
+                        if hwnd == page_hwnd {
+                            if let Some(kept) = outside_rect(&node, viewport) {
+                                out.push(kept);
+                            }
+                        } else {
+                            out.push(node);
+                        }
+                    }
+                    out.extend(self.dom_rows.iter().cloned());
+                    return Ok(out);
+                }
+                Some(Err(())) => {
+                    self.dom = None;
+                    self.dom_retry = Some(Instant::now() + Duration::from_secs(3));
+                }
+                None => {}
+            }
+        }
+        Ok(merged.into_iter().map(|(_, n)| n).collect())
     }
 
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String> {
@@ -335,9 +536,14 @@ impl Accessibility for WinAx {
         // Windows would drop or block it, never escalate around it.
         probe::protected(target)?;
         let start = probe::memo_start_time();
-        let found = uia::locate(&self.last, element, &start, target)
-            .ok_or("stale_target")?
-            .clone();
+        let found = match uia::locate(&self.last, element, &start, target) {
+            Some(found) => found.clone(),
+            None if element.source.as_deref() == Some("dom") => match uia::locate_dom(&self.last, element, &start, target) {
+                Some(found) => found.clone(),
+                None => return self.act_dom(element, action),
+            },
+            None => return Err("stale_target".into()),
+        };
         let live = self.store.get(found.handle).ok_or("stale_target")?.clone();
         let mut e = found;
         e.patterns = Self::patterns(&live);

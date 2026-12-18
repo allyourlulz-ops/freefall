@@ -91,6 +91,18 @@ pub fn is_shell_window(class: &str) -> bool {
     SHELL_CLASSES.contains(&class)
 }
 
+/// The window class is Chromium's (Chrome, Edge, Vivaldi, Brave, Opera and
+/// Electron apps all create Chrome_WidgetWin_1 windows): a browser or
+/// Electron window whose DOM can be read, and whose accessibility tree UI
+/// Automation turns on when its render widget window is asked.
+pub fn is_chromium_class(class: &str) -> bool {
+    class.starts_with("Chrome_WidgetWin")
+}
+
+/// Chromium's render widget child window: the one whose UI Automation
+/// request turns the page's accessibility tree on.
+pub const CHROMIUM_RENDER_CLASS: &str = "Chrome_RenderWidgetHostHWND";
+
 /// Window classes of a File Explorer folder window.
 pub const FOLDER_CLASSES: [&str; 2] = ["CabinetWClass", "ExploreWClass"];
 

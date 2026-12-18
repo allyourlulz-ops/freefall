@@ -154,6 +154,19 @@ def test_prompt_lists_elements_in_the_models_space():
     assert 'statictext "result-label" = "No search yet"' in t.state_text()
 
 
+def test_dom_rows_carry_their_source_and_locator_to_the_prompt():
+    locator = 'role=button[name="Send report"]'
+    dom = dict(SEARCH, title="Send report", source="dom", locator=locator)
+    t = table(dom, dict(RESULT, source="dom"), dict(FIELD, source="other", locator="x" * 400))
+    assert t.get(2)["source"] == "dom" and t.get(2)["locator"] == locator
+    assert t.lines()[0] == f'#2 button "Send report" @105,18 [dom {locator}]'
+    assert t.get(4)["source"] == "dom" and "locator" not in t.get(4)
+    assert t.lines()[1].endswith("@44,41 [dom]")
+    assert "source" not in t.get(1) and len(t.get(1)["locator"]) == 160
+    # The locator is as untrusted as the name: a send still asks.
+    assert element_names(t.get(2))[:1] == ["Send report"]
+
+
 def test_store_waits_for_a_table_of_the_frame():
     async def run():
         s = ElementStore()

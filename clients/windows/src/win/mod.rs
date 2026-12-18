@@ -10,6 +10,7 @@ pub mod capture;
 pub mod clipboard;
 pub mod desktop;
 pub mod diagnose;
+pub mod dom;
 pub mod input;
 pub mod jpeg;
 pub mod monitor;
@@ -79,11 +80,17 @@ pub fn find_target(name: &str) -> Result<TargetBinding, String> {
 /// overlay (drawings, the companion and Guide's pointer), spoken replies
 /// (the on-device or cloud voice) and push-to-talk capture. `target` is
 /// the bound instance in Private mode; None for full screen. `background`
-/// is background mode (no pointer moves, no focus changes).
-pub fn backends(target: Option<TargetBinding>, exclude: Vec<String>, background: bool) -> Result<Backends, String> {
+/// is background mode (no pointer moves, no focus changes). `web_dom` is
+/// the opt-in browser and Electron perception path (the bound page's DOM).
+pub fn backends(
+    target: Option<TargetBinding>,
+    exclude: Vec<String>,
+    background: bool,
+    web_dom: bool,
+) -> Result<Backends, String> {
     Ok(Backends {
         capture: Box::new(capture::WinCapture::new(target, exclude)?),
-        ax: Box::new(ax::WinAx::new(background)?),
+        ax: Box::new(ax::WinAx::new(background, web_dom)?),
         input: Box::new(input::WinInput::default()),
         probe: Box::new(probe::WinProbe),
         desktop: Box::new(desktop::WinDesktop),

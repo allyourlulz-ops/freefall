@@ -712,6 +712,13 @@ pub struct Settings {
     pub update_daily: bool,
     /// When the last update check ran (unix seconds); 0 = never.
     pub update_last_check: u64,
+    /// Opt-in browser and Electron perception (Set up… > What is sent):
+    /// read the bound page's DOM (roles, names, ARIA text, shadow DOM and
+    /// semantic locators) from a loopback Chrome DevTools endpoint already
+    /// enabled for that app, or Chromium accessibility through UI
+    /// Automation, for the bound tab or window only. Password fields are
+    /// never read. Off by default.
+    pub web_dom: bool,
 }
 
 impl Default for Settings {
@@ -746,6 +753,7 @@ impl Default for Settings {
             drawings_visible: true,
             update_daily: false,
             update_last_check: 0,
+            web_dom: false,
         }
     }
 }
@@ -1057,6 +1065,13 @@ pub fn parse_settings(text: &str) -> Settings {
                     s.update_last_check = n;
                 }
             }
+            "web_dom" => {
+                if value == "1" {
+                    s.web_dom = true;
+                } else if value == "0" {
+                    s.web_dom = false;
+                }
+            }
             _ => {}
         }
     }
@@ -1123,6 +1138,7 @@ pub fn render_settings(s: &Settings) -> String {
     if s.update_last_check > 0 {
         out.push_str(&format!("update_last_check={}\n", s.update_last_check));
     }
+    out.push_str(&format!("web_dom={}\n", u8::from(s.web_dom)));
     out
 }
 
@@ -1411,6 +1427,7 @@ mod tests {
             drawings_visible: false,
             update_daily: true,
             update_last_check: 1_800_000_000,
+            web_dom: true,
         };
         assert_eq!(parse_settings(&render_settings(&s)), s);
         assert_eq!(parse_settings("onboarded=yes\ndemo=0\n"), Settings::default());
@@ -1526,6 +1543,20 @@ mod tests {
         assert_eq!((p.update_daily, p.update_last_check), (false, 0));
         let p = parse_settings("update_daily=0\n");
         assert!(!p.update_daily);
+    }
+
+    #[test]
+    fn web_dom_is_opt_in_and_round_trips() {
+        assert!(!Settings::default().web_dom, "off by default");
+        let s = Settings {
+            web_dom: true,
+            ..Settings::default()
+        };
+        assert_eq!(parse_settings(&render_settings(&s)), s);
+        assert!(render_settings(&s).contains("web_dom=1\n"));
+        assert!(parse_settings("web_dom=1\n").web_dom);
+        assert!(!parse_settings("web_dom=0\n").web_dom);
+        assert!(!parse_settings("web_dom=yes\n").web_dom, "unknown values are off");
     }
 
     #[test]

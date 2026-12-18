@@ -303,13 +303,13 @@ fn register_class() -> Result<(), String> {
     Ok(())
 }
 
-fn backends(demo: bool, background: bool) -> Result<Backends, String> {
+fn backends(demo: bool, background: bool, web_dom: bool) -> Result<Backends, String> {
     if demo {
         Ok(fakes::backends(None).0)
     } else {
         super::init()?;
         let (target, exclude) = capture_settings();
-        super::backends(target, exclude, background)
+        super::backends(target, exclude, background, web_dom)
     }
 }
 
@@ -2020,6 +2020,9 @@ fn selection_from_page(value: Option<&serde_json::Value>, base: &Settings) -> Re
     }
     if let Some(b) = obj.get("update_daily").and_then(|v| v.as_bool()) {
         s.update_daily = b;
+    }
+    if let Some(b) = obj.get("web_dom").and_then(|v| v.as_bool()) {
+        s.web_dom = b;
     }
     if let Some(m) = obj.get("microphone").and_then(|v| v.as_str()) {
         let m = m.trim();

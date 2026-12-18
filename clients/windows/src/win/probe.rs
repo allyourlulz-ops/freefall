@@ -204,6 +204,18 @@ pub fn title(raw: isize) -> String {
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 
+/// The child windows of `h`, in Z order (read-only: the Chromium render
+/// widget window is asked for UI Automation, which turns its accessibility
+/// tree on).
+pub fn child_windows(h: isize) -> Vec<isize> {
+    let mut children: Vec<HWND> = Vec::new();
+    // SAFETY: the callback only pushes into `children`, which outlives the call.
+    unsafe {
+        let _ = EnumChildWindows(Some(hwnd(h)), Some(collect), LPARAM(&mut children as *mut Vec<HWND> as isize));
+    }
+    children.into_iter().map(|c| c.0 as isize).collect()
+}
+
 /// A Store app frame's child windows as (class, pid, hwnd); empty for any
 /// other window (only the frame is ever re-attributed, see winlist::owner).
 fn hosted(h: HWND, class: &str) -> Vec<(String, u32, isize)> {

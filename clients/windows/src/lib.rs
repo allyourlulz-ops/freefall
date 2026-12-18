@@ -156,6 +156,7 @@ fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Re
         target,
         a.exclude.clone(),
         a.mode == freefall_client_core::protocol::Mode::Background,
+        false,
     )?;
     let monitor = win::monitor::Monitor::start(None)?;
     let hooks = RunHooks {

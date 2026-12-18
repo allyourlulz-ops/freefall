@@ -257,6 +257,9 @@ pub struct AxNode {
     /// A semantic locator of a DOM element (`role=button[name="Send"]`,
     /// `#id` or `[data-testid=...]`): page text, untrusted.
     pub locator: Option<String>,
+    /// The page's backend node id (Chrome DevTools): used only to act on a
+    /// DOM row, never sent to the brain.
+    pub backend_id: Option<i64>,
 }
 
 /// Longest `dialog` text, in characters (as on macOS).

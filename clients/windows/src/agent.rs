@@ -388,9 +388,10 @@ pub enum Command {
     Quit,
 }
 
-/// Builds a session's backends: `demo` (the fake ones) and background mode
-/// (no focus-stealing UI Automation actions).
-pub type BackendsFactory = fn(bool, bool) -> Result<Backends, String>;
+/// Builds a session's backends: `demo` (the fake ones), background mode
+/// (no focus-stealing UI Automation actions) and the opt-in web DOM
+/// perception path (the bound browser or Electron page).
+pub type BackendsFactory = fn(bool, bool, bool) -> Result<Backends, String>;
 pub type BrainLauncher = fn(&BrainCommand) -> Result<Child, String>;
 /// Finds the running app instance for the Private app picker: the topmost
 /// visible window whose executable is that name (pid plus start time).
@@ -1318,7 +1319,7 @@ impl Session {
                 }
             }
         };
-        let backends = match (self.backends)(self.demo, mode == Mode::Background) {
+        let backends = match (self.backends)(self.demo, mode == Mode::Background, self.settings.web_dom) {
             Ok(b) => b,
             Err(e) => {
                 self.set_error("Freefall could not start its backends", e);
@@ -1944,7 +1945,7 @@ mod tests {
         assert!(s.menu_status().contains("Status: Starting"), "{}", s.menu_status());
     }
 
-    fn no_backends(_: bool, _: bool) -> Result<Backends, String> {
+    fn no_backends(_: bool, _: bool, _: bool) -> Result<Backends, String> {
         Err("no backends in this test".into())
     }
     fn no_launch(_: &tray::BrainCommand) -> Result<std::process::Child, String> {

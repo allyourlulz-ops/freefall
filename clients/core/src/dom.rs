@@ -487,7 +487,7 @@ pub fn read_page(
     frame: [u32; 2],
     window_frame: [i64; 4],
     binding: TargetBinding,
-) -> Result<(Vec<AxNode>, [i64; 4]), String> {
+) -> Result<(Vec<AxNode>, [i64; 4], Viewport), String> {
     let _ = cdp.call("Accessibility.enable", json!({}), timeout);
     let _ = cdp.call("DOM.enable", json!({}), timeout);
     let eval = cdp.call(
@@ -505,12 +505,43 @@ pub fn read_page(
     let ax = cdp.call("Accessibility.getFullAXTree", json!({}), timeout)?;
     let (nodes, viewport) = nodes_from_cdp(&ax, &snapshot, &vp, region, frame, window_frame, binding)
         .ok_or("web_dom: the page is not inside the bound window")?;
-    Ok((nodes, viewport))
+    Ok((nodes, viewport, vp))
+}
+
+/// Press a DOM element at its viewport centre (CSS pixels), left button:
+/// the page's own click, never the OS pointer.
+pub fn press(cdp: &mut Cdp, x: f64, y: f64, timeout: Duration) -> Result<(), String> {
+    for kind in ["mousePressed", "mouseReleased"] {
+        cdp.call(
+            "Input.dispatchMouseEvent",
+            json!({ "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1 }),
+            timeout,
+        )?;
+    }
+    Ok(())
+}
+
+/// Focus a DOM element by its backend node id (inside the page, no OS
+/// focus change).
+pub fn focus(cdp: &mut Cdp, backend_id: i64, timeout: Duration) -> Result<(), String> {
+    cdp.call("DOM.focus", json!({ "backendNodeId": backend_id }), timeout)?;
+    Ok(())
+}
+
+/// Focus a DOM field and insert `text` into it as typing does (input events,
+/// never the OS keyboard).
+pub fn insert(cdp: &mut Cdp, backend_id: i64, text: &str, timeout: Duration) -> Result<(), String> {
+    cdp.call("DOM.focus", json!({ "backendNodeId": backend_id }), timeout)?;
+    cdp.call("Input.insertText", json!({ "text": text }), timeout)?;
+    Ok(())
 }
 
 // ------------------------------------------------------------- CDP mapping
 
-fn role_for(ax_role: &str) -> Option<&'static str> {
+/// The normalized role of a Chromium accessibility role (or an ARIA role
+/// read through UI Automation), or None when the element is a container or
+/// text run the element table does not list.
+pub fn role_for(ax_role: &str) -> Option<&'static str> {
     Some(match ax_role {
         "button" | "toggleButton" => "button",
         "link" => "link",
@@ -518,38 +549,57 @@ fn role_for(ax_role: &str) -> Option<&'static str> {
         "checkBox" | "switch" => "checkbox",
         "radioButton" => "radio",
         "comboBox" | "popUpButton" => "combobox",
-        "slider" | "spinButton" => "slider",
+        "slider" | "spinButton" | "spinbutton" => "slider",
         "tab" => "tab",
         "menuItem" | "menuItemCheckBox" | "menuItemRadio" => "menuitem",
-        "gridCell" | "cell" | "columnHeader" | "rowHeader" => "cell",
-        "row" | "listItem" | "option" => "row",
+        "gridCell" | "cell" | "columnHeader" | "rowHeader" | "gridcell" => "cell",
+        "row" | "listItem" | "listitem" | "option" => "row",
         "heading" | "StaticText" | "staticText" => "text",
         "image" | "img" => "image",
         "RootWebArea" | "document" => "document",
-        "dialog" | "alertDialog" | "alert" => "group",
+        "dialog" | "alertDialog" | "alertdialog" | "alert" => "group",
         _ => return None,
     })
 }
 
-fn locator_role(ax_role: &str) -> &'static str {
+/// The role name a semantic locator uses for a Chromium accessibility role
+/// (or an ARIA role); empty when the element is not a locatable role.
+pub fn locator_role(ax_role: &str) -> &'static str {
     match ax_role {
         "button" | "toggleButton" => "button",
         "link" => "link",
         "textField" | "textArea" | "textbox" => "textbox",
-        "searchBox" => "searchbox",
+        "searchBox" | "searchbox" => "searchbox",
         "checkBox" | "switch" => "checkbox",
         "radioButton" => "radio",
         "comboBox" | "popUpButton" => "combobox",
-        "slider" | "spinButton" => "slider",
+        "slider" | "spinButton" | "spinbutton" => "slider",
         "tab" => "tab",
         "menuItem" | "menuItemCheckBox" | "menuItemRadio" => "menuitem",
-        "gridCell" | "cell" | "columnHeader" | "rowHeader" => "cell",
-        "row" | "listItem" | "option" => "row",
+        "gridCell" | "cell" | "columnHeader" | "rowHeader" | "gridcell" => "cell",
+        "row" | "listItem" | "listitem" | "option" => "row",
         "heading" => "heading",
         "image" | "img" => "img",
         "RootWebArea" | "document" => "document",
         _ => "",
     }
+}
+
+/// The pairs of a UI Automation ARIA properties string (`key=value; ...`),
+/// keys in lowercase, empty keys dropped.
+pub fn aria_properties(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for part in text.split(';').take(64) {
+        let Some((k, v)) = part.split_once('=') else {
+            continue;
+        };
+        let k = k.trim().to_ascii_lowercase();
+        let v = v.trim();
+        if !k.is_empty() && !v.is_empty() {
+            out.push((k, v.to_string()));
+        }
+    }
+    out
 }
 
 /// One line of printable text, spaces collapsed, at most `max` characters.
@@ -838,7 +888,7 @@ fn walk(id: &str, recs: &HashMap<String, AxRec>, ctx: &mut Ctx, depth: usize) ->
     if secure {
         return Vec::new(); // never listed, its value never read, nothing under it
     }
-    let dialog = matches!(rec.role.as_str(), "dialog" | "alertDialog" | "alert");
+    let dialog = matches!(rec.role.as_str(), "dialog" | "alertDialog" | "alertdialog" | "alert");
     let mut children = Vec::new();
     for c in &rec.children {
         children.extend(walk(c, recs, ctx, depth + 1));
@@ -893,6 +943,7 @@ fn walk(id: &str, recs: &HashMap<String, AxRec>, ctx: &mut Ctx, depth: usize) ->
         children,
         source: Some("dom"),
         locator,
+        backend_id: rec.backend,
     };
     vec![node]
 }
@@ -1118,11 +1169,11 @@ mod tests {
     #[test]
     fn dom_nodes_carry_roles_names_aria_shadow_and_locators_and_hide_passwords() {
         let ax = json!({"nodes": [
-            ax_node("1", "RootWebArea", "Freefall DOM Fixture", 10, &["2", "4", "7", "8", "9"]),
+            ax_node("1", "RootWebArea", "Freefall DOM Fixture", 10, &["2", "4", "7", "8"]),
             ax_node("2", "button", "Send report", 11, &[]),
             ax_node("4", "textField", "Password", 12, &[]),
             ax_node("7", "link", "More details", 13, &[]),
-            ax_node("8", "alertDialog", "Delete report?", 14, &["81"]),
+            ax_node("8", "alertDialog", "Delete report?", 14, &["81", "9"]),
             ax_node("81", "StaticText", "This cannot be undone.", 15, &[]),
             ax_node("9", "button", "Delete", 16, &[]),
         ]});
@@ -1280,8 +1331,9 @@ mod tests {
         assert_eq!(pages[0].title, "Fixture");
         let page = bound_page(&pages, "Fixture - Google Chrome").unwrap();
         let mut cdp = Cdp::connect(port, &page.ws_path, Duration::from_secs(2)).unwrap();
-        let (nodes, view) = read_page(&mut cdp, Duration::from_secs(2), [0.0, 0.0, 1280.0, 800.0], [1280, 800], [0, 0, 1280, 800], APP).unwrap();
+        let (nodes, view, seen_vp) = read_page(&mut cdp, Duration::from_secs(2), [0.0, 0.0, 1280.0, 800.0], [1280, 800], [0, 0, 1280, 800], APP).unwrap();
         assert_eq!(view, [100, 100, 800, 600]);
+        assert_eq!((seen_vp.width, seen_vp.height, seen_vp.dpr), (800.0, 600.0, 1.0));
         let (table, _) = crate::privacy::element_table(&nodes, APP, [1280, 800]);
         let b = table.iter().find(|e| e.title.as_deref() == Some("Press me")).unwrap();
         assert_eq!(b.locator.as_deref(), Some("role=button[name=\"Press me\"]"));
