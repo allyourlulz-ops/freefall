@@ -740,7 +740,7 @@ mod tests {
         assert_eq!(words("wait 250"), "Waited 250 ms");
         assert_eq!(words(r#"say "All done.""#), "Said \"All done.\"");
         assert_eq!(words("done \"Checked the results\""), "Checked the results");
-        assert_eq!(words("open Notepad"), "Opened Notepad");
+        assert_eq!(words("open \"Notepad\""), "Opened Notepad");
         assert_eq!(words("copy 10 20 300 200"), "Copied the picture");
         assert_eq!(words("unknown line"), "unknown line");
     }

@@ -1161,6 +1161,11 @@ fn on_web_message(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND, message: &
             super::web::message(hwnd, &key_reply(account, result).to_string());
         }
         "quit" if kind == Kind::Onboarding => quit_app(app),
+        "stop" if kind != Kind::Onboarding => {
+            if let Ok(a) = app.try_borrow() {
+                a.worker.stop_task();
+            }
+        }
         "history" if kind != Kind::Onboarding => {
             if let Ok(mut a) = app.try_borrow_mut() {
                 let _ = a.show_history(app);

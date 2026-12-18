@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useRef, useState } from 'react'
+import { StrictMode, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { motion, useReducedMotion } from 'motion/react'
 
@@ -7,6 +7,40 @@ import { GlassInput } from './components/liquid-glass/glass-input'
 import { GlassStyles } from './components/liquid-glass/glass-layer'
 import { drag, Droplet, GlassPill, QuietButton, Scene, Stage, type Tone } from './glass'
 
+type StepInfo = {
+  id: string
+  line: string
+  text: string
+  status: string
+  ok?: boolean
+  via?: string
+  see?: number | null
+  send?: number | null
+  think?: number | null
+  act?: number | null
+  app?: number | null
+  check?: number | null
+  waitedMs?: number | null
+}
+type TaskInfo = {
+  id: string
+  run?: string | null
+  title: string
+  state: string
+  started: number
+  ended?: number | null
+  mode: string
+  notes?: string[]
+  steps?: StepInfo[]
+}
+type MemoryInfo = { on: boolean; tasks: string[]; preferences: string[] }
+type NotesAnswer = {
+  ok: boolean
+  error?: string | null
+  app?: string | null
+  apps: Record<string, string[]>
+  enabled: boolean
+}
 type Status = {
   phase: string
   line: string
@@ -23,6 +57,8 @@ type Status = {
   voice_stays_local?: boolean
   talk_key?: string
   voice_note?: string | null
+  steps?: StepInfo[]
+  recent?: TaskInfo[]
 }
 type ProviderInfo = { name: string; vendor: string; key: string | null; model: string; hint: string }
 type DeciderInfo = { name: string; spec: string; key: string | null; note: string }
@@ -60,6 +96,9 @@ type OnboardingInfo = {
   voice: boolean
   talk_key?: string
   talk_keys?: TalkKeyOption[]
+  open_key?: string | null
+  stop_key?: string | null
+  memory?: boolean
   microphone?: string
   microphones?: string[]
   voice_engine?: string
@@ -106,6 +145,11 @@ type Received = {
   keySaved?: KeySaved
   speech?: SpeechInfo
   speechInstalled?: string
+  memory?: MemoryInfo
+  notes?: NotesAnswer
+  history?: TaskInfo[]
+  openNote?: string | null
+  shortcutNote?: string | null
   error?: string
 }
 
@@ -149,6 +193,11 @@ export function mount() {
       if (message.status) received.status = message.status
       if (message.firstRun !== undefined) received.firstRun = message.firstRun
       if (message.onboarding) received.onboarding = message.onboarding
+      if (message.history) received.history = message.history
+      if (message.memory) received.memory = message.memory
+      if (message.notes) received.notes = message.notes
+      if (message.openNote !== undefined) received.openNote = message.openNote
+      if (message.shortcutNote !== undefined) received.shortcutNote = message.shortcutNote
       for (const listener of listeners) listener(message)
       start()
     },
@@ -219,6 +268,19 @@ function Summary({ status, className = '' }: { status?: Status; className?: stri
       <pre className="font-sans text-[13px] leading-5 whitespace-pre-wrap text-(--ink)">
         {status?.summary || 'Starting…'}
       </pre>
+    </div>
+  )
+}
+
+/** The Ask and Status window's summary panel, with the active task's
+ *  steps and Recent inside the same scrolling panel. */
+function SummaryWithTasks({ status, className = '' }: { status?: Status; className?: string }) {
+  return (
+    <div className={`${PANEL} min-h-0 overflow-y-auto px-6 py-6 ${className}`}>
+      <pre className="font-sans text-[13px] leading-5 whitespace-pre-wrap text-(--ink)">
+        {status?.summary || 'Starting…'}
+      </pre>
+      <TaskPanels status={status} />
     </div>
   )
 }
@@ -437,7 +499,422 @@ function pillClass(on: boolean) {
   }`
 }
 
-function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInfo }) {
+// ---------------------------------------------------------------- shortcuts
+// The same rules as `clients/windows/src/tray.rs`: one key plus modifiers,
+// Esc is kept for stopping, plain keys would fire while typing, and
+// Windows' own shortcuts are refused (or warned about). The host checks
+// them again before saving.
+
+const SHORTCUT_KEYS = new Set([
+  'space', 'tab', 'return', 'backspace', 'delete', 'insert', 'home', 'end', 'pageup', 'pagedown',
+  'esc', 'up', 'down', 'left', 'right', 'pause', 'print', 'comma', 'period', 'slash', 'semicolon',
+  'quote', 'bracketleft', 'bracketright', 'backslash', 'minus', 'equal', 'backquote',
+  ...'abcdefghijklmnopqrstuvwxyz'.split(''),
+  ...'0123456789'.split(''),
+  ...Array.from({ length: 24 }, (_, i) => `f${i + 1}`),
+])
+const KEY_ALIASES: Record<string, string> = {
+  escape: 'esc', enter: 'return', del: 'delete', ins: 'insert', pgup: 'pageup', page_up: 'pageup',
+  pgdn: 'pagedown', page_down: 'pagedown', arrowup: 'up', uparrow: 'up', arrowdown: 'down',
+  downarrow: 'down', arrowleft: 'left', leftarrow: 'left', arrowright: 'right', rightarrow: 'right',
+  spacebar: 'space', ',': 'comma', '.': 'period', '/': 'slash', ';': 'semicolon', "'": 'quote',
+  '[': 'bracketleft', ']': 'bracketright', '\\': 'backslash', '-': 'minus', '=': 'equal', '`': 'backquote',
+}
+const SYSTEM_SHORTCUTS: Record<string, { what: string; blocking: boolean }> = {
+  'alt+tab': { what: 'the app switcher', blocking: true },
+  'alt+shift+tab': { what: 'the app switcher', blocking: true },
+  'alt+f4': { what: 'closing a window', blocking: true },
+  'alt+esc': { what: 'switching windows', blocking: true },
+  'win+space': { what: 'switching the keyboard input', blocking: false },
+  'win+tab': { what: 'Task View', blocking: true },
+  'win+d': { what: 'Show Desktop', blocking: true },
+  'win+e': { what: 'File Explorer', blocking: true },
+  'win+l': { what: 'Lock', blocking: true },
+  'win+r': { what: 'Run', blocking: true },
+  'win+s': { what: 'Search', blocking: true },
+  'win+q': { what: 'Search', blocking: true },
+  'win+i': { what: 'Settings', blocking: true },
+  'win+x': { what: 'the Quick Link menu', blocking: true },
+  'win+a': { what: 'Quick Settings', blocking: true },
+  'win+shift+s': { what: 'Snipping Tool', blocking: true },
+  'win+ctrl+d': { what: 'a new virtual desktop', blocking: true },
+  'win+ctrl+left': { what: 'switching virtual desktops', blocking: true },
+  'win+ctrl+right': { what: 'switching virtual desktops', blocking: true },
+  'win+ctrl+f4': { what: 'closing a virtual desktop', blocking: true },
+  'ctrl+shift+esc': { what: 'Task Manager', blocking: true },
+  'ctrl+alt+delete': { what: 'the Windows security screen', blocking: true },
+  'ctrl+alt+tab': { what: 'the app switcher', blocking: true },
+  'ctrl+c': { what: 'Copy', blocking: true },
+  'ctrl+v': { what: 'Paste', blocking: true },
+  'ctrl+x': { what: 'Cut', blocking: true },
+  'ctrl+z': { what: 'Undo', blocking: true },
+  'ctrl+y': { what: 'Redo', blocking: true },
+  'ctrl+shift+z': { what: 'Redo', blocking: true },
+  'ctrl+a': { what: 'Select All', blocking: true },
+  'ctrl+s': { what: 'Save', blocking: true },
+  'ctrl+p': { what: 'Print', blocking: true },
+  'ctrl+f': { what: 'Find', blocking: true },
+  'ctrl+n': { what: 'New', blocking: true },
+  'ctrl+shift+n': { what: 'a new window', blocking: true },
+  'ctrl+o': { what: 'Open', blocking: true },
+  'ctrl+t': { what: 'New Tab', blocking: true },
+  'ctrl+shift+t': { what: 'Reopen Tab', blocking: true },
+  'ctrl+w': { what: 'Close Tab', blocking: true },
+  'ctrl+shift+w': { what: 'Close Window', blocking: true },
+  'ctrl+backspace': { what: 'deleting a word', blocking: true },
+  'ctrl+delete': { what: 'deleting a word', blocking: true },
+  'alt+print': { what: 'copying the window picture', blocking: true },
+  print: { what: 'copying the screen', blocking: true },
+}
+
+/** "win+shift+space" -> "win+shift+space" (canonical), or null. */
+function canonicalShortcut(combo: string): string | null {
+  let win = false, ctrl = false, alt = false, shift = false
+  let key = ''
+  for (const raw of combo.split('+')) {
+    const t = raw.trim().toLowerCase()
+    if (!t) return null
+    if (['win', 'windows', 'cmd', 'meta', 'super', 'rightwin'].includes(t)) win = true
+    else if (['control', 'ctrl', 'rightctrl', 'rightcontrol'].includes(t)) ctrl = true
+    else if (['alt', 'option', 'rightalt', 'rightoption'].includes(t)) alt = true
+    else if (['shift', 'rightshift'].includes(t)) shift = true
+    else {
+      if (key) return null
+      const k = KEY_ALIASES[t] ?? t
+      if (!SHORTCUT_KEYS.has(k)) return null
+      key = k
+    }
+  }
+  if (!key) return null
+  return [win ? 'win' : null, ctrl ? 'ctrl' : null, alt ? 'alt' : null, shift ? 'shift' : null, key]
+    .filter(Boolean)
+    .join('+')
+}
+
+function shortcutKeyLabel(key: string): string {
+  if (key === 'space') return 'Space'
+  if (key === 'pageup') return 'Page Up'
+  if (key === 'pagedown') return 'Page Down'
+  if (key.length === 1 && key >= 'a' && key <= 'z') return key.toUpperCase()
+  return key.charAt(0).toUpperCase() + key.slice(1)
+}
+
+function shortcutLabel(combo: string | null | undefined): string {
+  const c = combo ? canonicalShortcut(combo) : null
+  if (!c) return 'None'
+  const parts = c.split('+')
+  const key = parts.pop()!
+  const mods = parts.map((m) => (m === 'win' ? 'Win' : m === 'ctrl' ? 'Ctrl' : m === 'alt' ? 'Alt' : 'Shift'))
+  return [...mods, shortcutKeyLabel(key)].join('+')
+}
+
+function shortcutWords(combo: string | null | undefined): string {
+  const c = combo ? canonicalShortcut(combo) : null
+  if (!c) return 'None'
+  const parts = c.split('+')
+  const key = parts.pop()!
+  const mods = parts.map((m) => (m === 'win' ? 'Windows' : m === 'ctrl' ? 'Control' : m === 'alt' ? 'Alt' : 'Shift'))
+  const all = [...mods, shortcutKeyLabel(key)]
+  return all.length === 1 ? all[0] : `${all.slice(0, -1).join(', ')} and ${all[all.length - 1]}`
+}
+
+function shortcutConflict(combo: string, others: (string | null | undefined)[]): { message: string; blocking: boolean } | null {
+  const c = canonicalShortcut(combo)
+  if (!c) return { message: 'That shortcut is not one Freefall offers.', blocking: true }
+  const parts = c.split('+')
+  const key = parts[parts.length - 1]
+  const mods = parts.slice(0, -1)
+  const label = shortcutLabel(c)
+  if (key === 'esc') {
+    return { message: 'Esc is kept for stopping: Esc twice always stops everything.', blocking: true }
+  }
+  if (others.some((o) => o && canonicalShortcut(o) === c)) {
+    return { message: `${label} is already a Freefall shortcut. Each one needs its own keys.`, blocking: true }
+  }
+  const functionKey = /^f([1-9]|1[0-9]|2[0-4])$/.test(key)
+  if (!mods.some((m) => m === 'ctrl' || m === 'alt' || m === 'win') && !functionKey) {
+    return { message: 'Add Ctrl, Alt or Win so normal typing never triggers it.', blocking: true }
+  }
+  const known = SYSTEM_SHORTCUTS[c]
+  if (known) return { message: `${label} is used by Windows for ${known.what}.`, blocking: known.blocking }
+  return null
+}
+
+function keyFromEvent(event: KeyboardEvent): string | null {
+  const code = event.code
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase()
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5)
+  if (/^Numpad[0-9]$/.test(code)) return code.slice(6)
+  if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code.toLowerCase()
+  const map: Record<string, string> = {
+    Space: 'space', Tab: 'tab', Enter: 'return', Backspace: 'backspace', Delete: 'delete', Insert: 'insert',
+    Home: 'home', End: 'end', PageUp: 'pageup', PageDown: 'pagedown', Escape: 'esc', ArrowUp: 'up',
+    ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Pause: 'pause', PrintScreen: 'print',
+    Comma: 'comma', Period: 'period', Slash: 'slash', Semicolon: 'semicolon', Quote: 'quote',
+    BracketLeft: 'bracketleft', BracketRight: 'bracketright', Backslash: 'backslash', Minus: 'minus',
+    Equal: 'equal', Backquote: 'backquote',
+  }
+  return map[code] ?? null
+}
+
+/** Shows a shortcut and records a new one: press Change, then the keys.
+ *  Esc cancels; a shortcut Windows or Freefall already uses is refused
+ *  with the reason. Clearable shortcuts can be removed (open, stop). */
+function ShortcutRecorder({
+  id,
+  label,
+  value,
+  others,
+  clearable,
+  onChange,
+}: {
+  id: string
+  label: string
+  value: string | null
+  others: (string | null | undefined)[]
+  clearable: boolean
+  onChange: (combo: string | null) => void
+}) {
+  const [recording, setRecording] = useState(false)
+  const [problem, setProblem] = useState<{ message: string; blocking: boolean } | null>(null)
+  useEffect(() => {
+    if (!recording) return
+    const onKey = (event: KeyboardEvent) => {
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.key === 'Escape' && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey) {
+        setRecording(false)
+        return
+      }
+      if (['Shift', 'Control', 'Alt', 'Meta', 'OS'].includes(event.key)) return
+      const key = keyFromEvent(event)
+      if (!key) return
+      const mods = [
+        event.metaKey ? 'win' : null,
+        event.ctrlKey ? 'ctrl' : null,
+        event.altKey ? 'alt' : null,
+        event.shiftKey ? 'shift' : null,
+      ].filter(Boolean)
+      const combo = [...mods, key].join('+')
+      const conflict = shortcutConflict(combo, others)
+      setProblem(conflict)
+      if (!(conflict?.blocking ?? false)) onChange(combo)
+      setRecording(false)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [recording, others, onChange])
+  const current = problem ?? (value ? shortcutConflict(value, others) : null)
+  const blocking = current?.blocking ?? false
+  return (
+    <div className="flex flex-col gap-1" id={id}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[12.5px] text-(--ink)">{label}</span>
+        <div className="flex items-center gap-1.5">
+          <kbd
+            aria-live="polite"
+            className="flex h-[28px] min-w-[56px] items-center justify-center rounded-lg border border-black/10 bg-white/55 px-2.5 font-sans text-[12px] font-semibold text-(--ink) dark:border-white/15 dark:bg-white/10"
+          >
+            {recording ? 'Press keys…' : shortcutLabel(value)}
+          </kbd>
+          <GlassButton
+            size="sm"
+            onClick={() => {
+              if (recording) {
+                setRecording(false)
+              } else {
+                setProblem(null)
+                setRecording(true)
+              }
+            }}
+            aria-label={`${recording ? 'Cancel recording for' : 'Change'} ${label}`}
+          >
+            {recording ? 'Cancel' : 'Change'}
+          </GlassButton>
+          {clearable && value && !recording ? (
+            <GlassButton
+              size="sm"
+              onClick={() => {
+                setProblem(null)
+                onChange(null)
+              }}
+              aria-label={`Remove ${label} shortcut`}
+            >
+              Remove
+            </GlassButton>
+          ) : null}
+        </div>
+      </div>
+      {current ? (
+        <span
+          role="alert"
+          className={`text-right text-[11.5px] leading-4 ${blocking ? 'text-[#E3365A] dark:text-[#FF5577]' : 'text-[#B26A00] dark:text-[#FFBB55]'}`}
+        >
+          {current.message}
+        </span>
+      ) : null}
+      <span className="sr-only" aria-label={`${label} shortcut: ${shortcutWords(value)}`} />
+    </div>
+  )
+}
+
+// ------------------------------------------------------- history and steps
+
+function stepTotalMs(s: StepInfo): number {
+  return [s.see, s.send, s.think, s.act, s.app, s.check]
+    .map((v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0))
+    .reduce((a, b) => a + b, 0)
+}
+
+function formatSeconds(ms: number): string {
+  return `${(ms / 1000).toFixed(1)} s`
+}
+
+function formatClock(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+
+function agoLabel(ms: number): string {
+  const secs = Math.max(1, Math.floor((Date.now() - ms) / 1000))
+  if (secs < 3600) return `${Math.max(1, Math.floor(secs / 60))} m`
+  if (secs < 86400) return `${Math.floor(secs / 3600)} h`
+  return new Date(ms).toLocaleDateString(undefined, { weekday: 'short' })
+}
+
+function taskDurationMs(t: TaskInfo): number {
+  return Math.max(0, (t.ended ?? Date.now()) - t.started)
+}
+
+function TaskGlyph({ state, landed }: { state?: string; landed?: boolean }) {
+  const ok = state === 'done' || landed === true
+  const active = state === 'active'
+  return (
+    <span
+      aria-hidden
+      className={`grid size-[18px] shrink-0 place-items-center rounded-full border text-[10px] font-bold ${
+        ok
+          ? 'border-[#16A36A]/50 bg-[#16A36A]/15 text-[#0E7A50] dark:text-[#5CE0A8]'
+          : active
+            ? 'border-[#FF6233]/50 bg-[#FF6233]/15 text-[#FF6233]'
+            : 'border-[#E3365A]/40 bg-[#E3365A]/10 text-[#E3365A] dark:text-[#FF5577]'
+      }`}
+    >
+      {ok ? '✓' : active ? '●' : '×'}
+    </span>
+  )
+}
+
+/** The active task's completed steps, with each step's clocks, and Stop. */
+function NowSection({ status }: { status?: Status }) {
+  const steps = status?.steps ?? []
+  if (status?.phase !== 'running' && steps.length === 0) return null
+  return (
+    <section aria-label="Active steps" className="mb-3">
+      <div className="mb-1.5 flex items-center justify-between">
+        <h2 className="text-[12px] font-semibold tracking-[0.06em] text-(--ink-2) uppercase">Now</h2>
+        <div className="flex items-center gap-2">
+          <span className="max-w-[240px] truncate text-[12px] font-semibold text-(--ink)">
+            {status?.task || 'Working'}
+          </span>
+          <button
+            type="button"
+            onClick={() => post({ type: 'stop' })}
+            aria-label="Stop task"
+            className="h-[24px] rounded-full border border-black/15 bg-white/55 px-2.5 text-[11.5px] font-semibold text-(--ink) outline-none hover:bg-white/80 focus-visible:ring-2 focus-visible:ring-[#3291FF] dark:border-white/20 dark:bg-white/10"
+          >
+            ■ Stop
+          </button>
+        </div>
+      </div>
+      {steps.length === 0 ? (
+        <p className="text-[12px] text-(--ink-3)">No steps yet.</p>
+      ) : (
+        <ol className="flex flex-col" aria-label="Active steps list">
+          {steps.map((s) => (
+            <li
+              key={s.id}
+              className="flex h-[26px] items-center gap-2"
+              aria-label={`${s.status} step, ${s.text}, ${formatSeconds(stepTotalMs(s))}`}
+            >
+              <TaskGlyph state={s.ok === false ? 'failed' : 'done'} />
+              <span className="min-w-0 flex-1 truncate text-[12.5px] text-(--ink)">{s.text || s.line}</span>
+              {stepTotalMs(s) > 0 ? (
+                <span className="text-[11.5px] text-(--ink-3)">{formatSeconds(stepTotalMs(s))}</span>
+              ) : null}
+            </li>
+          ))}
+        </ol>
+      )}
+      <div className="mt-2 h-px bg-black/10 dark:bg-white/10" />
+    </section>
+  )
+}
+
+/** The latest finished tasks (at most 3) with See all. */
+function RecentSection({ status }: { status?: Status }) {
+  const recent = status?.recent ?? []
+  return (
+    <section aria-label="Recent tasks" className="mt-3">
+      <div className="mb-1 flex items-center justify-between">
+        <h2 className="text-[12px] font-semibold tracking-[0.06em] text-(--ink-2) uppercase">Recent</h2>
+        <button
+          type="button"
+          onClick={() => post({ type: 'history' })}
+          aria-label="See all tasks in History"
+          className="rounded px-1 text-[11.5px] font-semibold text-[#FF6233] outline-none hover:underline focus-visible:ring-2 focus-visible:ring-[#3291FF]"
+        >
+          See all
+        </button>
+      </div>
+      {recent.length === 0 ? (
+        <p className="h-[26px] text-[12px] leading-[26px] text-(--ink-2)">Nothing yet. Ask for something above.</p>
+      ) : (
+        <ul aria-label="Recent task list">
+          {recent.map((t) => (
+            <li
+              key={t.id}
+              className="flex h-[26px] items-center gap-2"
+              aria-label={`${t.state === 'done' ? 'Done' : 'Stopped'}: ${t.title}, ${formatSeconds(taskDurationMs(t))}, ${agoLabel(t.started)} ago`}
+            >
+              <TaskGlyph landed={t.state === 'done'} />
+              <span className="min-w-0 flex-1 truncate text-[12px] text-(--ink)">{t.title}</span>
+              <span className="text-[11.5px] text-(--ink-3)">{formatClock(taskDurationMs(t))}</span>
+              <span className="w-[34px] text-right text-[11px] text-(--ink-3)">{agoLabel(t.started)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+/** What the active task and Recent panels hold, inside the status summary
+ *  panel where the page can scroll them. */
+function TaskPanels({ status }: { status?: Status }) {
+  return (
+    <div className="mt-3">
+      <NowSection status={status} />
+      <RecentSection status={status} />
+    </div>
+  )
+}
+
+function Onboarding({
+  firstRun,
+  info,
+  initialMemory,
+  initialNotes,
+  initialOpenNote,
+  initialShortcutNote,
+}: {
+  firstRun: string
+  info?: OnboardingInfo
+  initialMemory?: MemoryInfo
+  initialNotes?: NotesAnswer
+  initialOpenNote?: string | null
+  initialShortcutNote?: string | null
+}) {
   const [page, setPage] = useState(0)
   const [provider, setProvider] = useState(info?.provider ?? 'OpenRouter')
   const [model, setModel] = useState(info?.model ?? '')
@@ -445,6 +922,11 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
   const [stt, setStt] = useState(info?.stt ?? '')
   const [voice, setVoice] = useState(info?.voice ?? false)
   const [talkKey, setTalkKey] = useState(info?.talk_key ?? 'ctrl+space')
+  const [openKey, setOpenKey] = useState<string | null>(
+    info && info.open_key !== undefined ? info.open_key : 'win+shift+space',
+  )
+  const [stopKey, setStopKey] = useState<string | null>(info?.stop_key ?? null)
+  const [memory, setMemory] = useState(info?.memory ?? true)
   const [microphone, setMicrophone] = useState(info?.microphone ?? '')
   const [voiceEngine, setVoiceEngine] = useState(info?.voice_engine ?? 'system')
   const [voiceName, setVoiceName] = useState(info?.voice_name ?? '')
@@ -472,6 +954,18 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
   const [keyNote, setKeyNote] = useState('')
   const [replacingKey, setReplacingKey] = useState(false)
   const [manualOpen, setManualOpen] = useState(false)
+  const [memoryTasks, setMemoryTasks] = useState<string[]>(initialMemory?.tasks ?? [])
+  const [memoryPreferences, setMemoryPreferences] = useState<string[]>(initialMemory?.preferences ?? [])
+  const [notes, setNotes] = useState<NotesAnswer>(
+    initialNotes ?? { ok: true, error: null, app: null, apps: {}, enabled: true },
+  )
+  const [notesWorking, setNotesWorking] = useState(false)
+  const [noteApp, setNoteApp] = useState('')
+  const [noteText, setNoteText] = useState('')
+  const [removeNotesApp, setRemoveNotesApp] = useState<string | null>(null)
+  const pendingNoteAdd = useRef(false)
+  const [openNote, setOpenNote] = useState<string | null>(initialOpenNote ?? null)
+  const [shortcutNote, setShortcutNote] = useState<string | null>(initialShortcutNote ?? null)
   const [error, setError] = useState('')
   const reduce = useReducedMotion()
 
@@ -502,11 +996,14 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
     setPointerSpeed(info.pointer_speed ?? 'normal')
     setDrawings(info.drawings ?? true)
     setDrawingsVisible(info.drawings_visible ?? true)
+    setOpenKey(info.open_key === undefined ? 'win+shift+space' : info.open_key)
+    setStopKey(info.stop_key ?? null)
+    setMemory(info.memory ?? true)
     setAccepted(info.accepted)
     setKeysSaved(info.keysSaved)
   }, [info])
 
-  const checkKey = `${provider}|${model}|${decider}|${stt}|${voice ? 1 : 0}|${talkKey}|${microphone}|${voiceEngine}|${voiceName}|${liveProvider}|${display}|${privateApp}|${mode}|${drive ? 1 : 0}|${confirm ? 1 : 0}|${countdown}|${pointerSpeed}|${drawings ? 1 : 0}|${drawingsVisible ? 1 : 0}`
+  const checkKey = `${provider}|${model}|${decider}|${stt}|${voice ? 1 : 0}|${talkKey}|${openKey ?? ''}|${stopKey ?? ''}|${memory ? 1 : 0}|${microphone}|${voiceEngine}|${voiceName}|${liveProvider}|${display}|${privateApp}|${mode}|${drive ? 1 : 0}|${confirm ? 1 : 0}|${countdown}|${pointerSpeed}|${drawings ? 1 : 0}|${drawingsVisible ? 1 : 0}`
   const checkKeyRef = useRef(checkKey)
   checkKeyRef.current = checkKey
 
@@ -526,6 +1023,9 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
           stt,
           voice,
           talk_key: talkKey,
+          open_key: openKey,
+          stop_key: stopKey,
+          memory,
           microphone,
           voice_engine: voiceEngine,
           voice_name: voiceName,
@@ -580,6 +1080,22 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
         setStt(message.speechInstalled)
         setTick((n) => n + 1)
       }
+      if (message.memory) {
+        setMemoryTasks(message.memory.tasks)
+        setMemoryPreferences(message.memory.preferences)
+      }
+      if (message.openNote !== undefined) setOpenNote(message.openNote)
+      if (message.shortcutNote !== undefined) setShortcutNote(message.shortcutNote)
+      if (message.notes) {
+        setNotes(message.notes)
+        setNotesWorking(false)
+        if (pendingNoteAdd.current && message.notes.ok) {
+          setNoteText('')
+          pendingNoteAdd.current = false
+        } else if (!message.notes.ok) {
+          pendingNoteAdd.current = false
+        }
+      }
     }
     listeners.add(onMessage)
     return () => {
@@ -590,6 +1106,15 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
   // Read what speech models are on disk each time the Voice page opens.
   useEffect(() => {
     if (page === 3 && info) post({ type: 'speech', action: 'status' })
+  }, [page, info])
+
+  // The per-app notes and the memory entries are read when the setup page
+  // that shows them opens; the brain's notes command runs in the background.
+  useEffect(() => {
+    if (page === 1 && info) {
+      post({ type: 'notes', action: 'list' })
+      post({ type: 'memory', action: 'refresh' })
+    }
   }, [page, info])
 
   const disclosure = checks?.disclosure
@@ -689,6 +1214,9 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
       stt,
       voice,
       talk_key: talkKey,
+      open_key: openKey,
+      stop_key: stopKey,
+      memory,
       microphone,
       voice_engine: voiceEngine,
       voice_name: voiceName,
@@ -754,7 +1282,7 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
   ]
 
   const talkKeys = info?.talk_keys?.length ? info.talk_keys : DEFAULT_TALK_KEYS
-  const talkKeyLabel = talkKeys.find((k) => k.id === talkKey)?.label ?? 'Ctrl+Space'
+  const talkKeyLabel = shortcutLabel(talkKey)
   const microphones = info?.microphones ?? []
   const voices = info?.voices ?? []
   const cloudVoices = info?.cloud_voices?.length ? info.cloud_voices : DEFAULT_CLOUD_VOICES
@@ -762,6 +1290,26 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
   const liveProviders = info?.live_providers?.length ? info.live_providers : DEFAULT_LIVE_PROVIDERS
   const isLocalStt = stt === 'whisper-local' || speechModels.some((m) => m.id === stt)
   const cloudSpeech = !isLocalStt
+  const noteApps = Array.from(
+    new Set(
+      (info?.apps ?? [])
+        .map((a) => a.trim())
+        .filter((a) => a && a.toLowerCase().replace(/\.exe$/, '') !== 'freefall-tray'),
+    ),
+  ).sort((a, b) => a.localeCompare(b))
+  const noteAppNames = Object.keys(notes.apps).sort((a, b) => a.localeCompare(b))
+  const memoryEmpty = memoryTasks.length === 0 && memoryPreferences.length === 0
+  const addNote = () => {
+    if (notesWorking || !noteApp || !noteText.trim()) return
+    pendingNoteAdd.current = true
+    setNotesWorking(true)
+    post({ type: 'notes', action: 'add', app: noteApp, note: noteText })
+  }
+  const removeNoteApp = (app: string) => {
+    if (notesWorking) return
+    setNotesWorking(true)
+    post({ type: 'notes', action: 'remove', app })
+  }
   const removeSpeechModel = (id: string) => {
     if (stt === id) setStt('')
     post({ type: 'speech', action: 'remove', model: id })
@@ -1227,6 +1775,176 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
               <p className="text-[11.5px] leading-4 text-(--ink-3)">
                 Private mode sends only the windows of one app you pick.
               </p>
+
+              <div className="flex flex-col gap-1.5">
+                <h2 className="text-[14px] font-semibold text-(--ink)">Memory</h2>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={memory}
+                  aria-label="Remember my recent tasks and preferences"
+                  onClick={() => setMemory((on) => !on)}
+                  className="flex items-center justify-between rounded-xl border border-black/10 bg-white/50 px-3 py-2.5 text-left dark:border-white/10 dark:bg-white/5"
+                >
+                  <span className="flex flex-col">
+                    <span className="text-[13px] font-semibold text-(--ink)">
+                      Remember my recent tasks and preferences: {memory ? 'On' : 'Off'}
+                    </span>
+                    <span className="text-[11.5px] leading-4 text-(--ink-2)">
+                      Kept only on this PC in ~/.freefall (readable by you alone). A short summary goes to the model
+                      you picked with each request, so it plans with your context.
+                    </span>
+                  </span>
+                  <span
+                    aria-hidden
+                    className={`relative ml-2 h-[22px] w-[38px] shrink-0 rounded-full transition-colors ${
+                      memory ? 'bg-[#FF6233]' : 'bg-black/20 dark:bg-white/20'
+                    }`}
+                  >
+                    <motion.span
+                      animate={{ x: memory ? 16 : 0 }}
+                      transition={reduce ? { duration: 0 } : KNOB}
+                      className="absolute top-[2px] left-[2px] size-[18px] rounded-full bg-white"
+                    />
+                  </span>
+                </button>
+                {memoryEmpty ? (
+                  <p className="text-[12px] text-(--ink-3)">Nothing remembered yet.</p>
+                ) : (
+                  <ul className="flex flex-col gap-1" aria-label="Remembered tasks and preferences">
+                    {memoryPreferences.map((line, i) => (
+                      <li key={`p-${i}`} className="flex items-start gap-2 text-[12px] leading-4">
+                        <span className="w-[70px] shrink-0 font-semibold text-(--ink-2)">Preference</span>
+                        <span className="min-w-0 flex-1 break-words text-(--ink)">{line}</span>
+                      </li>
+                    ))}
+                    {memoryTasks.map((line, i) => (
+                      <li key={`t-${i}`} className="flex items-start gap-2 text-[12px] leading-4">
+                        <span className="w-[70px] shrink-0 font-semibold text-(--ink-2)">Task</span>
+                        <span className="min-w-0 flex-1 truncate text-(--ink)">{line}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="flex items-center gap-2">
+                  <GlassButton
+                    size="sm"
+                    disabled={memoryEmpty}
+                    onClick={() => post({ type: 'memory', action: 'clear' })}
+                  >
+                    Clear memory
+                  </GlassButton>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <h2 className="text-[14px] font-semibold text-(--ink)">Notes for one app</h2>
+                <p className="text-[12px] leading-4 text-(--ink-2)">
+                  Instructions the model follows in one app only, such as how to sign emails in your mail app. An app&apos;s
+                  notes are sent only with requests while that app is the one Freefall works in or the one in front, never
+                  for other apps. They never turn confirmations off.
+                </p>
+                {!notes.enabled ? (
+                  <p className="text-[12px] leading-4 text-(--ink-3)">
+                    Notes are off in the brain&apos;s config (app_notes = false), so none are sent.
+                  </p>
+                ) : null}
+                {noteAppNames.length === 0 ? (
+                  <p className="text-[12px] text-(--ink-3)">No app notes yet.</p>
+                ) : (
+                  <ul className="flex flex-col" aria-label="Per-app notes">
+                    {noteAppNames.map((app) => (
+                      <li
+                        key={app}
+                        className="flex items-start gap-2 border-b border-black/10 py-2 last:border-b-0 dark:border-white/10"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[12.5px] font-semibold text-(--ink)">{app}</div>
+                          {(notes.apps[app] ?? []).map((line, i) => (
+                            <div key={i} className="text-[12px] leading-4 text-(--ink-2)">
+                              {line}
+                            </div>
+                          ))}
+                        </div>
+                        <GlassButton
+                          size="sm"
+                          disabled={notesWorking}
+                          aria-label={`Remove all notes for ${app}`}
+                          onClick={() => setRemoveNotesApp(app)}
+                        >
+                          Remove
+                        </GlassButton>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {removeNotesApp ? (
+                  <div
+                    role="alertdialog"
+                    aria-label={`Remove all notes for ${removeNotesApp}`}
+                    className="rounded-xl border border-[#E3365A]/35 bg-[#E3365A]/10 px-3 py-2.5"
+                  >
+                    <div className="text-[12.5px] font-semibold text-(--ink)">
+                      Remove all notes for {removeNotesApp}?
+                    </div>
+                    <div className="text-[11.5px] leading-4 text-(--ink-2)">
+                      Every note for this app is deleted. This cannot be undone.
+                    </div>
+                    <div className="mt-2 flex items-center gap-2">
+                      <GlassButton
+                        size="sm"
+                        disabled={notesWorking}
+                        onClick={() => {
+                          const app = removeNotesApp
+                          setRemoveNotesApp(null)
+                          removeNoteApp(app)
+                        }}
+                      >
+                        Remove all notes
+                      </GlassButton>
+                      <GlassButton size="sm" onClick={() => setRemoveNotesApp(null)}>
+                        Cancel
+                      </GlassButton>
+                    </div>
+                  </div>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="App for the note"
+                    value={noteApp}
+                    onChange={(event) => setNoteApp(event.target.value)}
+                    className="h-[32px] max-w-[180px] rounded-xl border border-black/10 bg-white/60 px-2.5 text-[12.5px] text-(--ink) outline-none focus-visible:ring-2 focus-visible:ring-[#3291FF] dark:border-white/15 dark:bg-white/10"
+                  >
+                    <option value="">Choose a running app</option>
+                    {noteApps.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                  <GlassInput
+                    size="md"
+                    value={noteText}
+                    onValueChange={(next) => setNoteText(next)}
+                    placeholder="One line, up to 200 characters"
+                    aria-label="Note for the app"
+                    autoComplete="off"
+                    className="min-w-[200px] flex-1"
+                  />
+                  <GlassButton
+                    size="md"
+                    disabled={notesWorking || !noteApp || !noteText.trim()}
+                    onClick={addNote}
+                  >
+                    Add note
+                  </GlassButton>
+                </div>
+                {notes.error ? (
+                  <p role="alert" className="text-[12px] leading-4 text-[#E3365A] dark:text-[#FF5577]">
+                    {notes.error}
+                  </p>
+                ) : null}
+              </div>
             </div>
           ) : null}
 
@@ -1266,16 +1984,75 @@ function Onboarding({ firstRun, info }: { firstRun: string; info?: OnboardingInf
             <div className="flex flex-col gap-3">
               <div className="flex flex-col gap-1.5">
                 <h2 className="text-[14px] font-semibold text-(--ink)">Hold to talk</h2>
-                <div className="flex flex-wrap gap-1.5">
+                <p className="text-[11.5px] leading-4 text-(--ink-3)">
+                  Hold {talkKeyLabel} in any app to talk. Releasing sends the pointer for spoken instant commands; Esc
+                  stops spoken replies and clears drawings. Typed Ask stays available alongside it.
+                </p>
+                <ShortcutRecorder
+                  id="talk-shortcut"
+                  label="Push to talk (hold)"
+                  value={talkKey}
+                  others={[openKey, stopKey]}
+                  clearable={false}
+                  onChange={(combo) => {
+                    if (combo) setTalkKey(combo)
+                    setError('')
+                  }}
+                />
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Talk shortcut quick picks">
                   {talkKeys.map((k) => (
                     <button key={k.id} type="button" onClick={() => setTalkKey(k.id)} className={pillClass(talkKey === k.id)}>
                       {k.label}
                     </button>
                   ))}
                 </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <h2 className="text-[14px] font-semibold text-(--ink)">Shortcuts</h2>
+                <ShortcutRecorder
+                  id="open-shortcut"
+                  label="Open the command box"
+                  value={openKey}
+                  others={[talkKey, stopKey]}
+                  clearable
+                  onChange={(combo) => {
+                    setOpenKey(combo)
+                    setOpenNote(null)
+                    setError('')
+                  }}
+                />
+                {openNote ? (
+                  <p role="alert" className="text-[11.5px] leading-4 text-[#E3365A] dark:text-[#FF5577]">
+                    {openNote}
+                  </p>
+                ) : null}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12.5px] text-(--ink)">Stop everything</span>
+                  <kbd className="flex h-[28px] items-center rounded-lg border border-black/10 bg-white/55 px-2.5 font-sans text-[12px] font-semibold text-(--ink) dark:border-white/15 dark:bg-white/10">
+                    Esc Esc
+                  </kbd>
+                </div>
+                <ShortcutRecorder
+                  id="stop-shortcut"
+                  label="Also stop with"
+                  value={stopKey}
+                  others={[talkKey, openKey]}
+                  clearable
+                  onChange={(combo) => {
+                    setStopKey(combo)
+                    setShortcutNote(null)
+                    setError('')
+                  }}
+                />
+                {shortcutNote ? (
+                  <p role="alert" className="text-[11.5px] leading-4 text-[#E3365A] dark:text-[#FF5577]">
+                    {shortcutNote}
+                  </p>
+                ) : null}
                 <p className="text-[11.5px] leading-4 text-(--ink-3)">
-                  Hold {talkKeyLabel} in any app to talk. Releasing sends the pointer for spoken instant commands; Esc
-                  stops spoken replies and clears drawings. Typed Ask stays available alongside it.
+                  Esc twice always stops everything and cannot be changed. Shortcuts Windows already uses (copy, app
+                  switching and others) are refused. Open and stop work from any app.
                 </p>
               </div>
 
@@ -1723,7 +2500,7 @@ function Ask({ status }: { status?: Status }) {
         >
           {status?.voice_note ?? ''}
         </div>
-        <Summary status={status} className="mx-10 mt-3 flex-1" />
+        <SummaryWithTasks status={status} className="mx-10 mt-3 flex-1" />
         <footer className="flex h-[72px] shrink-0 items-center justify-between px-10 pb-8">
           <span className="text-[12px] leading-4 text-(--ink-3)">
             {status?.voice_stays_local
@@ -1734,9 +2511,14 @@ function Ask({ status }: { status?: Status }) {
                   ? 'Listening… release to send'
                   : `Hold ${status?.talk_key ?? 'Ctrl+Space'} to talk · Esc closes · Enter asks`}
           </span>
-          <GlassButton size="md" className="w-[96px]" onClick={() => post({ type: 'close' })}>
-            Close
-          </GlassButton>
+          <div className="flex items-center gap-2">
+            <GlassButton size="md" className="w-[96px]" onClick={() => post({ type: 'history' })}>
+              History
+            </GlassButton>
+            <GlassButton size="md" className="w-[96px]" onClick={() => post({ type: 'close' })}>
+              Close
+            </GlassButton>
+          </div>
         </footer>
       </div>
     </Stage>
@@ -1759,9 +2541,319 @@ function StatusWindow({ status }: { status?: Status }) {
         <Header status={status} />
         <ConfirmBar confirm={status?.confirm} />
         <LiveToggle status={status} />
-        <Summary status={status} className="mx-10 mt-4 mb-6 flex-1" />
+        <SummaryWithTasks status={status} className="mx-10 mt-4 mb-6 flex-1" />
         <footer className="flex h-[72px] shrink-0 items-center justify-between px-10 pb-8">
           <span className="text-[12px] leading-4 text-(--ink-3)">Esc closes</span>
+          <div className="flex items-center gap-2">
+            <GlassButton size="md" className="w-[96px]" onClick={() => post({ type: 'history' })}>
+              History
+            </GlassButton>
+            <GlassButton size="md" className="w-[96px]" onClick={() => post({ type: 'close' })}>
+              Close
+            </GlassButton>
+          </div>
+        </footer>
+      </div>
+    </Stage>
+  )
+}
+
+const CLOCK_NAMES = ['See', 'Send', 'Think', 'Act', 'App', 'Check']
+const CLOCK_COLORS = ['#97A0B4', '#6C7385', '#16A36A', '#7BD8A8', '#3291FF', '#8FC4FF']
+
+function filterTasks(tasks: TaskInfo[], query: string): TaskInfo[] {
+  const q = query.trim().toLowerCase()
+  return q ? tasks.filter((t) => t.title.toLowerCase().includes(q)) : tasks
+}
+
+function detailTask(tasks: TaskInfo[], query: string, selection: string | null): TaskInfo | undefined {
+  const visible = filterTasks(tasks, query)
+  return (
+    visible.find((t) => t.id === selection) ??
+    visible.find((t) => t.state !== 'active') ??
+    visible[0]
+  )
+}
+
+function dayBucket(ms: number): string {
+  const d = new Date(ms)
+  const today = new Date()
+  const start = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const diff = Math.round((start(today) - start(d)) / 86400000)
+  if (diff === 0) return 'Today'
+  if (diff === 1) return 'Yesterday'
+  return 'Earlier'
+}
+
+function TaskHistoryRow({
+  task,
+  selected,
+  onSelect,
+}: {
+  task: TaskInfo
+  selected: boolean
+  onSelect: () => void
+}) {
+  const ok = task.state === 'done'
+  const active = task.state === 'active'
+  return (
+    <div
+      id={`task-${task.id}`}
+      role="option"
+      aria-selected={selected}
+      aria-label={`${active ? 'Active' : ok ? 'Done' : 'Stopped'}: ${task.title}, ${new Date(task.started).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, ${formatClock(taskDurationMs(task))}`}
+      onClick={onSelect}
+      className={`flex h-[38px] cursor-pointer items-center gap-2 rounded-lg px-2 outline-none ${
+        selected ? 'bg-[#FF6233]/15 ring-1 ring-[#FF6233]/45' : 'hover:bg-white/40 dark:hover:bg-white/10'
+      }`}
+    >
+      <TaskGlyph state={task.state} />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[12.5px] font-semibold text-(--ink)">{task.title}</div>
+        <div className="text-[10.5px] text-(--ink-3)">
+          {new Date(task.started).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+        </div>
+      </div>
+      <span className="text-[11px] text-(--ink-3)">{formatClock(taskDurationMs(task))}</span>
+    </div>
+  )
+}
+
+function HistoryActionRow({ n, step, scale }: { n: number; step: StepInfo; scale: number }) {
+  const values = [step.see, step.send, step.think, step.act, step.app, step.check].map((v) =>
+    typeof v === 'number' && Number.isFinite(v) ? v : 0,
+  )
+  const total = stepTotalMs(step)
+  const width = 180
+  const tooltip = CLOCK_NAMES.map((name, i) => `${name} ${Math.round(values[i])} ms`).join('  ')
+  const ok = step.ok !== false
+  return (
+    <div
+      className="flex items-center gap-2 py-1.5"
+      role="listitem"
+      aria-label={`Action ${n}, ${step.text}, ${formatSeconds(total)}: think ${Math.round(values[2])} milliseconds, act ${Math.round(values[3])}`}
+    >
+      <span className="w-[16px] shrink-0 text-[11px] text-(--ink-3)">{n}</span>
+      <div className="min-w-0 w-[150px] shrink-0">
+        <div className="truncate font-mono text-[11px] text-(--ink)">{step.line}</div>
+        <div className="truncate text-[10.5px] text-(--ink-3)">{step.text}</div>
+      </div>
+      <span
+        aria-hidden
+        className={`w-[12px] shrink-0 text-center text-[10px] font-bold ${ok ? 'text-[#0E7A50] dark:text-[#5CE0A8]' : 'text-[#E3365A] dark:text-[#FF5577]'}`}
+      >
+        {ok ? '✓' : '×'}
+      </span>
+      <div
+        title={tooltip}
+        className="flex h-[10px] items-center gap-[1px] overflow-hidden rounded"
+        style={{ width }}
+      >
+        {values.map((v, i) => {
+          const w = Math.max(0, Math.min(1, v / scale)) * width
+          if (w <= 0) return null
+          if (i === 3 && typeof step.waitedMs === 'number' && step.waitedMs > 0) {
+            const ww = Math.min(w, (step.waitedMs / scale) * width)
+            return (
+              <span key={i} className="flex h-full shrink-0" style={{ width: w }}>
+                <span
+                  className="h-full rounded-l"
+                  style={{
+                    width: Math.max(1, w - ww),
+                    background: CLOCK_COLORS[i],
+                  }}
+                />
+                <span
+                  className="h-full rounded-r"
+                  style={{
+                    width: ww,
+                    background:
+                      'repeating-linear-gradient(135deg, rgba(255,187,46,0.35) 0 2px, #FFBB2E 2px 3.4px)',
+                  }}
+                />
+              </span>
+            )
+          }
+          return (
+            <span
+              key={i}
+              className="h-full shrink-0 rounded-[2px]"
+              style={{ width: Math.max(1.5, w), background: CLOCK_COLORS[i] }}
+            />
+          )
+        })}
+      </div>
+      <span className="ml-auto w-[58px] shrink-0 text-right font-mono text-[11.5px] font-semibold text-(--ink)">
+        {formatSeconds(total)}
+      </span>
+    </div>
+  )
+}
+
+/** History: tasks by day, each action with its six clocks (See, Send,
+ *  Think, Act, App, Check), Replay in Dry-run and Copy log. */
+function HistoryWindow({ history }: { history: TaskInfo[] }) {
+  const [query, setQuery] = useState('')
+  const [selection, setSelection] = useState<string | null>(null)
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const visible = filterTasks(history, query)
+  const detail = detailTask(history, query, selection)
+  const selectedId = detail?.id ?? null
+  const groups: [string, TaskInfo[]][] = ['Today', 'Yesterday', 'Earlier']
+    .map((bucket) => [bucket, visible.filter((t) => dayBucket(t.started) === bucket)] as [string, TaskInfo[]])
+    .filter(([, items]) => items.length > 0)
+  const waited = detail ? (detail.steps ?? []).reduce((sum, s) => sum + (s.waitedMs ?? 0), 0) : 0
+  const maxTotal = detail ? Math.max(1, ...(detail.steps ?? []).map(stepTotalMs)) : 1
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        post({ type: 'close' })
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  const onListKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (visible.length === 0) return
+    const index = Math.max(0, visible.findIndex((t) => t.id === selectedId))
+    let next = index
+    if (event.key === 'ArrowDown') next = Math.min(visible.length - 1, index + 1)
+    else if (event.key === 'ArrowUp') next = Math.max(0, index - 1)
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = visible.length - 1
+    else return
+    event.preventDefault()
+    setSelection(visible[next].id)
+  }
+  const copyLog = () => {
+    if (!detail) return
+    const log = (detail.steps ?? [])
+      .map((s) => `${s.line}\t${formatSeconds(stepTotalMs(s))}`)
+      .join('\n')
+    post({ type: 'copyLog', text: log })
+  }
+  const started = detail ? new Date(detail.started) : null
+  const dayLabel = detail
+    ? dayBucket(detail.started) === 'Earlier'
+      ? started!.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+      : dayBucket(detail.started)
+    : ''
+  return (
+    <Stage height={520}>
+      <Scene tone={tone} />
+      <GlassStyles />
+      <div className="relative z-10 flex h-full w-full flex-col">
+        <header className="flex h-[64px] shrink-0 items-center gap-2.5 px-6" {...drag(post)}>
+          <Droplet size={28} />
+          <span className="text-[18px] leading-none font-semibold text-(--ink)">History</span>
+        </header>
+        <div className="flex min-h-0 flex-1 gap-3 px-5">
+          <aside className={`${PANEL} flex w-[250px] shrink-0 flex-col p-3`} aria-label="Task list">
+            <GlassInput
+              size="md"
+              value={query}
+              onValueChange={(next) => setQuery(next)}
+              placeholder="Search tasks"
+              aria-label="Search tasks"
+              autoComplete="off"
+              spellCheck={false}
+              className="mb-2 w-full"
+            />
+            <div
+              ref={listRef}
+              role="listbox"
+              tabIndex={0}
+              aria-label="Tasks"
+              aria-activedescendant={selectedId ? `task-${selectedId}` : undefined}
+              onKeyDown={onListKey}
+              className="min-h-0 flex-1 overflow-y-auto rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[#3291FF]"
+            >
+              {groups.length === 0 ? (
+                <p className="px-2 py-3 text-[12px] leading-4 text-(--ink-2)">
+                  {query.trim() ? 'No tasks match your search' : 'No tasks yet'}
+                </p>
+              ) : (
+                groups.map(([bucket, items]) => (
+                  <div key={bucket} role="group" aria-label={bucket}>
+                    <div className="px-2 pt-2 pb-1 text-[10.5px] font-semibold tracking-[0.08em] text-(--ink-3) uppercase">
+                      {bucket}
+                    </div>
+                    {items.map((t) => (
+                      <TaskHistoryRow
+                        key={t.id}
+                        task={t}
+                        selected={t.id === selectedId}
+                        onSelect={() => setSelection(t.id)}
+                      />
+                    ))}
+                  </div>
+                ))
+              )}
+            </div>
+          </aside>
+          <section
+            className={`${PANEL} min-w-0 flex-1 overflow-y-auto px-5 py-4`}
+            aria-label="Task details"
+          >
+            {detail ? (
+              <div className="flex flex-col gap-3">
+                <div>
+                  <h1 className="text-[17px] leading-6 font-semibold text-(--ink)">{detail.title}</h1>
+                  <p className="text-[11.5px] leading-4 text-(--ink-2)">
+                    {`${dayLabel} ${started!.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${detail.mode} · ${(detail.steps ?? []).length} actions · ${formatSeconds(taskDurationMs(detail))}${waited > 0 ? `, ${formatSeconds(waited)} of it waiting for you` : ''}`}
+                  </p>
+                </div>
+                {(detail.notes ?? []).length > 0 ? (
+                  <p className="rounded-xl bg-black/5 px-3 py-2.5 text-[12px] leading-4 text-(--ink-2) dark:bg-white/5">
+                    {(detail.notes ?? []).join(' ')}
+                  </p>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-3" aria-hidden>
+                  {CLOCK_NAMES.map((name, i) => (
+                    <span key={name} className="flex items-center gap-1">
+                      <span
+                        className="inline-block size-[8px] rounded-[2px]"
+                        style={{ background: CLOCK_COLORS[i] }}
+                      />
+                      <span className="text-[10.5px] text-(--ink-2)">{name}</span>
+                    </span>
+                  ))}
+                  <span className="flex items-center gap-1">
+                    <span
+                      className="inline-block size-[8px] rounded-[2px]"
+                      style={{
+                        background:
+                          'repeating-linear-gradient(135deg, rgba(255,187,46,0.35) 0 2px, #FFBB2E 2px 3.4px)',
+                      }}
+                    />
+                    <span className="text-[10.5px] text-(--ink-2)">Waited for you</span>
+                  </span>
+                </div>
+                <div className="flex flex-col divide-y divide-black/10 dark:divide-white/10" role="list" aria-label="Actions">
+                  {(detail.steps ?? []).map((s, i) => (
+                    <HistoryActionRow key={s.id} n={i + 1} step={s} scale={maxTotal} />
+                  ))}
+                </div>
+                <div className="flex items-center gap-2">
+                  <GlassButton size="md" onClick={() => post({ type: 'replay', text: detail.title })}>
+                    Replay in Dry-run
+                  </GlassButton>
+                  <GlassButton size="md" disabled={(detail.steps ?? []).length === 0} onClick={copyLog}>
+                    Copy log
+                  </GlassButton>
+                </div>
+              </div>
+            ) : (
+              <p className="text-[13px] text-(--ink-2)">
+                {query.trim() ? 'No tasks match your search' : 'No tasks yet'}
+              </p>
+            )}
+          </section>
+        </div>
+        <footer className="flex h-[60px] shrink-0 items-center justify-between px-6">
+          <span className="text-[12px] leading-4 text-(--ink-3)">
+            Esc closes · ↑ ↓ choose a task · Replay runs in Dry-run
+          </span>
           <GlassButton size="md" className="w-[96px]" onClick={() => post({ type: 'close' })}>
             Close
           </GlassButton>
@@ -1775,11 +2867,13 @@ export function App({ initial }: { initial: Received }) {
   const [status, setStatus] = useState<Status | undefined>(initial.status)
   const [firstRun, setFirstRun] = useState(initial.firstRun ?? '')
   const [info, setInfo] = useState<OnboardingInfo | undefined>(initial.onboarding)
+  const [history, setHistory] = useState<TaskInfo[]>(initial.history ?? [])
   useEffect(() => {
     const onMessage = (message: Received) => {
       if (message.status) setStatus(message.status)
       if (message.firstRun !== undefined) setFirstRun(message.firstRun)
       if (message.onboarding) setInfo(message.onboarding)
+      if (message.history) setHistory(message.history)
     }
     listeners.add(onMessage)
     onMessage(initial)
@@ -1787,7 +2881,18 @@ export function App({ initial }: { initial: Received }) {
       listeners.delete(onMessage)
     }
   }, [initial])
-  if (kind === 'onboarding') return <Onboarding firstRun={firstRun} info={info} />
+  if (kind === 'onboarding')
+    return (
+      <Onboarding
+        firstRun={firstRun}
+        info={info}
+        initialMemory={initial.memory}
+        initialNotes={initial.notes}
+        initialOpenNote={initial.openNote}
+        initialShortcutNote={initial.shortcutNote}
+      />
+    )
   if (kind === 'status') return <StatusWindow status={status} />
+  if (kind === 'history') return <HistoryWindow history={history} />
   return <Ask status={status} />
 }

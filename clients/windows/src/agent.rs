@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use freefall_client_core::backend::Backends;
 use freefall_client_core::privacy::{CaptureScope, TargetBinding};
-use freefall_client_core::protocol::{BrainEvent, ClockReport, Mode, TaskUpdated};
+use freefall_client_core::protocol::{BrainEvent, Mode};
 use freefall_client_core::safety::UserEvent;
 use freefall_client_core::transport::WsTransport;
 use freefall_client_core::voice;

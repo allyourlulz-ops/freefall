@@ -23,12 +23,13 @@ path = "src/bin/fixture.rs"
 
 [dependencies]
 freefall-client-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 # WebView2 hosted in the tray windows: the React UI in `clients/windows/ui`
 # (built and staged into `bin\ui` by `packaging\build-msi.ps1`). wry links
 # WebView2LoaderStatic on MSVC, so the MSI ships no loader DLL.
 [target.'cfg(windows)'.dependencies]
-serde_json.workspace = true
 raw-window-handle = "=0.6.2"
 wry = "=0.58.2"
 
