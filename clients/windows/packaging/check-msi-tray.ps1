@@ -643,11 +643,14 @@ try {
   Post-TrayCommand 1008
   $histWin = Wait-Window "Freefall history" 30
   $histText = Get-TextWhen "history" "Replay in Dry-run" 40
-  foreach ($needle in @("History", "Search tasks", "Today", "Copy log", "Replay in Dry-run",
+  foreach ($needle in @("History", "Today", "Copy log", "Replay in Dry-run",
                         "See", "Send", "Think", "Act", "App", "Check")) {
     if ($histText -notlike "*$needle*") { throw "the History window is missing: $needle" }
   }
   if ($histText -notlike "*Find the most obvious button*") { throw "the History window is missing the Demo task: $histText" }
+  # The search field is named for a screen reader and says what it is for.
+  $search = [string](Get-JsValueRetry "history" '(() => { const i = document.querySelector(''input[aria-label="Search tasks"]''); if (!i) return ''missing''; return (i.getAttribute(''placeholder'') || '''') + ''|'' + (i.getAttribute(''aria-label'') || ''''); })()')
+  if ($search -ne "Search tasks|Search tasks") { throw "the History window's search field is '$search'" }
   Test-PageButton "history" "Replay in Dry-run" "enabled"
   Test-PageButton "history" "Copy log" "enabled"
   Invoke-PageClick "history" "Close"
