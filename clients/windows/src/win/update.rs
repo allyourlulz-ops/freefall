@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::WIN32_ERROR;
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegEnumKeyExW,
-    RegOpenKeyExW, RegQueryValueExW,
+    HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW,
+    RegQueryValueExW,
 };
 use windows::core::PCWSTR;
 
@@ -299,10 +299,7 @@ pub fn signature_of(path: &Path) -> Signature {
     let status = lines.next().unwrap_or("");
     let publisher = lines.next().filter(|p| !p.is_empty()).map(str::to_string);
     match status {
-        "Valid" => Signature::Signed {
-            valid: true,
-            publisher,
-        },
+        "Valid" => Signature::Signed { valid: true, publisher },
         "NotSigned" => Signature::Unsigned,
         _ => Signature::Signed {
             valid: false,
@@ -367,19 +364,9 @@ fn reg_string(key: HKEY, name: &str) -> Option<String> {
 /// from its own registry: `InstallProperties` under `Installer\UserData`
 /// names DisplayName, DisplayVersion and the cached LocalPackage.
 pub fn installed_product() -> Option<Installed> {
-    let path = wide(
-        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Products",
-    );
+    let path = wide(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Products");
     let mut products = HKEY::default();
-    let rc = unsafe {
-        RegOpenKeyExW(
-            HKEY_LOCAL_MACHINE,
-            PCWSTR(path.as_ptr()),
-            None,
-            KEY_READ,
-            &mut products,
-        )
-    };
+    let rc = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(path.as_ptr()), None, KEY_READ, &mut products) };
     if rc != WIN32_ERROR(0) {
         return None;
     }
@@ -404,21 +391,10 @@ pub fn installed_product() -> Option<Installed> {
         if rc != WIN32_ERROR(0) {
             break;
         }
-        let sub = format!(
-            "{}\\InstallProperties",
-            String::from_utf16_lossy(&name[..len as usize])
-        );
+        let sub = format!("{}\\InstallProperties", String::from_utf16_lossy(&name[..len as usize]));
         let sub_w = wide(&sub);
         let mut props = HKEY::default();
-        let rc = unsafe {
-            RegOpenKeyExW(
-                products,
-                PCWSTR(sub_w.as_ptr()),
-                None,
-                KEY_READ,
-                &mut props,
-            )
-        };
+        let rc = unsafe { RegOpenKeyExW(products, PCWSTR(sub_w.as_ptr()), None, KEY_READ, &mut props) };
         if rc != WIN32_ERROR(0) {
             continue;
         }
@@ -453,9 +429,7 @@ pub fn installed_product() -> Option<Installed> {
 pub fn installed_product_code() -> Option<String> {
     let path = wide(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall");
     let mut root = HKEY::default();
-    let rc = unsafe {
-        RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(path.as_ptr()), None, KEY_READ, &mut root)
-    };
+    let rc = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(path.as_ptr()), None, KEY_READ, &mut root) };
     if rc != WIN32_ERROR(0) {
         return None;
     }
@@ -554,8 +528,7 @@ pub fn spawn_helper(
     if let Some(dir) = script.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
-    std::fs::write(&script, INSTALL_SCRIPT)
-        .map_err(|e| format!("cannot write {}: {e}", script.display()))?;
+    std::fs::write(&script, INSTALL_SCRIPT).map_err(|e| format!("cannot write {}: {e}", script.display()))?;
     let clean = cleanup
         .iter()
         .map(|p| p.display().to_string())

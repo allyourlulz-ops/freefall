@@ -40,8 +40,7 @@ pub const UNSIGNED_NOTE: &str = "This build is not signed. Freefall checked the 
 pub const RUNNING_BROKEN: &str =
     "Your installed Freefall's signature does not verify; reinstall from the releases page.";
 
-pub const STOP_TASK_FIRST: &str =
-    "Stop the current task first. Freefall restarts to install the update.";
+pub const STOP_TASK_FIRST: &str = "Stop the current task first. Freefall restarts to install the update.";
 
 pub const NOT_INSTALLED: &str = "The bundled brain is missing; reinstall Freefall.";
 
@@ -155,10 +154,7 @@ pub fn parse_outcome(data: &str, current: &str) -> Outcome {
     let Ok(raw) = serde_json::from_str::<serde_json::Value>(line) else {
         return Outcome::Failed(UNREADABLE.into(), None);
     };
-    let releases = raw
-        .get("releases_url")
-        .and_then(|v| v.as_str())
-        .map(str::to_string);
+    let releases = raw.get("releases_url").and_then(|v| v.as_str()).map(str::to_string);
     let status = raw.get("status").and_then(|v| v.as_str()).unwrap_or("");
     let message = raw.get("message").and_then(|v| v.as_str());
     match status {
@@ -325,10 +321,7 @@ pub fn next(after: &Outcome, trigger: Trigger) -> Next {
 
 /// The one line the Ask page shows when the daily check found a release.
 pub fn notice_line(offer: &Offer) -> String {
-    format!(
-        "Freefall {} is available (you have {}).",
-        offer.version, offer.current
-    )
+    format!("Freefall {} is available (you have {}).", offer.version, offer.current)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -354,17 +347,16 @@ pub enum Signature {
     /// No Authenticode signature at all (the unsigned release today).
     Unsigned,
     /// A signature is there: does it verify, and who is the signer?
-    Signed {
-        valid: bool,
-        publisher: Option<String>,
-    },
+    Signed { valid: bool, publisher: Option<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trust {
     /// `note`: what the user should know (an unsigned build: the signed
     /// manifest plus the SHA-256 stood in for a signature).
-    Accept { note: Option<String> },
+    Accept {
+        note: Option<String>,
+    },
     Refuse(String),
 }
 
@@ -386,9 +378,7 @@ pub fn trust(running: &Signature, candidate: &Signature, manifest_publisher: Opt
         Signature::Signed { valid, .. } => *valid,
     };
     if !candidate_valid {
-        return Trust::Refuse(
-            "The downloaded installer's signature is broken, so it was not installed.".into(),
-        );
+        return Trust::Refuse("The downloaded installer's signature is broken, so it was not installed.".into());
     }
     if let Some(p) = running_publisher.filter(|p| !p.is_empty()) {
         let candidate_publisher = match candidate {
@@ -718,8 +708,15 @@ pub enum Phase {
     Idle,
     Checking,
     Available(Offer),
-    Downloading { offer: Offer, percent: u32 },
-    Ready { offer: Offer, msi: String, note: Option<String> },
+    Downloading {
+        offer: Offer,
+        percent: u32,
+    },
+    Ready {
+        offer: Offer,
+        msi: String,
+        note: Option<String>,
+    },
     Installing,
 }
 
@@ -780,7 +777,15 @@ mod tests {
         assert!(parse_version("0.2.1") > parse_version("0.2.0"));
         assert_eq!(parse_version("0.2.0"), parse_version("0.2.0"));
         for bad in [
-            "0.2", "v0.2.0", "0.2.0-rc1", "01.2.3", "", "1.2.3.4", "a.b.c", "1..3", "1234567.0.0",
+            "0.2",
+            "v0.2.0",
+            "0.2.0-rc1",
+            "01.2.3",
+            "",
+            "1.2.3.4",
+            "a.b.c",
+            "1..3",
+            "1234567.0.0",
         ] {
             assert!(parse_version(bad).is_none(), "{bad}");
         }
@@ -796,7 +801,10 @@ mod tests {
         let now = 1_800_000_000;
         assert!(!should_check(Trigger::Daily, false, None, now));
         assert!(!should_check(Trigger::Daily, false, Some(now - 90 * 86400), now));
-        assert!(should_check(Trigger::User, false, Some(now), now), "a click always checks");
+        assert!(
+            should_check(Trigger::User, false, Some(now), now),
+            "a click always checks"
+        );
     }
 
     #[test]
@@ -805,7 +813,10 @@ mod tests {
         assert!(should_check(Trigger::Daily, true, None, now));
         assert!(!should_check(Trigger::Daily, true, Some(now - 3600), now));
         assert!(should_check(Trigger::Daily, true, Some(now - 86400), now));
-        assert!(should_check(Trigger::Daily, true, Some(now + 3600), now), "clock went back");
+        assert!(
+            should_check(Trigger::Daily, true, Some(now + 3600), now),
+            "clock went back"
+        );
     }
 
     #[test]
@@ -840,18 +851,25 @@ mod tests {
 
     #[test]
     fn parses_available_and_downloaded() {
-        let Outcome::Available(o) = parse_outcome(&json("available", "0.3.0", None, None), "0.2.0")
-        else {
+        let Outcome::Available(o) = parse_outcome(&json("available", "0.3.0", None, None), "0.2.0") else {
             panic!("expected available");
         };
-        assert_eq!((o.version.as_str(), o.tag.as_str(), o.asset.size), ("0.3.0", "v0.3.0", 123));
+        assert_eq!(
+            (o.version.as_str(), o.tag.as_str(), o.asset.size),
+            ("0.3.0", "v0.3.0", 123)
+        );
         assert_eq!(o.asset.publisher, None);
         assert_eq!(
             o.releases_url.as_deref(),
             Some("https://github.com/o/freefall/releases")
         );
         let d = parse_outcome(
-            &json("downloaded", "0.3.0", None, Some("C:\\Users\\me\\AppData\\Local\\Freefall\\Updates\\a.msi")),
+            &json(
+                "downloaded",
+                "0.3.0",
+                None,
+                Some("C:\\Users\\me\\AppData\\Local\\Freefall\\Updates\\a.msi"),
+            ),
             "0.2.0",
         );
         let Outcome::Downloaded(o2) = d else {
@@ -870,7 +888,8 @@ mod tests {
             parse_outcome(up, "0.2.0"),
             Outcome::UpToDate("Freefall is up to date.".into())
         );
-        let err = r#"{"status":"error","error":"The update is not signed by Freefall's update key, so it was refused."}"#;
+        let err =
+            r#"{"status":"error","error":"The update is not signed by Freefall's update key, so it was refused."}"#;
         assert_eq!(
             parse_outcome(err, "0.2.0"),
             Outcome::Failed(
@@ -881,10 +900,7 @@ mod tests {
         let nokey = r#"{"status":"no_key","message":"m","releases_url":"https://github.com/o/freefall/releases"}"#;
         assert_eq!(
             parse_outcome(nokey, "0.2.0"),
-            Outcome::NoKey(
-                "m".into(),
-                Some("https://github.com/o/freefall/releases".into())
-            )
+            Outcome::NoKey("m".into(), Some("https://github.com/o/freefall/releases".into()))
         );
         let nobuild = r#"{"status":"no_build","message":"none"}"#;
         assert_eq!(parse_outcome(nobuild, "0.2.0"), Outcome::NoBuild("none".into()));
@@ -901,16 +917,14 @@ mod tests {
             json("available", "0.3.0", Some("v9.9.9"), None),
             json("downloaded", "0.3.0", None, None),
             json("downloaded", "0.3.0", None, Some("relative/x.msi")),
-            r#"{"status":"available","version":"0.3.0","tag":"v0.3.0","asset":{"name":"x","size":0,"sha256":"ab"}}"#.into(),
+            r#"{"status":"available","version":"0.3.0","tag":"v0.3.0","asset":{"name":"x","size":0,"sha256":"ab"}}"#
+                .into(),
         ];
         for d in bad {
             let got = parse_outcome(&d, "0.2.0");
             assert!(
                 got == Outcome::Failed(UNREADABLE.into(), None)
-                    || got == Outcome::Failed(
-                        UNREADABLE.into(),
-                        Some("https://github.com/o/freefall/releases".into())
-                    ),
+                    || got == Outcome::Failed(UNREADABLE.into(), Some("https://github.com/o/freefall/releases".into())),
                 "{d}"
             );
         }
@@ -919,8 +933,7 @@ mod tests {
     #[test]
     fn refuses_offer_that_is_not_newer() {
         for v in ["0.2.0", "0.1.0"] {
-            let Outcome::Failed(why, _) = parse_outcome(&json("available", v, None, None), "0.2.0")
-            else {
+            let Outcome::Failed(why, _) = parse_outcome(&json("available", v, None, None), "0.2.0") else {
                 panic!("expected refusal for {v}");
             };
             assert!(why.contains("not be newer"), "{why}");
@@ -951,7 +964,14 @@ mod tests {
         assert_eq!(
             check_args("0.2.0"),
             [
-                "-m", "freefall.cli", "update", "check", "--json", "--current", "0.2.0", "--platform",
+                "-m",
+                "freefall.cli",
+                "update",
+                "check",
+                "--json",
+                "--current",
+                "0.2.0",
+                "--platform",
                 "windows-x64"
             ]
         );
@@ -1000,12 +1020,21 @@ mod tests {
             Trust::Refuse(_)
         ));
         assert!(matches!(
-            trust(&Signature::Unsigned, &Signature::Signed { valid: false, publisher: None }, None),
+            trust(
+                &Signature::Unsigned,
+                &Signature::Signed {
+                    valid: false,
+                    publisher: None
+                },
+                None
+            ),
             Trust::Refuse(_)
         ));
         assert_eq!(
             trust(&Signature::Unsigned, &Signature::Unsigned, None),
-            Trust::Accept { note: Some(UNSIGNED_NOTE.into()) }
+            Trust::Accept {
+                note: Some(UNSIGNED_NOTE.into())
+            }
         );
         assert!(UNSIGNED_NOTE.contains("not signed"));
         let tampered = Signature::Signed {
@@ -1054,10 +1083,7 @@ mod tests {
         assert_eq!(load_state(&state).unwrap().launches, 2);
         record_launch(&state, "0.4.0");
         assert_eq!(load_state(&state).unwrap().launches, 2, "another version is left alone");
-        assert_eq!(
-            record_brain(&state, false, "0.3.0"),
-            Health::Watching(1)
-        );
+        assert_eq!(record_brain(&state, false, "0.3.0"), Health::Watching(1));
         assert_eq!(rollback_version(&state), None);
         assert_eq!(
             record_brain(&state, false, "0.3.0"),
@@ -1068,10 +1094,7 @@ mod tests {
         let kept = load_state(&state).unwrap();
         std::fs::remove_file(&previous).unwrap();
         assert_eq!(rollback_version(&state), None);
-        assert_eq!(
-            record_brain(&state, false, "0.3.0"),
-            Health::Watching(3)
-        );
+        assert_eq!(record_brain(&state, false, "0.3.0"), Health::Watching(3));
         std::fs::write(&previous, b"old msi").unwrap();
         save_state(&state, &kept).unwrap();
         clear_state(&state);
@@ -1109,15 +1132,11 @@ mod tests {
 
     #[test]
     fn prompts_are_explicit() {
-        let Outcome::Available(o) = parse_outcome(&json("available", "0.3.0", None, None), "0.2.0")
-        else {
+        let Outcome::Available(o) = parse_outcome(&json("available", "0.3.0", None, None), "0.2.0") else {
             panic!("expected available");
         };
         let p = download_prompt(&o);
-        assert_eq!(
-            p.title,
-            "Freefall 0.3.0 is available (you have 0.2.0). Download?"
-        );
+        assert_eq!(p.title, "Freefall 0.3.0 is available (you have 0.2.0). Download?");
         assert!(p.detail.starts_with("123 bytes from GitHub."), "{}", p.detail);
         assert_eq!(
             p.buttons.iter().map(|(l, _)| l.as_str()).collect::<Vec<_>>(),
@@ -1125,7 +1144,10 @@ mod tests {
         );
         let p = restart_prompt(&o, Some(UNSIGNED_NOTE));
         assert_eq!(p.title, "Ready. Restart and install?");
-        assert!(p.detail.contains("Freefall 0.3.0 is downloaded and verified. Freefall quits and opens again."));
+        assert!(
+            p.detail
+                .contains("Freefall 0.3.0 is downloaded and verified. Freefall quits and opens again.")
+        );
         assert!(p.detail.contains(UNSIGNED_NOTE));
         assert_eq!(
             p.buttons,
@@ -1154,10 +1176,7 @@ mod tests {
         assert_eq!(PromptAction::parse("download"), Some(PromptAction::Download));
         assert_eq!(PromptAction::parse("notes"), Some(PromptAction::ReleaseNotes));
         assert_eq!(PromptAction::parse("releases"), Some(PromptAction::ViewReleases));
-        assert_eq!(
-            PromptAction::parse("bogus"),
-            None
-        );
+        assert_eq!(PromptAction::parse("bogus"), None);
         assert_eq!(size_words(1), "1 byte");
         assert_eq!(size_words(123), "123 bytes");
         assert_eq!(size_words(1_500_000), "1.5 MB");
@@ -1166,27 +1185,40 @@ mod tests {
 
     #[test]
     fn the_menu_follows_the_phase() {
-        let Outcome::Available(o) = parse_outcome(&json("available", "0.3.0", None, None), "0.2.0")
-        else {
+        let Outcome::Available(o) = parse_outcome(&json("available", "0.3.0", None, None), "0.2.0") else {
             panic!("expected available");
         };
         assert_eq!(menu_title(&Phase::Idle), "Check for Updates…");
         assert_eq!(menu_title(&Phase::Checking), "Checking for Updates…");
         assert_eq!(menu_title(&Phase::Available(o.clone())), "Download Freefall 0.3.0…");
         assert_eq!(
-            menu_title(&Phase::Downloading { offer: o.clone(), percent: 42 }),
+            menu_title(&Phase::Downloading {
+                offer: o.clone(),
+                percent: 42
+            }),
             "Downloading Freefall 0.3.0… 42%"
         );
         assert_eq!(
-            menu_title(&Phase::Ready { offer: o.clone(), msi: "a.msi".into(), note: None }),
+            menu_title(&Phase::Ready {
+                offer: o.clone(),
+                msi: "a.msi".into(),
+                note: None
+            }),
             "Restart to Install Freefall 0.3.0…"
         );
         assert_eq!(menu_title(&Phase::Installing), "Installing…");
         assert!(menu_enabled(&Phase::Idle));
         assert!(menu_enabled(&Phase::Available(o.clone())));
-        assert!(menu_enabled(&Phase::Ready { offer: o.clone(), msi: "a.msi".into(), note: None }));
+        assert!(menu_enabled(&Phase::Ready {
+            offer: o.clone(),
+            msi: "a.msi".into(),
+            note: None
+        }));
         assert!(!menu_enabled(&Phase::Checking));
-        assert!(!menu_enabled(&Phase::Downloading { offer: o.clone(), percent: 1 }));
+        assert!(!menu_enabled(&Phase::Downloading {
+            offer: o.clone(),
+            percent: 1
+        }));
         assert!(!menu_enabled(&Phase::Installing));
         assert_eq!(rollback_title("0.2.0"), "Go back to Freefall 0.2.0…");
     }
