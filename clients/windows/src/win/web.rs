@@ -395,7 +395,7 @@ pub(crate) fn first_run(
         .into_iter()
         .map(|(id, name)| serde_json::json!({ "id": id, "name": name }))
         .collect();
-    let catalog = serde_json::json!({
+    let mut catalog = serde_json::json!({
         "providers": providers,
         "deciders": deciders,
         "keysSaved": crate::credentials::saved(sharing::KEY_ACCOUNTS),
@@ -409,8 +409,6 @@ pub(crate) fn first_run(
         "talk_keys": talk_keys,
         "open_key": settings.open_key.map(|k| k.as_str()),
         "stop_key": settings.stop_key.map(|k| k.as_str()),
-        "openNote": open_note,
-        "shortcutNote": shortcut_note,
         "memory": settings.memory,
         "microphone": settings.microphone,
         "microphones": super::audio::input_devices(),
@@ -441,6 +439,10 @@ pub(crate) fn first_run(
             "newLine": new_line,
         },
     });
+    // Added after the macro: one json! call with every field hits the macro
+    // recursion limit.
+    catalog["openNote"] = serde_json::json!(open_note);
+    catalog["shortcutNote"] = serde_json::json!(shortcut_note);
     let message = format!("{{\"firstRun\":{},\"onboarding\":{catalog}}}", json(text));
     send(hwnd, &message);
 }
