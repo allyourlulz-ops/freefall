@@ -416,7 +416,14 @@ The MSI's Authenticode signature is checked with PowerShell's
 accepts only an installer signed by the same publisher and named by the
 signed manifest; an unsigned build relies on the signed manifest plus the
 SHA-256 and says so on the restart prompt (`UNSIGNED_NOTE`), and a broken
-or tampered signature is refused. On **Restart** the app keeps the installed
+or tampered signature is refused. Both the checker and the install helper
+start Windows PowerShell 5.1 with `PSModulePath` removed from the child's
+environment: started from a PowerShell 7 window, the tray app inherits a
+`PSModulePath` that names PowerShell 7's own modules first, and 5.1 then
+cannot load PowerShell 7's `Microsoft.PowerShell.Security` (so
+`Get-AuthenticodeSignature` is not found and a valid or unsigned file
+reads as a broken signature). Without the variable, 5.1 builds its own
+default module path. On **Restart** the app keeps the installed
 product's cached MSI as `%LOCALAPPDATA%\Freefall\Freefall-previous.msi`,
 writes `update-state.json` (from, to, launches, brain failures), stops its
 brain, quits, and a PowerShell helper (`Freefall-install.ps1`) waits for it
@@ -868,33 +875,46 @@ clippy with warnings denied, rustfmt, the UI typecheck, ruff and pytest
 (128 tests, including the Windows control end-to-end and the local MCP
 bridge checks) all passed.
 
-The proof passed again on the MSIs with the built-in updates (0.2.0 sha256
-`7CE562550B4F57FF95ACDC0BD61B557A7E88C2E17A4FB3983FF9E304E22BBAB6`,
+The proof passed again on the rebuilt MSIs, from the merge of upstream
+0.3.0 (`67d3757`) into `windows-tray-msi` (0.2.0 sha256
+`BF24D6B3FD7953C626779BDC1C181AE1A4B4BE4E5BC8EC4E2C5974891967EDCC`,
 0.3.0 sha256
-`D480C6B46FB601D6A9E89C57EC40130B990DF9729FF175E138794A1066A9259A`):
-`clients/windows/packaging/check-msi-update.ps1`, through its nine steps.
-With no update key shipped, **Check for Updates…** showed the prompt that
-names the releases page and sent nothing; the daily check made no request
-in 36 s while off, then, with it on, asked the fake GitHub once and showed
-the Ask note (**Download…**, **Later**) without downloading anything;
-**Download** verified the MSI against the signed manifest and SHA-256 from
-a throwaway Ed25519 key, and on **Restart** with a task running the prompt
-said **Stop the current task first. Freefall restarts to install the
-update.** in the same window; once the task was stopped, **Restart** closed
-the app, installed 0.3.0 through msiexec, kept the installed 0.2.0 MSI as
-Freefall-previous.msi, wrote the update state and started the new build,
-whose brain confirmed the update (a launch counted, healthy, no rollback
-offered); with the new build's brain failing twice, **Go back to Freefall
-0.2.0?** uninstalled 0.3.0 by its product code, installed the kept 0.2.0
-MSI, cleared the state and the kept MSI and started the app again; a bad
-release signature was refused without downloading or installing anything;
-and the final uninstall left no files or product behind. On that PC the
-core tests (44 unit, 6 brain, 43 session and 3 spec), the 125 Windows
-library tests (the updater's versions, decision table, manifest parsing,
-trust rules, state and rollback, the product code lookup, the helper's
-arguments and the deferred tray commands), clippy with warnings denied,
-rustfmt, the UI typecheck, ruff and pytest (132 passed, 1 skipped) all
-passed.
+`15AEC6753A672C5B595D2B0122B3783E9A825E1CBAAF7AA0ECE7828486349DA0`):
+`clients/windows/packaging/check-msi-update.ps1`, through its nine steps,
+run from a PowerShell 7 window. With no update key shipped, **Check for
+Updates…** showed the prompt that names the releases page and sent
+nothing; the daily check made no request in 36 s while off, then, with it
+on, asked the fake GitHub once and showed the Ask note (**Download…**,
+**Later**) without downloading anything; **Download** verified the MSI
+against the signed manifest and SHA-256 from a throwaway Ed25519 key, and
+on **Restart** with a task running the prompt said **Stop the current
+task first. Freefall restarts to install the update.** in the same window;
+once the task was stopped, **Restart** closed the app, installed 0.3.0
+through msiexec, kept the installed 0.2.0 MSI as Freefall-previous.msi,
+wrote the update state and started the new build, whose brain confirmed
+the update (a launch counted, healthy, no rollback offered); with the new
+build's brain failing twice, **Go back to Freefall 0.2.0?** uninstalled
+0.3.0 by its product code, installed the kept 0.2.0 MSI, cleared the
+state and the kept MSI and started the app again; a bad release signature
+was refused without downloading or installing anything; and the final
+uninstall left no installed app, Start menu entry or product behind.
+`check-msi.ps1` passed its install check on the 0.3.0 MSI,
+`check_msi.py tables` reported the package complete, and
+`check-msi-tray.ps1` passed its eight steps on the 0.2.0 MSI. The first
+run after the merge found two bugs, both fixed: started from a PowerShell
+7 window, the tray app inherited a `PSModulePath` naming PowerShell 7's
+modules first, and Windows PowerShell 5.1 could not load PowerShell 7's
+`Microsoft.PowerShell.Security`, so `Get-AuthenticodeSignature` was not
+found and the unsigned MSI and app read as broken signatures (the checker
+and the install helper now start 5.1 without `PSModulePath`); and a Quit
+that arrived while a dialog's WebView2 was still being created (its
+message pump holds the tray borrowed) was lost (it is posted again until
+the tray is free). On that PC the core tests (81 unit, 10 brain, 51
+session and 4 spec), the protocol tests (3 unit and 5 spec), the 167
+Windows library tests (the updater's versions, decision table, manifest
+parsing, trust rules, state and rollback, the product code lookup, the
+helper's arguments and the deferred tray commands), clippy with warnings
+denied, rustfmt, the UI typecheck and pytest (152 passed) all passed.
 
 Still first tested on a real desktop by `FREEFALL_WINDOWS_E2E=1` (the
 `windows-latest` CI job): capture (monitor and per-window, the first-frame
@@ -1055,8 +1075,10 @@ terminal (public #1105).
   its `Lib\site-packages` through a throwaway build venv, and the brain itself
   is built offline (`--no-build-isolation --no-index`) with the locked
   setuptools. The Windows lock ships the `local-stt` extra on Windows too, as
-  the DMG does (onnxruntime, onnx-asr, numpy), and the build imports them
-  before packaging, so the on-device speech runtime ships in the MSI.
+  the DMG does (onnxruntime, onnx-asr, numpy, and pyreadline3, which
+  humanfriendly requires on Windows), `pip check` proves the set holds, and
+  the build imports the speech runtime before packaging, so the on-device
+  speech runtime ships in the MSI.
 - **Only what the brain runs,** as the macOS DMG does (`PRUNE_SITE` in
   `scripts/dmg_brain.py`). setuptools is left out after the build: its
   unsigned launchers would ship, and its `distutils-precedence.pth` would run

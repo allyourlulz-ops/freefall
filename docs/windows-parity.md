@@ -49,31 +49,36 @@ revision and the evidence linked. The connected test desktop is Windows 10
 22H2 (build 19045) x64; Windows 11 x64 desktop acceptance is still to be
 done for every row.
 
-- **Revision tested:** `c0ebc3f` (branch `windows-tray-msi`), run on
-  Windows 10 22H2; the MSIs come from `a512e04`, the last revision that
-  changed the app, built by `clients/windows/packaging/build-msi.ps1`.
+- **Revision tested:** `4929686` (branch `windows-tray-msi`, the merge of
+  upstream 0.3.0 `67d3757` into the fork), run on Windows 10 22H2; the
+  MSIs come from `4929686`, built by
+  `clients/windows/packaging/build-msi.ps1`.
 - **Install, tray and brain lifecycle; Onboarding and models; Dry-run,
   Background, Drive, Guide; Targeting and command coverage; Confirmation
   and emergency stop; Capture, privacy and disclosure; Companion, drawings
   and answers; Push-to-talk, STT and replies; Live preview; Settings,
   productivity and tools** – `clients/windows/packaging/check-msi-tray.ps1`
   (its eight steps) passed against `Freefall-0.2.0-x64.msi` (sha256
-  `7CE562550B4F57FF95ACDC0BD61B557A7E88C2E17A4FB3983FF9E304E22BBAB6`).
+  `BF24D6B3FD7953C626779BDC1C181AE1A4B4BE4E5BC8EC4E2C5974891967EDCC`).
   **Built-in updates** – `clients/windows/packaging/
   check-msi-update.ps1` (no-key check, opt-in daily check, explicit
   prompts, signed manifest and SHA-256, upgrade 0.2.0 -> 0.3.0 with the
   brain's confirmation, rollback and uninstall) passed against
   `Freefall-0.2.0-x64.msi` (sha256
-  `7CE562550B4F57FF95ACDC0BD61B557A7E88C2E17A4FB3983FF9E304E22BBAB6`) and
+  `BF24D6B3FD7953C626779BDC1C181AE1A4B4BE4E5BC8EC4E2C5974891967EDCC`) and
   `Freefall-0.3.0-x64.msi` (sha256
-  `D480C6B46FB601D6A9E89C57EC40130B990DF9729FF175E138794A1066A9259A`).
-- **Tests on that PC:** `cargo test` for the core (44 unit, 6 brain, 43
-  session, 3 spec) and the Windows library (125: the updater's versions,
-  decision table, manifest parsing, trust rules, state and rollback, the
-  product code lookup and the deferred tray commands, plus the tray,
-  history, shortcuts, settings and speech), clippy with warnings
-  denied, rustfmt, the UI typecheck, ruff and pytest (132 passed, 1
-  skipped) as recorded in `clients/windows/README.md`.
+  `15AEC6753A672C5B595D2B0122B3783E9A825E1CBAAF7AA0ECE7828486349DA0`),
+  run from a PowerShell 7 window. That run found and fixed two bugs: a
+  PowerShell 7 window's `PSModulePath` stopped Windows PowerShell 5.1 from
+  loading `Get-AuthenticodeSignature`, and a Quit during a dialog's
+  WebView2 creation was lost.
+- **Tests on that PC:** `cargo test` for the core (81 unit, 10 brain, 51
+  session, 4 spec), protocol (3 unit, 5 spec) and the Windows library
+  (167: the updater's versions, decision table, manifest parsing, trust
+  rules, state and rollback, the product code lookup and the deferred
+  tray commands, plus the tray, history, shortcuts, settings and speech),
+  clippy with warnings denied, rustfmt, the UI typecheck and pytest (152
+  passed) as recorded in `clients/windows/README.md`.
 - **Built-in updates, what the proof did:** with no update key shipped the
   Check for Updates prompt only points at the releases page; the daily
   check made no request in 36 s while off, then asked GitHub once (no
