@@ -242,8 +242,20 @@ pub fn cancel() {
 
 // ------------------------------------------------------------- Authenticode
 
+fn trust_trace(line: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(std::env::temp_dir().join("freefall-trust-trace.txt"))
+    {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
 fn run_powershell(command: &str) -> Option<String> {
-    let mut child = Command::new("powershell.exe")
+    trust_trace(&format!("run_powershell begin: {command}"));
+    let spawned = Command::new("powershell.exe")
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -256,14 +268,24 @@ fn run_powershell(command: &str) -> Option<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW_FLAG)
-        .spawn()
-        .ok()?;
+        .spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(e) => {
+            trust_trace(&format!("spawn failed: {e}"));
+            return None;
+        }
+    };
     let deadline = Instant::now() + TRUST_TIMEOUT;
     loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => {
+                trust_trace(&format!("exit: {status:?}"));
+                break;
+            }
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(50)),
-            _ => {
+            other => {
+                trust_trace(&format!("wait failed: {other:?}"));
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;
@@ -271,7 +293,15 @@ fn run_powershell(command: &str) -> Option<String> {
         }
     }
     let mut out = String::new();
-    child.stdout.take()?.read_to_string(&mut out).ok()?;
+    let Some(mut stdout) = child.stdout.take() else {
+        trust_trace("stdout was not piped");
+        return None;
+    };
+    let read = stdout.read_to_string(&mut out);
+    trust_trace(&format!("read: {read:?} out: {out:?}"));
+    if read.is_err() {
+        return None;
+    }
     Some(out)
 }
 
@@ -282,6 +312,10 @@ fn run_powershell(command: &str) -> Option<String> {
 /// a signature that does not verify. The signer certificate's simple name
 /// (its CN) is the publisher.
 pub fn signature_of(path: &Path) -> Signature {
+    trust_trace(&format!(
+        "signature_of {path:?} current_exe={:?}",
+        std::env::current_exe()
+    ));
     let p = path.display().to_string().replace('\'', "''");
     let script = format!(
         "$s = Get-AuthenticodeSignature -LiteralPath '{p}'; \
@@ -298,6 +332,7 @@ pub fn signature_of(path: &Path) -> Signature {
     let mut lines = out.lines().map(str::trim).filter(|l| !l.is_empty());
     let status = lines.next().unwrap_or("");
     let publisher = lines.next().filter(|p| !p.is_empty()).map(str::to_string);
+    trust_trace(&format!("status={status:?} publisher={publisher:?}"));
     match status {
         "Valid" => Signature::Signed { valid: true, publisher },
         "NotSigned" => Signature::Unsigned,
