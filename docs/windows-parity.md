@@ -72,8 +72,8 @@ done for every row.
   decision table, manifest parsing, trust rules, state and rollback, the
   product code lookup and the deferred tray commands, plus the tray,
   history, shortcuts, settings and speech), clippy with warnings
-  denied, rustfmt, the UI typecheck, ruff and pytest (128) as recorded in
-  `clients/windows/README.md`.
+  denied, rustfmt, the UI typecheck, ruff and pytest (132 passed, 1
+  skipped) as recorded in `clients/windows/README.md`.
 - **Built-in updates, what the proof did:** with no update key shipped the
   Check for Updates prompt only points at the releases page; the daily
   check made no request in 36 s while off, then asked GitHub once (no

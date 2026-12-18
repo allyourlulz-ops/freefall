@@ -882,7 +882,8 @@ core tests (44 unit, 6 brain, 43 session and 3 spec), the 125 Windows
 library tests (the updater's versions, decision table, manifest parsing,
 trust rules, state and rollback, the product code lookup, the helper's
 arguments and the deferred tray commands), clippy with warnings denied,
-rustfmt, the UI typecheck, ruff and pytest (128) all passed.
+rustfmt, the UI typecheck, ruff and pytest (132 passed, 1 skipped) all
+passed.
 
 Still first tested on a real desktop by `FREEFALL_WINDOWS_E2E=1` (the
 `windows-latest` CI job): capture (monitor and per-window, the first-frame
