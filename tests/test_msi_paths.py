@@ -7,8 +7,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from test_check_msi import pe
 
+REPO = Path(__file__).resolve().parents[1]
 SCRIPT = Path("clients/windows/packaging/build-msi.ps1")
+# build-msi.ps1 runs this on the client it built, so the fake checkout needs it.
+CHECK_MSI = Path("scripts/ci/check_msi.py")
 
 
 @pytest.mark.skipif(sys.platform != "win32" and not shutil.which("pwsh"), reason="needs PowerShell")
@@ -17,13 +21,15 @@ def test_msi_uses_literal_checkout_paths(tmp_path, checkout):
     root = tmp_path / checkout
     script = root / SCRIPT
     script.parent.mkdir(parents=True)
-    source = Path(__file__).resolve().parents[1] / SCRIPT
-    shutil.copyfile(source, script)
+    shutil.copyfile(REPO / SCRIPT, script)
     # The script copies the tray's typeface and its licence next to the exe.
-    shutil.copytree(source.parent / "fonts", script.parent / "fonts")
+    shutil.copytree((REPO / SCRIPT).parent / "fonts", script.parent / "fonts")
+    (root / CHECK_MSI).parent.mkdir(parents=True)
+    shutil.copyfile(REPO / CHECK_MSI, root / CHECK_MSI)
     exe = root / "clients/target/release/freefall-windows.exe"
     exe.parent.mkdir(parents=True)
-    exe.write_bytes(b"fixture")
+    client = pe(["KERNEL32.dll"])  # a client the import check passes
+    exe.write_bytes(client)
     tray_exe = root / "clients/target/release/freefall-tray.exe"
     tray_exe.write_bytes(b"tray fixture")
     # The tray UI is built with npm before the Python download; a stand-in npm
@@ -61,12 +67,16 @@ def test_msi_uses_literal_checkout_paths(tmp_path, checkout):
     subprocess.run(
         [shutil.which("pwsh") or "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
         cwd=tmp_path,
-        env={**os.environ, "CHECKOUT": str(root), "PATH": f"{fake_npm.parent}{os.pathsep}{os.environ['PATH']}"},
+        env={
+            **os.environ,
+            "CHECKOUT": str(root),
+            "PATH": f"{fake_npm.parent}{os.pathsep}{os.environ['PATH']}",
+        },
         check=True,
         timeout=60,
     )
     assert not stale.exists()
-    assert (stage / "bin" / exe.name).read_bytes() == b"fixture"
+    assert (stage / "bin" / exe.name).read_bytes() == client
     assert (stage / "bin" / tray_exe.name).read_bytes() == b"tray fixture"
     assert (stage / "bin/fonts/OFL.txt").is_file()
     assert (stage / "bin/ui/index.html").is_file()

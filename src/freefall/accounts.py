@@ -150,7 +150,6 @@ def run_status(argv: list[str], env: dict[str, str], cwd: str, timeout: float = 
                 capture_output=True,
                 stdin=subprocess.DEVNULL,
             )
-            p.kill()
         try:
             p.communicate(timeout=1)
         except subprocess.TimeoutExpired:

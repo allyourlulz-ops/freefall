@@ -523,8 +523,10 @@ def test_windows_voice_push_to_talk_spoken_replies_and_speech_models():
     for needle in ["def microphone_permission", "ConsentStore", "NonPackaged", "hold the talk key"]:
         assert needle in setup, needle
     build = (ROOT / "clients/windows/packaging/build-msi.ps1").read_text(encoding="utf-8")
-    for needle in ["$Root[local-stt]", "import freefall, numpy, onnx_asr, onnxruntime"]:
-        assert needle in build, needle
+    assert "import freefall, numpy, onnx_asr, onnxruntime" in build
+    # The on-device speech extra (local-stt) is in the Windows lock, as in the DMG.
+    tool = (ROOT / "scripts/dmg_brain.py").read_text(encoding="utf-8")
+    assert '"windows": (WINDOWS_LOCK, "x86_64-pc-windows-msvc", "win32", BRAIN_EXTRAS, WINDOWS_PY_MINOR)' in tool
     check = CHECK.read_text(encoding="utf-8")
     for needle in [
         "Hold to talk",

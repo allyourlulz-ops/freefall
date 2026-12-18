@@ -62,20 +62,28 @@ pub fn init_ui() -> Result<(), String> {
 }
 
 /// The app instance for `--private NAME`: the process of the topmost visible
-/// window whose executable is NAME.exe.
+/// window whose executable is NAME.exe (a Store app's through its frame).
+/// When none matches, the error lists the windows that were considered.
 pub fn find_target(name: &str) -> Result<TargetBinding, String> {
-    winlist::find_target(&probe::windows(), name, &probe::image_path)
+    winlist::find_target_in(
+        &probe::raw_windows(),
+        name,
+        &probe::memo_start_time(),
+        &probe::image_path,
+        &probe::title,
+    )
 }
 
 /// Capture, UI Automation, input, the process probe, the desktop (apps and
 /// folders, the pointer, the frontmost app and the clipboard), the
 /// overlay (drawings, the companion and Guide's pointer), spoken replies
 /// (the on-device or cloud voice) and push-to-talk capture. `target` is
-/// the bound instance in Private mode; None for full screen.
-pub fn backends(target: Option<TargetBinding>, exclude: Vec<String>) -> Result<Backends, String> {
+/// the bound instance in Private mode; None for full screen. `background`
+/// is background mode (no pointer moves, no focus changes).
+pub fn backends(target: Option<TargetBinding>, exclude: Vec<String>, background: bool) -> Result<Backends, String> {
     Ok(Backends {
         capture: Box::new(capture::WinCapture::new(target, exclude)?),
-        ax: Box::new(ax::WinAx::new()?),
+        ax: Box::new(ax::WinAx::new(background)?),
         input: Box::new(input::WinInput::default()),
         probe: Box::new(probe::WinProbe),
         desktop: Box::new(desktop::WinDesktop),

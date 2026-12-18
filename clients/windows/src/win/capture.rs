@@ -36,6 +36,8 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
+use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
@@ -174,18 +176,27 @@ impl Stream {
             }
             if let Some(f) = newest {
                 let content = f.ContentSize().map_err(err("content size"))?;
-                let surface = f.Surface().map_err(err("surface"))?;
-                let access: IDirect3DDxgiInterfaceAccess = surface.cast().map_err(err("surface access"))?;
-                let texture: ID3D11Texture2D = unsafe { access.GetInterface() }.map_err(err("texture"))?;
-                let img = d3d.read(&texture, content);
-                let _ = f.Close();
-                if content.Width != self.size.Width || content.Height != self.size.Height {
-                    self.pool
-                        .Recreate(&d3d.winrt, FORMAT, 2, content)
-                        .map_err(err("recreate"))?;
-                    self.size = content;
+                if !frame::has_pixels(content.Width, content.Height) {
+                    // A minimized or mid-resize window sends an empty frame:
+                    // skip it (Recreate would fail with E_INVALIDARG) and keep
+                    // the last frame, as for an unchanged screen.
+                    let _ = f.Close();
+                } else {
+                    let surface = f.Surface().map_err(err("surface"))?;
+                    let access: IDirect3DDxgiInterfaceAccess = surface.cast().map_err(err("surface access"))?;
+                    // SAFETY: the surface wraps a D3D11 texture on our device.
+                    let texture: ID3D11Texture2D = unsafe { access.GetInterface() }.map_err(err("texture"))?;
+                    let img = d3d.read(&texture, content);
+                    let _ = f.Close();
+                    if content.Width != self.size.Width || content.Height != self.size.Height {
+                        // The window or monitor changed size: new buffers for the next frames.
+                        self.pool
+                            .Recreate(&d3d.winrt, FORMAT, 2, content)
+                            .map_err(err("recreate"))?;
+                        self.size = content;
+                    }
+                    self.last = Some(img?);
                 }
-                self.last = Some(img?);
             }
             if self.last.is_some() || Instant::now() >= deadline {
                 break;
@@ -205,7 +216,7 @@ impl Drop for Stream {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Monitor {
     handle: HMONITOR,
     /// `[left, top, right, bottom]`, physical pixels.
@@ -299,8 +310,15 @@ pub struct WinCapture {
 
 impl WinCapture {
     pub fn new(target: Option<TargetBinding>, exclude: Vec<String>) -> Result<WinCapture, String> {
-        if !GraphicsCaptureSession::IsSupported().unwrap_or(false) {
-            return Err("capture: Windows.Graphics.Capture is not supported here (Windows 10 1903 or later)".into());
+        let mut session = 0u32;
+        // SAFETY: a plain out-parameter call on this process's own id.
+        let session = unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) }
+            .ok()
+            .map(|_| session);
+        let supported =
+            GraphicsCaptureSession::IsSupported().map_err(|e| format!("{} ({:#010x})", e.message(), e.code().0));
+        if let Some(why) = frame::capture_unavailable(session, supported) {
+            return Err(why);
         }
         let monitors = monitors();
         if monitors.is_empty() {
@@ -402,7 +420,7 @@ impl WinCapture {
     }
 
     fn encode(&self, img: Bgra, owner: Option<TargetBinding>) -> Result<Frame, String> {
-        let img = frame::downscale(img, frame::MAX_WIDTH);
+        let img = frame::fit(img, frame::MAX_EDGE);
         let g = gate::grid(
             &img.data,
             img.width as usize,
@@ -442,6 +460,10 @@ fn intersect(a: [f64; 4], b: [f64; 4]) -> Option<[f64; 4]> {
 }
 
 impl Capture for WinCapture {
+    fn refresh(&mut self) {
+        let _ = WinCapture::refresh(self);
+    }
+
     fn displays(&self) -> Vec<DisplayInfo> {
         self.refresh()
             .iter()

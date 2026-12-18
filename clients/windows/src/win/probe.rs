@@ -13,6 +13,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
+    GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindowVisible, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, PWSTR};
@@ -188,10 +189,19 @@ pub fn raw_windows() -> Vec<RawWindow> {
     hwnds.into_iter().map(raw_window).collect()
 }
 
-fn class_name(h: HWND) -> String {
+pub fn class_name(h: HWND) -> String {
     let mut buf = [0u16; 256];
     // SAFETY: buf is a valid out buffer; a stale handle yields 0 characters.
     let n = unsafe { GetClassNameW(h, &mut buf) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+/// A window's title (only read to list the windows `--private NAME`
+/// considered when none matched).
+pub fn title(raw: isize) -> String {
+    let mut buf = [0u16; 256];
+    // SAFETY: buf is a valid out buffer; a stale handle yields 0 characters.
+    let n = unsafe { GetWindowTextW(hwnd(raw), &mut buf) };
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 

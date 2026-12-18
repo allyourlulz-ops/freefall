@@ -1,12 +1,23 @@
 <!--
-  Freefall for Windows: the CLI, the tray app and the bundled brain (a
-  standalone CPython with the brain and its pinned dependencies). WiX Toolset 5,
-  built by build-msi.ps1, which stages the files and passes the variables below.
-  Per-machine install into Program Files; bin\ goes on PATH; Start menu
-  launches the tray app (freefall-tray.exe), while freefall-windows.exe stays
-  the headless CLI.
+<!--
+  Freefall for Windows: the CLI, the tray app and the bundled brain (python.org's
+  signed embeddable CPython with the brain and its pinned dependencies). WiX
+  Toolset 5 and its UI extension, built by build-msi.ps1, which stages the
+  files and passes the three variables below.
+  Per-machine install into Program Files; bin\ goes on PATH. A Start menu
+  entry "Freefall" runs bin\freefall-tray.exe (the tray app, one instance per
+  signed-in user, with typed Ask, Status, Retry, Stop and Quit), while
+  freefall.cmd starts the brain and asks for tasks in a terminal and
+  freefall-windows.exe stays the headless CLI. The installer shows the
+  license, progress, and a last page that says where Freefall went and how to
+  start it. Apps and features lists it.
+
+  Built on the public msi job, which also installs it, checks it and removes
+  it (check-msi.ps1 and check-msi-tray.ps1).
 -->
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
   <Package
       Name="Freefall"
       Manufacturer="Freefall"
@@ -17,11 +28,17 @@
     <MajorUpgrade DowngradeErrorMessage="A newer version of Freefall is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
+    <!-- Apps and features: links. No Modify button (there is one feature):
+         WixUI_Minimal below sets ARPNOMODIFY itself, and setting it here too
+         fails the build (WIX0091, duplicate property). -->
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/walidboulanouar/freefall" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/walidboulanouar/freefall/issues" />
+
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Freefall" />
     </StandardDirectory>
 
-    <!-- Everything build-msi.ps1 staged: bin\, brain\, freefall-brain.cmd, LICENSE. -->
+    <!-- Everything build-msi.ps1 staged: bin\, brain\, freefall.cmd, freefall-brain.cmd, LICENSE.txt. -->
     <ComponentGroup Id="Staged" Directory="INSTALLFOLDER">
       <Files Include="$(var.StageDir)\**" />
     </ComponentGroup>
@@ -48,5 +65,14 @@
       <ComponentRef Id="PathEntry" />
       <ComponentRef Id="StartMenuShortcut" />
     </Feature>
+
+    <!-- License, progress and a last page. The last page names the folder,
+         set at run time so [INSTALLFOLDER] is the real one. -->
+    <ui:WixUI Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <SetProperty Id="WIXUI_EXITDIALOGOPTIONALTEXT"
+                 Value="Freefall is installed in [INSTALLFOLDER]. Start it from the Start menu: Freefall."
+                 After="CostFinalize"
+                 Sequence="ui" />
   </Package>
 </Wix>

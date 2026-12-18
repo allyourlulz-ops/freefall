@@ -72,6 +72,8 @@ def test_windows_serve_and_bridge_end_to_end(monkeypatch, tmp_path):
         ready = asyncio.get_running_loop().create_future()
         real_listen = server.listen
 
+        real_listen = server.listen
+
         @asynccontextmanager
         async def capture_port(*args, **kwargs):
             async with real_listen(*args, **kwargs) as listener:

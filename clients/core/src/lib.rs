@@ -8,14 +8,17 @@
 
 pub mod backend;
 pub mod clipboard;
+pub mod consent;
+pub mod disclosure;
 pub mod draw;
 pub mod fakes;
 pub mod gate;
 pub mod lines;
 pub mod media;
+pub mod owner;
 pub mod plan;
 pub mod privacy;
-pub mod protocol;
+pub use freefall_protocol as protocol;
 pub mod runner;
 pub mod safety;
 pub mod session;

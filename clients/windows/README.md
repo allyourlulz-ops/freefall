@@ -568,9 +568,20 @@ extra switches for one run, as the MSI proof's debugging port does).
 
 Dry-run is the default. Full screen is the default capture scope; `--private
 APP` (the executable name, e.g. `notepad`) binds the session to the topmost
-running instance of that app (pid plus process creation time). The client
-prints what it shares before the first frame, and Windows draws its yellow
-capture border around it while the run lasts. Esc twice stops everything.
+running instance of that app (pid plus process creation time). Background
+mode needs `--private APP`: it only acts on the bound app, and a full-screen
+session binds none. The client prints what it shares before the first
+frame, and Windows draws its yellow capture border around it while the run
+lasts. `--private WindowsTerminal` is refused: its tabs can hold other
+programs, so the agent could see or type into the wrong one. Start a shell in
+a console window of its own (`conhost.exe powershell`) and name the shell.
+A Store app is found by its own executable (`Notepad`, `CalculatorApp`), not by
+ApplicationFrameHost, which draws every Store app's frame:
+`--private ApplicationFrameHost` is refused for that reason. When no window
+matches, the error lists the visible windows it considered (title, executable
+file name, and why each did not count); titles can name your files, so edit
+them before sharing that list.
+Esc twice stops everything.
 
 Command results and replies go to stdout. The exit status is 0 when the task
 is done, when you stopped it with Esc twice, or when there was no `--text`
@@ -594,12 +605,12 @@ $env:CARGO_TARGET_DIR = "C:\ft"
 |---|---|---|
 | Process identity, window list | `OpenProcess` + `GetProcessTimes` (exited processes refused), `EnumWindows`, `IsWindowVisible`, `IsIconic`, `DWMWA_CLOAKED`, `DWMWA_EXTENDED_FRAME_BOUNDS` | `winlist.rs` |
 | Displays and coordinates | `EnumDisplayMonitors`, `GetDpiForMonitor` (`MDT_EFFECTIVE_DPI`): monitors in global points with their own scale; re-read for every frame (a change closes the streams) | core `privacy.rs`, `gate.rs`; `win/capture.rs` |
-| Capture, full screen | Windows.Graphics.Capture monitor item of the picked display, D3D11 staging readback, WIC JPEG; excluded apps' windows blacked out | `frame.rs` (crop, blacken, downscale to 1920 wide), core `gate.rs` (changed rect, 1 s heartbeat) |
+| Capture, full screen | Windows.Graphics.Capture monitor item of the picked display, D3D11 staging readback, WIC JPEG; excluded apps' windows blacked out; empty frames (a minimized or mid-resize window) are skipped | `frame.rs` (crop, blacken, fit the longer edge to 1920), core `gate.rs` (changed rect, 1 s heartbeat) |
 | Capture, Private mode | one capture item per top-level window of the target, composited on black; no window or a failed window capture means no frame; `Frame.owner` is the target; the owner and start time are re-read before and after each read and sharing stops when the app exits, is replaced or is excluded | `frame.rs` (composite), `winlist.rs` (paint order, excluded bindings), core `privacy.rs`, `session.rs` |
 | Accessibility | `IUIAutomation`, `ElementFromHandleBuildCache` on the target's windows, one cache request (control view, subtree) | `uia.rs` (`to_ax`, rect mapping, re-locating an element) |
 | Secure fields | `IsPassword` cached; the value is never in the cache request and is read afterwards for plain fields only, never for a password field or under one; a password field is never acted on by element; the same cached frames (never values or subtrees) are reported to the drawing layer so nothing is drawn over one | `uia.rs` (`reads_value`, `plan_act`), `win/ax.rs` (`secure_fields`); core `draw.rs` (`secure_covers`) |
 | Act, background | `InvokePattern`, `TogglePattern`, `SelectionItemPattern`, `ExpandCollapsePattern`, `ValuePattern.SetValue`, `SetFocus`; raw lines as messages posted to the target's own windows (`WindowFromPoint` checked against the target; keys go to the target thread's focus window, or, when Windows reports none because the app is in the background, its caret window, active window, then topmost window). The pointer never moves. Shortcuts with modifiers need drive mode. | `uia.rs` (`plan_act`), `background.rs`, `winlist.rs` (`first_window`) |
-| Act, drive | `SendInput`, every record tagged `EVENT_TAG` in `dwExtraInfo`; refused while the user holds left or right Shift, Ctrl, Alt or Win (keys the agent holds itself are left out); in Private mode every point and press must be on the target's window and keys go out only while it is in front; punctuation through `VkKeyScanExW` on the foreground layout; the agent's pointer glides at the pointer speed, the user's mouse is never paced | `keys.rs` (`drive`, `modifier_guard`, `require_on_target`), `pointer.rs` (`lane`) |
+| Act, drive | `SendInput`, every record tagged `EVENT_TAG` in `dwExtraInfo`; typed text goes one character per call with a 15 ms pause at every length (one burst lost and repeated characters in Windows 11 Notepad, and squeezing long lines down to 6 ms still corrupted 2,000-character runs, public #939); the brain refuses a Drive `type` line over 1,000 characters (about 15 s) and tells the model to split it; before each character after the first, a user key or button press, a scroll, lost hooks, a held modifier or another window in front stops the line and lets go of held keys; refused while the user holds left or right Shift, Ctrl, Alt or Win (keys the agent holds itself are left out); in Private mode every point and press must be on the target's window and keys go out only while it is in front; punctuation through `VkKeyScanExW` on the foreground layout; the agent's pointer glides at the pointer speed, the user's mouse is never paced | `keys.rs` (`drive`, `pace_typing`, `modifier_guard`, `require_on_target`), `pointer.rs` (`lane`) |
 | Act, protected targets | `OpenProcessToken` + `GetTokenInformation(TokenIntegrityLevel)`: a higher-integrity target (or one whose level cannot be read) is refused with `protected_target` before any posted message, `SendInput` or UIA action; whole-screen Drive checks the foreground window's process | `integrity.rs`, `win/probe.rs` (`integrity`, `protected`) |
 | Selection (background) | `GetFocusedElement` + `IUIAutomationTextPattern.GetDocumentRange().Select()` and `GetSelection` (the whole text is selected, never a password field); the next `type` sets `ValuePattern.SetValue` and reads the value back | `ax.select_all`, `replace_selection`; core `session.rs` |
 | Open, clipboard | `ShellExecuteW`, known folders and PATH `<name>.exe` lookup (`resolve_open`); `OpenClipboard`, `SetClipboardData` with the `PNG` format and `CF_UNICODETEXT` (the answer card's Copy) | `open.rs`, `win/desktop.rs`, `win/clipboard.rs`; core `clipboard.rs`, `draw.rs` (`for_insert`) |
@@ -895,30 +906,184 @@ SendInput with the pointer lane, the hooks, and the fixture's element
 numbering; the integrity refusal against a protected target is first
 tried there too. The OS-neutral modules listed above are fully tested on any OS.
 
+## Windows CI coverage
+
+The [CI workflow](../../.github/workflows/ci.yml) runs Clippy and the Rust
+client tests on a Windows runner, then the desktop end-to-end tests against
+the fixture app: capture, UI Automation and the hooks. The separate `msi` job
+builds the installer, proves the tray app and the built-in updates on the
+runner's desktop, then installs, checks and removes it.
+
+Try the release on your own setup and report differences, especially for
+particular apps, Windows versions and display configurations.
+
 ## Packaging
 
 `packaging/build-msi.ps1` builds `Freefall-<version>-x64.msi` (WiX 5, pinned):
 the release CLI and tray app in `bin\` (added to PATH), the tray dialogs'
 page in `bin\ui\` (Node.js builds `clients/windows/ui` with `npm ci`,
-`npm run typecheck` and `vite build`), the Inter typeface in `bin\fonts\` with its OFL licence, a
-Start menu shortcut to `freefall-tray.exe`, a standalone CPython in
-`brain\python\` checked against the SHA-256 you pass, the brain installed into
-it from this checkout with its `local-stt` extra and exactly pinned
-dependencies (wheels only, so the on-device speech runtime ships in the
-MSI as it does in the DMG), and
-`freefall-brain.cmd` to start it on loopback. After installing, the build
-imports `freefall`, `numpy`, `onnx_asr` and `onnxruntime` in the staged
-brain (a broken engine fails the build). No path of the build machine
-ships: the client is built with `--remap-path-prefix` for the checkout and
-the cargo home, pip installs with `--no-compile`, `direct_url.json` and the
-`Scripts\` launchers are removed, byte-code is compiled once with
-`python -B -m compileall -f -s <stage> -p brain\python --invalidation-mode unchecked-hash`,
-the brain runs with `-B`, and the build fails if any staged file still names
-the checkout, the stage folder or the cargo home. It builds a file; it does
-not sign, upload or publish. The `msi` CI job runs it and then
-`packaging/check-msi-tray.ps1` when the `FREEFALL_PY_URL` and
-`FREEFALL_PY_SHA256` repository variables are set.
+`npm run typecheck` and `vite build`), the Inter typeface in `bin\fonts\`
+with its OFL licence, the python.org Windows embeddable Python in
+`brain\python\` (version and SHA-256 pinned in the script), the brain and its
+dependencies next to it, `freefall-brain.cmd` to start it on loopback, and
+`freefall.cmd`. A Start menu shortcut launches `bin\freefall-tray.exe`, the
+tray app (one instance per signed-in user, with typed Ask, Status, Retry,
+Stop and Quit), while `freefall.cmd` starts the brain and asks for tasks in a
+terminal. Only `bin\` goes on PATH, so `bin\freefall-brain.cmd` runs the
+brain launcher one folder up: `freefall-brain.cmd` (arguments pass through,
+e.g. `--port 8799`) and `freefall-windows` both work by name in a new
+terminal (public #1105).
+
+- **Started by hand.** `freefall-windows` run from a terminal, without
+  `--fake`, starts the bundled brain itself when nothing listens at `--brain`
+  (public #1213: it used to stop at "connection refused"). It finds the brain
+  one folder above its own `bin\` (`brain\python\python.exe`), runs it the
+  way `freefall-brain.cmd` does on the `--brain` port, waits up to a minute
+  for it to listen, prints its notes (a missing model key, for one), and
+  stops it when the run ends; the brain also exits when the client's pipe to
+  it closes. If the brain exits before it listens, never listens, or dies
+  during the run, the error ends with the brain's own output, one `brain:`
+  line each. `--fake` never starts one (it is the Start menu entry's check),
+  and a client outside an install adds how to start a brain to "cannot reach
+  the brain".
+
+- **The brain proves it is ours.** A brain the client or the Start menu entry
+  starts gets a fresh 32-byte owner token in `FREEFALL_OWNER_TOKEN` (the
+  entry makes it with the bundled Python). Every client run sends a fresh
+  nonce and HMAC-SHA256(token, "freefall owner app\n" + nonce) in
+  `session.create` and needs HMAC-SHA256(token, "freefall owner brain\n" +
+  nonce) back in `session.created`: the Mac app's handshake. Until then the
+  client acts on nothing the brain sends (no command, element table or
+  confirmation reply), and without it the run stops with "brain not
+  verified" before any frame. The token never crosses the socket. If another
+  program (not a Freefall brain) holds the asked port, the client starts its
+  brain on the next free one, up to 10 ports on. A brain started by hand
+  (`freefall-brain.cmd`, no token) is used as it is, and the run prints
+  "brain not verified: this launch did not start the brain".
+
+- **A second launch.** A brain started with a token serves only the
+  Freefall that started it. A second Start menu launch, or
+  `freefall-windows` in a terminal, while that brain runs is refused by
+  it: the client says "another Freefall is running ... Close that Freefall
+  first (on Windows, the "Freefall brain" window on the taskbar)" and exits
+  3, and the Start menu entry prints "Freefall is already running" at once
+  instead of waiting a minute for a second brain that cannot get the port.
+  If the first launch's brain window was closed, `freefall-windows` starts
+  its own brain with a fresh token.
+
+- **Keys and hosted services.** The brain the client or the Start menu entry
+  starts keeps the keys set in the shell (that is where the planner's key
+  lives on Windows), but runs with `serve --only-named-hosted`: the safety
+  check and speech-to-text use a hosted model only when you named one
+  (`decider` / `stt` in the brain's config file, `FREEFALL_DECIDER` /
+  `FREEFALL_STT`, or `--decider` / `--stt` to `freefall-brain.cmd`).
+  Otherwise the safety check is the offline `local` checker and push to talk
+  is off, even with `OPENAI_API_KEY` set, and the brain prints a `note:`
+  saying so (public #1250). Every run then prints which hosted services the
+  brain sends the screen, text or audio to, from its `session.created`, for
+  example `hosted services the brain sends screen, text or audio to:
+  Anthropic (planner)`. A self-hosted server is named when its
+  `FREEFALL_<VENDOR>_BASE_URL` in this shell is not loopback; an
+  OpenAI-compatible server without one is named as "set in the brain's
+  config". `freefall-brain.cmd` run by hand does not add the flag.
+
+- **What a user sees.** The installer shows the license, its progress and a
+  last page that says where Freefall was installed and that it is in the
+  Start menu (WiX's UI extension, pinned to the WiX version). The Start menu
+  entry "Freefall" (all users) launches `bin\freefall-tray.exe`, the tray
+  app: its dialogs are WebView2 pages hosting the React UI from `bin\ui`, and
+  it starts its own brain through `freefall-brain.cmd` unless one already
+  answers. The installed `freefall.cmd` opens a terminal: it first says that
+  the Windows preview plans each task and shows what it would do, and does not
+  click or type yet. It starts the brain in its own minimized window through
+  `freefall-brain.cmd`, unless a brain already answers. It waits up to a
+  minute for the connection check to pass (`freefall-windows --fake` with no
+  task: fake backends, so the check installs no input hooks and captures no
+  screen), then asks for tasks and runs each one with `freefall-windows` in
+  dry-run. `cmd.exe` runs both launchers, so no new program ships for them;
+  the build writes them with CRLF line ends. Apps and features lists Freefall
+  with links to the project and its issues, and removes it.
+- **Package check.** Before installing anything, the `msi` CI job and the
+  release job run `scripts/ci/check_msi.py tables` on the built MSI. It reads
+  the MSI's own database and fails unless it ships `freefall.cmd`, both
+  `freefall-brain.cmd` copies, the client, the tray app, the brain's
+  `python.exe` and `LICENSE.txt`, the Start menu entry running
+  `bin\freefall-tray.exe`, the PATH entry, the setup pages and the upgrade
+  code. The v0.2.0 MSI had no launchers, no Start menu entry and no setup
+  pages (public #1440, #1462). The same script runs locally with msitools:
+  `python3 scripts/ci/check_msi.py tables <msi>`.
+- **No Visual C++ runtime needed.** The client links the C runtime in
+  (`+crt-static`): a clean Windows has no Visual C++ runtime, and the
+  v0.2.0 client needed `VCRUNTIME140.dll`. The CI runners have that runtime,
+  so the build checks the client's imports (`check_msi.py imports`) instead.
+- **Install check.** The `msi` CI job and the release job run
+  `packaging/check-msi.ps1` on the runner after the build. It installs the
+  MSI silently and checks the Apps and features entry (name, version,
+  publisher, uninstall command), the Start menu entry and its target
+  (`bin\freefall-tray.exe`), the installed files, that the installed brain
+  imports, and, with the PATH a new terminal gets, that `freefall-brain.cmd`
+  and `freefall-windows` are found by name and the brain starts by name.
+  Then it uninstalls and checks that the entry, the Start menu entry and the
+  folder are gone. The `msi` job also proves the tray item itself on the
+  runner's desktop with `packaging/check-msi-tray.ps1` (the Start menu
+  shortcut, the first-run page, Demo, Ask, Status, Stop, Retry, Quit, the
+  separate brain, the installed CLI and uninstall) and the built-in updates
+  with `packaging/check-msi-update.ps1`.
+
+- **Signed Python.** Windows Smart App Control, which runs only signed or
+  reputable code, blocked the unsigned `_asyncio.pyd` and `_overlapped.pyd` of
+  the earlier standalone CPython, so the brain could not start (public #810).
+  python.org's embeddable Python is signed, and the build fails unless every
+  `.exe`, `.dll` and `.pyd` in it has a valid signature from an exact,
+  expected signer, matched by certificate thumbprint and common name: the
+  Python Software Foundation for everything except `vcruntime140.dll` and
+  `vcruntime140_1.dll`, which are Microsoft's: their own signature ("Microsoft
+  Windows Software Compatibility Publisher"), or the Windows system catalog's
+  ("Microsoft Windows"), which Windows can report instead because it ships the
+  same DLLs. The SHA-256 pin on the archive fixes the files themselves. A
+  failed check lists every file that did not match.
+- **Hash-locked dependencies,** as the macOS DMG does: every dependency is an
+  exact pin in `pyproject.toml` (with `pywin32`, mcp's Windows-only
+  dependency, under a `sys_platform == 'win32'` marker), installed from
+  `scripts/brain-lock-windows.txt` (`python3 scripts/dmg_brain.py lock`
+  regenerates it with `uv pip compile --python-platform x86_64-pc-windows-msvc
+  --generate-hashes`) with `--require-hashes --no-deps`, wheels only, from
+  PyPI only, with `PIP_CONFIG_FILE` set to the null device and no `PIP_*`
+  variable from the build machine. The build fails if the lock and the pins
+  differ or if pip installed anything that is not an exact pin. The embeddable
+  Python has no pip, so a host Python of the same minor version installs into
+  its `Lib\site-packages` through a throwaway build venv, and the brain itself
+  is built offline (`--no-build-isolation --no-index`) with the locked
+  setuptools. The Windows lock ships the `local-stt` extra on Windows too, as
+  the DMG does (onnxruntime, onnx-asr, numpy), and the build imports them
+  before packaging, so the on-device speech runtime ships in the MSI.
+- **Only what the brain runs,** as the macOS DMG does (`PRUNE_SITE` in
+  `scripts/dmg_brain.py`). setuptools is left out after the build: its
+  unsigned launchers would ship, and its `distutils-precedence.pth` would run
+  at every brain start. Of pywin32 only what mcp imports stays: `pywintypes`,
+  `win32api`, `win32con` and `win32job` (with `_win32sysloader` and the
+  pywintypes DLL). Pythonwin, COM, ISAPI, the service host, the demos, tests,
+  headers and the other extension modules are left out. The build, and the
+  install check on the installed copy, import these modules and fail if they
+  do not load.
+- **Still unsigned:** the client, the tray app and the compiled parts of some
+  dependency wheels (cffi, cryptography, msgpack, pillow, pydantic-core,
+  pywin32, rpds-py, websockets). The build prints them; Smart App Control
+  judges those by reputation.
+- **Isolated brain:** `freefall-brain.cmd` runs `python.exe -I -B`, so user
+  site-packages, `PYTHONPATH` and `PYTHONUSERBASE` cannot load code into it.
+- **No build-machine paths:** the client is built with `--remap-path-prefix`
+  for the checkout and the cargo home, pip installs with `--no-compile`,
+  `direct_url.json` and the console-script launchers are removed, byte-code is
+  compiled once with
+  `python -B -m compileall -f -s <stage> -p brain\python --invalidation-mode unchecked-hash`,
+  and the build fails if any staged file still names the checkout, the stage
+  folder or the cargo home.
+
+It builds a file; it does not sign, upload or publish. The `msi` CI job runs it
+on every pull request, with Python 3.13 as the host, then proves the tray app
+and the built-in updates on the runner's desktop.
 
 ```
-pwsh clients/windows/packaging/build-msi.ps1 -PythonUrl <install_only archive URL> -PythonSha256 <hex>
+pwsh clients/windows/packaging/build-msi.ps1 -HostPython python
 ```

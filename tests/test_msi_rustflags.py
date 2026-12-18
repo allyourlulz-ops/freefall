@@ -7,8 +7,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from test_check_msi import pe
 
+REPO = Path(__file__).resolve().parents[1]
 SCRIPT = Path("clients/windows/packaging/build-msi.ps1")
+# build-msi.ps1 runs this on the client it built, so the fake checkout needs it.
+CHECK_MSI = Path("scripts/ci/check_msi.py")
 
 
 @pytest.mark.skipif(sys.platform != "win32" and not shutil.which("pwsh"), reason="needs PowerShell")
@@ -17,12 +21,26 @@ SCRIPT = Path("clients/windows/packaging/build-msi.ps1")
 def test_msi_restores_rustflags(tmp_path, original, outcome):
     script = tmp_path / SCRIPT
     script.parent.mkdir(parents=True)
-    shutil.copyfile(Path(__file__).resolve().parents[1] / SCRIPT, script)
+    shutil.copyfile(REPO / SCRIPT, script)
+    # The script copies the tray's typeface next to the exe.
+    shutil.copytree((REPO / SCRIPT).parent / "fonts", script.parent / "fonts")
+    (tmp_path / CHECK_MSI).parent.mkdir(parents=True)
+    shutil.copyfile(REPO / CHECK_MSI, tmp_path / CHECK_MSI)
     client = tmp_path / "clients/target/release/freefall-windows.exe"
     client.parent.mkdir(parents=True)
-    client.write_bytes(b"fixture")
+    client.write_bytes(pe(["KERNEL32.dll"]))  # a client the import check passes
     (client.parent / "freefall-tray.exe").write_bytes(b"tray fixture")
+    # The tray UI is built with npm before the Python download; a stand-in npm
+    # answers ci, typecheck and build, and leaves a built page behind.
+    ui = tmp_path / "clients/windows/ui"
+    (ui / "dist").mkdir(parents=True)
+    (ui / "package.json").write_text('{"name":"ui"}\n', encoding="utf-8")
+    (ui / "dist/index.html").write_text("<html></html>\n", encoding="utf-8")
+    fake_npm = tmp_path / "bin/npm.cmd"
+    fake_npm.parent.mkdir()
+    fake_npm.write_text("@exit /b 0\n", encoding="utf-8")
     env = dict(os.environ, CARGO_OUTCOME=outcome)
+    env["PATH"] = f"{fake_npm.parent}{os.pathsep}{env['PATH']}"
     if original is None:
         env.pop("RUSTFLAGS", None)
     else:
