@@ -25,6 +25,7 @@ pub mod agent;
 pub mod background;
 pub mod credentials;
 pub mod frame;
+pub mod history;
 pub mod hooks;
 pub mod integrity;
 pub mod keys;

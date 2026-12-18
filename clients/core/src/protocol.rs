@@ -448,7 +448,7 @@ pub struct TaskUpdated {
     pub state: String,
     pub title: String,
     /// The task's notes: the wire accepts one string or a list of them.
-    #[serde(default, deserialize_with = "notes_field", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "notes_field::deserialize", skip_serializing_if = "Option::is_none")]
     pub notes: Option<Vec<String>>,
     /// "user" (typed, spoken or re-activated in the app) or "model" (added
     /// by the model, delegated by Live or started by an MCP client).
@@ -457,6 +457,14 @@ pub struct TaskUpdated {
 }
 
 impl TaskUpdated {
+    /// The task id as text: the wire accepts an integer or a string, and the
+    /// brain numbers tasks per session.
+    pub fn id_string(&self) -> String {
+        match &self.task_id {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        }
+    }
     /// True only for a task the user started in the app: the app's memory
     /// keeps those, never a task the model added or an older brain's task.
     pub fn started_by_user(&self) -> bool {
@@ -617,6 +625,7 @@ pub fn encode(kind: &str, session: Option<&str>, ts: f64, id: u64, data: &impl S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn modes_use_wire_names() {
