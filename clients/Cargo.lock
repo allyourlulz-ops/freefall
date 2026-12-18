@@ -751,6 +751,7 @@ version = "0.2.0"
 dependencies = [
  "freefall-client-core",
  "raw-window-handle",
+ "serde",
  "serde_json",
  "windows",
  "wry",
