@@ -780,6 +780,30 @@ and 405 ms model response to input posted (planner 166 ms), 41.8 frames to
 the model per minute (planner 37.0), and the frame guard checked 17 Live
 and 9 planner frames with none held or blocked.
 
+The proof passed again on the MSI with the task history, memory, per-app
+notes and configurable shortcuts (sha256
+`1086E5BCAB15F3DC4C6472229F7435624DD5E3DB4EE54198A75B4204F780E00B`): the
+Ask page's **Recent** list showed the finished Demo task (**Find the most
+obvious button**), and its **History** window listed the task under
+**Today** with the six clocks (**See**, **Send**, **Think**, **Act**,
+**App**, **Check**), a search field named **Search tasks**, **Replay in
+Dry-run** and **Copy log** enabled and **Close**; the **What is sent** page
+showed **Memory** on by default (**Nothing remembered yet.**, **Clear
+memory**) and **Notes for one app** (**No app notes yet.**, **Choose a
+running app**, **Add note**); the Voice page's **Push to talk (hold)**
+(**Ctrl+Space**), **Open the command box** (**Win+Shift+Space**) and **Also
+stop with** (**None**) recorders waited for keys on **Change**, cancelled
+on **Esc**, refused **Ctrl+Space** for stop (`Ctrl+Space is already a
+Freefall shortcut.`), took **Ctrl+Alt+F9** (now with **Remove**) and let it
+be removed, and **Remove** turned open off (**None**, read out as **None**)
+until **Win+Shift+Space** was recorded again, through the same eight steps.
+On that PC the core tests (44 unit, 6 brain, 43 session and 3 spec tests),
+the 105 Windows library tests (the history book and memory store, the notes
+parser, the shortcut presets and conflicts, the settings catalog keys),
+clippy with warnings denied, rustfmt, the UI typecheck, ruff and pytest
+(128 tests, including the Windows control end-to-end and the local MCP
+bridge checks) all passed.
+
 Still first tested on a real desktop by `FREEFALL_WINDOWS_E2E=1` (the
 `windows-latest` CI job): capture (monitor and per-window, the first-frame
 wait, resize handling), the WIC JPEG settings, the UIA cache request and
