@@ -481,7 +481,9 @@ try {
   $st.healthy = $false
   $st.launches = 0
   $st.brainFailures = 0
-  Set-Content -LiteralPath $StateFile -Value ($st | ConvertTo-Json) -Encoding UTF8
+  # ASCII, not UTF8: Windows PowerShell's UTF8 writes a byte order mark,
+  # which the app's JSON reader does not take.
+  Set-Content -LiteralPath $StateFile -Value ($st | ConvertTo-Json) -Encoding ASCII
   $tray = Start-Process -FilePath $TrayExe -PassThru
   $AppPid = $tray.Id
   $ask = Show-Ask 40
