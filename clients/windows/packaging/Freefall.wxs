@@ -1,5 +1,4 @@
 <!--
-<!--
   Freefall for Windows: the CLI, the tray app and the bundled brain (python.org's
   signed embeddable CPython with the brain and its pinned dependencies). WiX
   Toolset 5 and its UI extension, built by build-msi.ps1, which stages the
@@ -14,7 +13,6 @@
 
   Built on the public msi job, which also installs it, checks it and removes
   it (check-msi.ps1 and check-msi-tray.ps1).
--->
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">

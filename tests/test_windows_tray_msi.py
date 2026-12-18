@@ -289,7 +289,7 @@ def test_windows_drawings_companion_and_answer_cards():
     lines = (ROOT / "clients/core/src/lines.rs").read_text(encoding="utf-8")
     for needle in ["Draw(DrawSpec)", "ClearInk", "PointElement", '"clear"', "fn parse_point"]:
         assert needle in lines, needle
-    protocol = (ROOT / "clients/core/src/protocol.rs").read_text(encoding="utf-8")
+    protocol = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "clients/protocol/src").glob("*.rs")))
     for needle in ["pub struct AnswerInsert", "pub struct DrawEvent", '"draw"', "CAP_DRAW_VISIBLE"]:
         assert needle in protocol, needle
     backend = (ROOT / "clients/core/src/backend.rs").read_text(encoding="utf-8")
@@ -400,7 +400,7 @@ def test_windows_voice_push_to_talk_spoken_replies_and_speech_models():
         "removal_error",
     ]:
         assert needle in voice, needle
-    protocol = (ROOT / "clients/core/src/protocol.rs").read_text(encoding="utf-8")
+    protocol = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "clients/protocol/src").glob("*.rs")))
     assert "pub struct InputAudioEnd" in protocol
     assert '"voice.out"' in protocol
     spec = (ROOT / "protocol/freefall-protocol.v1.json").read_text(encoding="utf-8")
@@ -552,7 +552,7 @@ def test_windows_voice_push_to_talk_spoken_replies_and_speech_models():
 
 
 def test_windows_live_voice_screen_benchmark_and_tray_preview():
-    protocol = (ROOT / "clients/core/src/protocol.rs").read_text(encoding="utf-8")
+    protocol = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "clients/protocol/src").glob("*.rs")))
     for needle in [
         "pub const CAPABILITIES: [&str; 5]",
         '"live"',
@@ -696,7 +696,7 @@ def test_the_readme_names_the_tray_lifecycle():
 
 
 def test_windows_tasks_history_shortcuts_notes_and_memory():
-    protocol = (ROOT / "clients/core/src/protocol.rs").read_text(encoding="utf-8")
+    protocol = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "clients/protocol/src").glob("*.rs")))
     for needle in [
         "pub struct TaskUpdated",
         "pub struct ClockReport",

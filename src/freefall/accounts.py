@@ -141,15 +141,21 @@ def run_status(argv: list[str], env: dict[str, str], cwd: str, timeout: float = 
     except subprocess.TimeoutExpired:
         if posix:
             try:
-                os.killpg(p.pid, signal.SIGKILL)
+                if hasattr(os, "killpg") and hasattr(signal, "SIGKILL"):
+                    os.killpg(p.pid, signal.SIGKILL)
+                else:
+                    p.kill()
             except OSError:
                 p.kill()
         else:
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(p.pid)],
-                capture_output=True,
-                stdin=subprocess.DEVNULL,
-            )
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(p.pid)],
+                    capture_output=True,
+                    stdin=subprocess.DEVNULL,
+                )
+            except OSError:
+                p.kill()
         try:
             p.communicate(timeout=1)
         except subprocess.TimeoutExpired:
