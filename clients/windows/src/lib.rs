@@ -37,6 +37,7 @@ pub mod sharing;
 pub mod tray;
 pub mod theme;
 pub mod uia;
+pub mod update;
 pub mod winlist;
 
 #[cfg(windows)]

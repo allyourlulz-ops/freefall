@@ -705,6 +705,13 @@ pub struct Settings {
     /// The drawing layer reaches the model's frames (`draw.visible`, full
     /// screen only, never Private). On by default.
     pub drawings_visible: bool,
+    /// Check GitHub once a day for a newer signed release (Set up… > What
+    /// is sent). Off by default: until it is on, or the user clicks "Check
+    /// for Updates…", Freefall makes no update request. Only tells; it
+    /// never downloads by itself.
+    pub update_daily: bool,
+    /// When the last update check ran (unix seconds); 0 = never.
+    pub update_last_check: u64,
 }
 
 impl Default for Settings {
@@ -737,6 +744,8 @@ impl Default for Settings {
             pointer_speed: PointerSpeed::Normal,
             drawings: true,
             drawings_visible: true,
+            update_daily: false,
+            update_last_check: 0,
         }
     }
 }
@@ -1036,6 +1045,18 @@ pub fn parse_settings(text: &str) -> Settings {
                     s.drawings_visible = false;
                 }
             }
+            "update_daily" => {
+                if value == "1" {
+                    s.update_daily = true;
+                } else if value == "0" {
+                    s.update_daily = false;
+                }
+            }
+            "update_last_check" => {
+                if let Ok(n) = value.parse::<u64>() {
+                    s.update_last_check = n;
+                }
+            }
             _ => {}
         }
     }
@@ -1098,6 +1119,10 @@ pub fn render_settings(s: &Settings) -> String {
     out.push_str(&format!("pointer_speed={}\n", s.pointer_speed.as_str()));
     out.push_str(&format!("drawings={}\n", u8::from(s.drawings)));
     out.push_str(&format!("drawings_visible={}\n", u8::from(s.drawings_visible)));
+    out.push_str(&format!("update_daily={}\n", u8::from(s.update_daily)));
+    if s.update_last_check > 0 {
+        out.push_str(&format!("update_last_check={}\n", s.update_last_check));
+    }
     out
 }
 
@@ -1278,6 +1303,26 @@ pub fn notes_command(
     Ok((program, crate::app_notes::args(action, app, note, None)))
 }
 
+/// The brain's update command run by the bundled brain's Python directly:
+/// `freefall update check --json` (or `download --json --progress --to
+/// DIR`), in isolated mode (`-I`) so the user's Python setup stays out.
+/// `--platform windows-x64` and this build's version are passed; the
+/// signed manifest and the SHA-256 are checked by the brain.
+pub fn update_command(
+    exe: &Path,
+    python_override: Option<PathBuf>,
+    download_to: Option<&str>,
+) -> Result<(PathBuf, Vec<String>), String> {
+    let program = python_program(exe, python_override)?;
+    let rest = match download_to {
+        Some(dir) => crate::update::download_args(crate::update::VERSION, dir),
+        None => crate::update::check_args(crate::update::VERSION),
+    };
+    let mut args = vec!["-I".to_string(), "-B".to_string()];
+    args.extend(rest);
+    Ok((program, args))
+}
+
 /// The brain's on-device speech model command: `speech-model status`,
 /// `install` or `remove` one model (the recommended `parakeet:v3` by
 /// default). It runs the bundled brain's Python directly, so status,
@@ -1363,6 +1408,8 @@ mod tests {
             pointer_speed: PointerSpeed::Slow,
             drawings: false,
             drawings_visible: false,
+            update_daily: true,
+            update_last_check: 1_800_000_000,
         };
         assert_eq!(parse_settings(&render_settings(&s)), s);
         assert_eq!(parse_settings("onboarded=yes\ndemo=0\n"), Settings::default());
@@ -1458,6 +1505,59 @@ mod tests {
         assert_eq!((p.drawings, p.drawings_visible), (false, true));
         let p = parse_settings("drawings=1\ndrawings_visible=0\n");
         assert_eq!((p.drawings, p.drawings_visible), (true, false));
+    }
+
+    #[test]
+    fn update_settings_are_opt_in_and_round_trip() {
+        let d = Settings::default();
+        assert!(!d.update_daily, "the daily check is off by default");
+        assert_eq!(d.update_last_check, 0, "never checked yet");
+        let s = Settings {
+            update_daily: true,
+            update_last_check: 1_800_000_000,
+            ..Settings::default()
+        };
+        assert_eq!(parse_settings(&render_settings(&s)), s);
+        assert!(!render_settings(&Settings::default()).contains("update_last_check"));
+        let p = parse_settings("update_daily=1\nupdate_last_check=1800000000\n");
+        assert_eq!((p.update_daily, p.update_last_check), (true, 1_800_000_000));
+        let p = parse_settings("update_daily=yes\nupdate_last_check=soon\n");
+        assert_eq!((p.update_daily, p.update_last_check), (false, 0));
+        let p = parse_settings("update_daily=0\n");
+        assert!(!p.update_daily);
+    }
+
+    #[test]
+    fn the_update_command_runs_the_brains_updater() {
+        let dir = std::env::temp_dir().join(format!("freefall-tray-update-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("bin").join("freefall-tray.exe");
+        let py = dir.join("python.exe");
+        std::fs::write(&py, b"").unwrap();
+        let (_, args) = update_command(&exe, Some(py.clone()), None).unwrap();
+        assert_eq!(args[0], "-I");
+        let head: Vec<&str> = args[1..].iter().map(String::as_str).collect();
+        assert_eq!(
+            head,
+            [
+                "-B",
+                "-m",
+                "freefall.cli",
+                "update",
+                "check",
+                "--json",
+                "--current",
+                crate::update::VERSION,
+                "--platform",
+                "windows-x64"
+            ]
+        );
+        let (_, args) =
+            update_command(&exe, Some(py.clone()), Some("C:\\p\\Updates")).unwrap();
+        assert!(args.windows(2).any(|w| w == ["--to", "C:\\p\\Updates"]));
+        assert!(args.iter().any(|a| a == "download"));
+        assert!(args.iter().any(|a| a == "--progress"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -196,6 +196,7 @@ pub(crate) fn open(
         Kind::Ask => "ask",
         Kind::Status => "status",
         Kind::History => "history",
+        Kind::Update => "update",
         Kind::Tray => return Ok(()),
     };
     let theme = if dark { "dark" } else { "light" };
@@ -313,6 +314,32 @@ pub(crate) fn notes(hwnd: HWND, answer: &crate::app_notes::Answer) {
 /// Post why a shortcut could not be registered (another app holds it).
 pub(crate) fn shortcut_notes(hwnd: HWND, open: Option<&str>, shortcut: Option<&str>) {
     let message = serde_json::json!({ "openNote": open, "shortcutNote": shortcut });
+    send(hwnd, &message.to_string());
+}
+
+/// Post one explicit update prompt (the title, the detail and the buttons
+/// with what each does) to the update prompt window.
+pub(crate) fn update_prompt(hwnd: HWND, prompt: &crate::update::Prompt) {
+    let buttons: Vec<serde_json::Value> = prompt
+        .buttons
+        .iter()
+        .map(|(label, action)| serde_json::json!({ "label": label, "action": action.as_str() }))
+        .collect();
+    let message = serde_json::json!({
+        "updatePrompt": {
+            "kind": prompt.kind.as_str(),
+            "title": prompt.title,
+            "detail": prompt.detail,
+            "buttons": buttons,
+        }
+    });
+    send(hwnd, &message.to_string());
+}
+
+/// Post (or clear) the one line the Ask page shows when the daily update
+/// check found a release.
+pub(crate) fn update_note(hwnd: HWND, note: Option<&str>) {
+    let message = serde_json::json!({ "updateNote": note });
     send(hwnd, &message.to_string());
 }
 
@@ -443,6 +470,7 @@ pub(crate) fn first_run(
     // recursion limit.
     catalog["openNote"] = serde_json::json!(open_note);
     catalog["shortcutNote"] = serde_json::json!(shortcut_note);
+    catalog["update_daily"] = serde_json::json!(settings.update_daily);
     let message = format!("{{\"firstRun\":{},\"onboarding\":{catalog}}}", json(text));
     send(hwnd, &message);
 }

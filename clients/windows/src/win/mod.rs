@@ -20,6 +20,7 @@ pub mod speech;
 pub mod speechmodel;
 #[rustfmt::skip]
 pub mod tray;
+pub mod update;
 pub mod web;
 
 use freefall_client_core::backend::Backends;

@@ -102,6 +102,7 @@ type OnboardingInfo = {
   openNote?: string | null
   shortcutNote?: string | null
   memory?: boolean
+  update_daily?: boolean
   microphone?: string
   microphones?: string[]
   voice_engine?: string
@@ -138,6 +139,12 @@ type CheckReport = {
   disclosure?: Disclosure
 }
 type KeySaved = { account: string; ok: boolean; error?: string | null }
+type UpdatePromptInfo = {
+  kind: 'download' | 'restart' | 'rollback' | 'notice' | 'error'
+  title: string
+  detail: string
+  buttons: { label: string; action: string }[]
+}
 type Received = {
   status?: Status
   firstRun?: string
@@ -151,6 +158,8 @@ type Received = {
   memory?: MemoryInfo
   notes?: NotesAnswer
   history?: TaskInfo[]
+  updatePrompt?: UpdatePromptInfo
+  updateNote?: string | null
   openNote?: string | null
   shortcutNote?: string | null
   error?: string
@@ -201,6 +210,8 @@ export function mount() {
       if (message.notes) received.notes = message.notes
       if (message.openNote !== undefined) received.openNote = message.openNote
       if (message.shortcutNote !== undefined) received.shortcutNote = message.shortcutNote
+      if (message.updatePrompt !== undefined) received.updatePrompt = message.updatePrompt
+      if (message.updateNote !== undefined) received.updateNote = message.updateNote
       for (const listener of listeners) listener(message)
       start()
     },
@@ -920,6 +931,7 @@ function Onboarding({
   )
   const [stopKey, setStopKey] = useState<string | null>(info?.stop_key ?? null)
   const [memory, setMemory] = useState(info?.memory ?? true)
+  const [updateDaily, setUpdateDaily] = useState(info?.update_daily ?? false)
   const [microphone, setMicrophone] = useState(info?.microphone ?? '')
   const [voiceEngine, setVoiceEngine] = useState(info?.voice_engine ?? 'system')
   const [voiceName, setVoiceName] = useState(info?.voice_name ?? '')
@@ -994,6 +1006,7 @@ function Onboarding({
     setOpenNote(info.openNote ?? null)
     setShortcutNote(info.shortcutNote ?? null)
     setMemory(info.memory ?? true)
+    setUpdateDaily(info.update_daily ?? false)
     setAccepted(info.accepted)
     setKeysSaved(info.keysSaved)
   }, [info])
@@ -1021,6 +1034,7 @@ function Onboarding({
           open_key: openKey,
           stop_key: stopKey,
           memory,
+          update_daily: updateDaily,
           microphone,
           voice_engine: voiceEngine,
           voice_name: voiceName,
@@ -1212,6 +1226,7 @@ function Onboarding({
       open_key: openKey,
       stop_key: stopKey,
       memory,
+      update_daily: updateDaily,
       microphone,
       voice_engine: voiceEngine,
       voice_name: voiceName,
@@ -1940,6 +1955,40 @@ function Onboarding({
                   </p>
                 ) : null}
               </div>
+
+              <div className="flex flex-col gap-1.5">
+                <h2 className="text-[14px] font-semibold text-(--ink)">Updates</h2>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={updateDaily}
+                  aria-label="Check for updates once a day"
+                  onClick={() => setUpdateDaily((on) => !on)}
+                  className="flex items-center justify-between rounded-xl border border-black/10 bg-white/50 px-3 py-2.5 text-left dark:border-white/10 dark:bg-white/5"
+                >
+                  <span className="flex flex-col">
+                    <span className="text-[13px] font-semibold text-(--ink)">
+                      Check for updates once a day: {updateDaily ? 'On' : 'Off'}
+                    </span>
+                    <span className="text-[11.5px] leading-4 text-(--ink-2)">
+                      Asks GitHub for a newer signed release and only tells you; nothing downloads without your OK.
+                      Off: Freefall checks only when you pick Check for Updates in the tray's right-click menu.
+                    </span>
+                  </span>
+                  <span
+                    aria-hidden
+                    className={`relative ml-2 h-[22px] w-[38px] shrink-0 rounded-full transition-colors ${
+                      updateDaily ? 'bg-[#FF6233]' : 'bg-black/20 dark:bg-white/20'
+                    }`}
+                  >
+                    <motion.span
+                      animate={{ x: updateDaily ? 16 : 0 }}
+                      transition={reduce ? { duration: 0 } : KNOB}
+                      className="absolute top-[2px] left-[2px] size-[18px] rounded-full bg-white"
+                    />
+                  </span>
+                </button>
+              </div>
             </div>
           ) : null}
 
@@ -2413,7 +2462,7 @@ function Onboarding({
   )
 }
 
-function Ask({ status }: { status?: Status }) {
+function Ask({ status, updateNote }: { status?: Status; updateNote?: string | null }) {
   const [text, setText] = useState('')
   const typed = useRef('')
   typed.current = text
@@ -2495,6 +2544,20 @@ function Ask({ status }: { status?: Status }) {
         >
           {status?.voice_note ?? ''}
         </div>
+        {updateNote ? (
+          <div
+            role="status"
+            className="mx-10 mt-1 flex shrink-0 items-center gap-2 rounded-xl border border-black/10 bg-white/50 px-3 py-2 text-[12px] leading-4 text-(--ink-2) dark:border-white/10 dark:bg-white/5"
+          >
+            <span className="min-w-0 flex-1">{updateNote}</span>
+            <GlassButton size="sm" onClick={() => post({ type: 'updateNote', action: 'download' })}>
+              Download…
+            </GlassButton>
+            <GlassButton size="sm" onClick={() => post({ type: 'updateNote', action: 'later' })}>
+              Later
+            </GlassButton>
+          </div>
+        ) : null}
         <SummaryWithTasks status={status} className="mx-10 mt-3 flex-1" />
         <footer className="flex h-[72px] shrink-0 items-center justify-between px-10 pb-8">
           <span className="text-[12px] leading-4 text-(--ink-3)">
@@ -2858,17 +2921,66 @@ function HistoryWindow({ history }: { history: TaskInfo[] }) {
   )
 }
 
+function UpdatePromptWindow({ prompt }: { prompt?: UpdatePromptInfo }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') post({ type: 'updatePrompt', action: 'later' })
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  return (
+    <Stage height={360}>
+      <Scene tone={tone} />
+      <GlassStyles />
+      <div className="relative z-10 flex h-full w-full flex-col">
+        <header className="flex h-[64px] shrink-0 items-center gap-2.5 px-10" {...drag(post)}>
+          <Droplet size={28} />
+          <span className="text-[18px] leading-none font-semibold text-(--ink)">Freefall update</span>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto px-10">
+          {prompt ? (
+            <div className="flex flex-col gap-2.5">
+              <h1 className="text-[17px] leading-6 font-semibold text-(--ink)">{prompt.title}</h1>
+              {prompt.detail ? (
+                <p className="text-[13px] leading-5 whitespace-pre-line text-(--ink-2)">{prompt.detail}</p>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+        <footer className="flex h-[72px] shrink-0 items-center justify-end gap-2 px-10">
+          {(prompt?.buttons ?? []).map((button, i) => (
+            <GlassButton
+              key={button.action}
+              size="md"
+              material={i === 0 ? 'tinted' : 'clear'}
+              className={i === 0 ? 'bg-[#FF6233] text-white' : undefined}
+              onClick={() => post({ type: 'updatePrompt', action: button.action })}
+            >
+              {button.label}
+            </GlassButton>
+          ))}
+        </footer>
+      </div>
+    </Stage>
+  )
+}
+
 export function App({ initial }: { initial: Received }) {
   const [status, setStatus] = useState<Status | undefined>(initial.status)
   const [firstRun, setFirstRun] = useState(initial.firstRun ?? '')
   const [info, setInfo] = useState<OnboardingInfo | undefined>(initial.onboarding)
   const [history, setHistory] = useState<TaskInfo[]>(initial.history ?? [])
+  const [updatePrompt, setUpdatePrompt] = useState<UpdatePromptInfo | undefined>(initial.updatePrompt)
+  const [updateNote, setUpdateNote] = useState<string | null>(initial.updateNote ?? null)
   useEffect(() => {
     const onMessage = (message: Received) => {
       if (message.status) setStatus(message.status)
       if (message.firstRun !== undefined) setFirstRun(message.firstRun)
       if (message.onboarding) setInfo(message.onboarding)
       if (message.history) setHistory(message.history)
+      if (message.updatePrompt) setUpdatePrompt(message.updatePrompt)
+      if (message.updateNote !== undefined) setUpdateNote(message.updateNote)
     }
     listeners.add(onMessage)
     onMessage(initial)
@@ -2887,7 +2999,8 @@ export function App({ initial }: { initial: Received }) {
         initialShortcutNote={initial.shortcutNote}
       />
     )
+  if (kind === 'update') return <UpdatePromptWindow prompt={updatePrompt} />
   if (kind === 'status') return <StatusWindow status={status} />
   if (kind === 'history') return <HistoryWindow history={history} />
-  return <Ask status={status} />
+  return <Ask status={status} updateNote={updateNote} />
 }

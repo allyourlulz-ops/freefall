@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::ptr::null_mut;
 use std::rc::Rc;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 thread_local! {
     /// Pages that posted `ready` while the tray state was borrowed (the
@@ -188,6 +189,12 @@ fn run_app() -> i32 {
         Some(super::audio::talk_held),
     );
     let app = Rc::new(RefCell::new(TrayApp::new(worker, settings, paths.settings.clone())));
+    // A build an update installed counts its launch: two failed brain
+    // starts in a row offer to go back to the previous version.
+    crate::update::record_launch(
+        &crate::update::state_path(&paths.data_dir),
+        crate::update::VERSION,
+    );
     let tray = match app.borrow_mut().create_tray(&app) {
         Ok(h) => h,
         Err(e) => {
@@ -325,6 +332,10 @@ const CMD_DISPLAY_BASE: u32 = 1100;
 const CMD_APP_BASE: u32 = 1200;
 const CMD_LIVE: u32 = 1007;
 const CMD_HISTORY: u32 = 1008;
+// Check for Updates…: the title follows the update phase. Go back to
+// Freefall X… appears when the last update's brain failed twice.
+const CMD_UPDATE: u32 = 1009;
+const CMD_ROLLBACK: u32 = 1010;
 /// The global hotkeys registered for the open and stop shortcuts.
 const HOTKEY_OPEN: i32 = 1;
 const HOTKEY_STOP: i32 = 2;
@@ -411,6 +422,7 @@ pub(crate) enum Kind {
     Ask,
     Status,
     History,
+    Update,
 }
 
 struct WindowState {
@@ -449,6 +461,21 @@ struct TrayApp {
     speech_remove_output: Vec<String>,
     /// The last speech state posted to the onboarding page.
     speech_posted: Option<serde_json::Value>,
+    /// The built-in updater: its phase (the tray menu's title follows it).
+    update: crate::update::Phase,
+    /// The explicit prompt window (Kind::Update) and the prompt it shows.
+    update_prompt: Option<crate::update::Prompt>,
+    update_window: Option<HWND>,
+    /// What started the check or download in flight (a click or the daily check).
+    update_trigger: crate::update::Trigger,
+    /// Where "Release notes" and "View releases" open, from the last answer.
+    update_notes_url: Option<String>,
+    update_releases_url: Option<String>,
+    /// The line the Ask page shows when the daily check found a release.
+    update_note: Option<String>,
+    /// The hourly daily-check tick and the app's start (its first tick 30 s on).
+    update_started: Instant,
+    update_tick: Instant,
     icon_added: bool,
     quitting: bool,
 }
@@ -483,6 +510,15 @@ impl TrayApp {
             speech: SpeechModels::default(),
             speech_remove_output: Vec::new(),
             speech_posted: None,
+            update: crate::update::Phase::Idle,
+            update_prompt: None,
+            update_window: None,
+            update_trigger: crate::update::Trigger::Daily,
+            update_notes_url: None,
+            update_releases_url: None,
+            update_note: None,
+            update_started: Instant::now(),
+            update_tick: Instant::now(),
             icon_added: false,
             quitting: false,
         }
@@ -558,7 +594,7 @@ impl TrayApp {
         }
     }
 
-    fn poll(&mut self) {
+    fn poll(&mut self, app: &Rc<RefCell<TrayApp>>) {
         super::web::reap();
         if let Some((key, result)) = super::diagnose::take()
             && let Some(hwnd) = self.onboarding
@@ -567,6 +603,7 @@ impl TrayApp {
         }
         self.sync_speech();
         self.sync_notes();
+        self.sync_update(app);
         let ready: Vec<(Kind, HWND)> = PENDING.with(|p| p.borrow_mut().drain(..).collect());
         for (kind, hwnd) in ready {
             send_state(self, kind, hwnd);
@@ -578,9 +615,19 @@ impl TrayApp {
         if let Some(s) = latest
             && s != self.status
         {
+            let before = self.status.phase;
             self.status = s;
             self.update_tip();
             self.refresh_windows();
+            // A brain that fails to start after an update counts towards the
+            // rollback; one that starts confirms the update.
+            if before == Phase::Starting {
+                match self.status.phase {
+                    Phase::Ready | Phase::Running => self.brain_health(true, app),
+                    Phase::Error => self.brain_health(false, app),
+                    _ => {}
+                }
+            }
         }
     }
 
@@ -779,6 +826,558 @@ impl TrayApp {
         }
     }
 
+    /// The profile folder (`%LOCALAPPDATA%\Freefall`): the settings, the
+    /// update state, the kept previous MSI and the download folder live there.
+    fn profile(&self) -> PathBuf {
+        self.settings_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default()
+    }
+
+    fn tray_exe() -> PathBuf {
+        std::env::current_exe().unwrap_or_else(|_| PathBuf::from("freefall-tray.exe"))
+    }
+
+    fn python_fallback() -> Option<PathBuf> {
+        std::env::var_os("FREEFALL_WINDOWS_PYTHON")
+            .or_else(|| std::env::var_os("FREEFALL_PYTHON"))
+            .map(PathBuf::from)
+    }
+
+    /// Show one explicit update prompt (the prompt window) and keep it for
+    /// the page to ask for when it loads.
+    fn show_update_prompt(
+        &mut self,
+        app: &Rc<RefCell<TrayApp>>,
+        prompt: crate::update::Prompt,
+    ) -> Result<(), String> {
+        if let Some(h) = self.update_window {
+            self.update_prompt = Some(prompt);
+            if let Some(p) = &self.update_prompt {
+                super::web::update_prompt(h, p);
+            }
+            present(h);
+            return Ok(());
+        }
+        let hwnd = create_window_for(
+            Kind::Update,
+            crate::update::PROMPT_TITLE,
+            800,
+            360,
+            self.hinstance,
+            app.clone(),
+        )?;
+        self.update_window = Some(hwnd);
+        self.update_prompt = Some(prompt);
+        present(hwnd);
+        Ok(())
+    }
+
+    fn close_update_prompt(&mut self) {
+        self.update_prompt = None;
+        if let Some(h) = self.update_window.take() {
+            let _ = unsafe { DestroyWindow(h) };
+        }
+    }
+
+    fn set_update_note(&mut self, note: Option<String>) {
+        if self.update_note == note {
+            return;
+        }
+        self.update_note = note.clone();
+        if let Some(h) = self.ask {
+            super::web::update_note(h, note.as_deref());
+        }
+    }
+
+    /// The hourly daily-check tick: a check 30 s after the launch and then
+    /// at most once a day while the opt-in is on (never while a check runs).
+    fn update_daily_tick(&mut self, app: &Rc<RefCell<TrayApp>>) {
+        if self.update_started.elapsed() < Duration::from_secs(30) {
+            return;
+        }
+        if self.update_tick.elapsed() < Duration::from_secs(3600) {
+            return;
+        }
+        self.update_tick = Instant::now();
+        if !self.settings.onboarded || !matches!(self.update, crate::update::Phase::Idle) {
+            return;
+        }
+        let last = (self.settings.update_last_check > 0).then_some(self.settings.update_last_check);
+        if crate::update::should_check(
+            crate::update::Trigger::Daily,
+            self.settings.update_daily,
+            last,
+            crate::update::now_secs(),
+        ) {
+            self.start_check(app, crate::update::Trigger::Daily);
+        }
+    }
+
+    /// The update command's end and the download progress: the answer is
+    /// read, the next prompt shown (the daily check only tells) and the
+    /// menu follows the phase.
+    fn sync_update(&mut self, app: &Rc<RefCell<TrayApp>>) {
+        if let Some(done) = super::update::poll() {
+            match done.job {
+                super::update::Job::Check => self.finish_check(app, done),
+                super::update::Job::Download => self.finish_download(app, done),
+            }
+        }
+        if let crate::update::Phase::Downloading { offer, percent } = self.update.clone()
+            && let Some((done, total)) = super::update::peek_progress()
+        {
+            let p = crate::update::percent(done, total);
+            if p != percent {
+                self.update = crate::update::Phase::Downloading {
+                    offer,
+                    percent: p,
+                };
+            }
+        }
+        self.update_daily_tick(app);
+    }
+
+    /// Ask GitHub once (in the brain) for a newer signed release: only
+    /// when the user clicks "Check for Updates…", or the opt-in daily check
+    /// is on and a day passed since the last one.
+    fn start_check(&mut self, app: &Rc<RefCell<TrayApp>>, trigger: crate::update::Trigger) {
+        if !matches!(self.update, crate::update::Phase::Idle) {
+            return;
+        }
+        let last = (self.settings.update_last_check > 0).then_some(self.settings.update_last_check);
+        if !crate::update::should_check(
+            trigger,
+            self.settings.update_daily,
+            last,
+            crate::update::now_secs(),
+        ) {
+            return;
+        }
+        let exe = Self::tray_exe();
+        let built = tray::update_command(&exe, Self::python_fallback(), None);
+        let (program, args) = match built {
+            Ok(c) => c,
+            Err(e) => {
+                if trigger == crate::update::Trigger::User {
+                    let prompt = crate::update::fail_prompt(&e, None);
+                    let _ = self.show_update_prompt(app, prompt);
+                }
+                return;
+            }
+        };
+        self.update_trigger = trigger;
+        self.update = crate::update::Phase::Checking;
+        if !super::update::start(super::update::Job::Check, &program, &args) {
+            self.update = crate::update::Phase::Idle;
+        }
+    }
+
+    fn finish_check(&mut self, app: &Rc<RefCell<TrayApp>>, done: super::update::Finished) {
+        let trigger = self.update_trigger;
+        self.update = crate::update::Phase::Idle;
+        // The check happened: the daily one waits a day from now.
+        let now = crate::update::now_secs();
+        if self.settings.update_last_check != now {
+            self.settings.update_last_check = now;
+            let _ = tray::save_settings(&self.settings_path, &self.settings);
+        }
+        let outcome = if done.timed_out {
+            crate::update::Outcome::Failed(
+                "The update check did not finish. Try again later.".into(),
+                self.update_releases_url.clone(),
+            )
+        } else {
+            crate::update::parse_outcome(&done.output, crate::update::VERSION)
+        };
+        self.handle_check_outcome(app, outcome, trigger);
+    }
+
+    fn handle_check_outcome(
+        &mut self,
+        app: &Rc<RefCell<TrayApp>>,
+        outcome: crate::update::Outcome,
+        trigger: crate::update::Trigger,
+    ) {
+        match &outcome {
+            crate::update::Outcome::Available(o) | crate::update::Outcome::Downloaded(o) => {
+                self.update_notes_url = o.notes_url.clone();
+                self.update_releases_url = o.releases_url.clone();
+            }
+            crate::update::Outcome::NoKey(_, releases)
+            | crate::update::Outcome::Failed(_, releases) => {
+                if releases.is_some() {
+                    self.update_releases_url = releases.clone();
+                }
+            }
+            _ => {}
+        }
+        match crate::update::next(&outcome, trigger) {
+            crate::update::Next::AskToDownload => {
+                if let crate::update::Outcome::Available(o) = outcome {
+                    self.update = crate::update::Phase::Available(o.clone());
+                    self.ask_to_download(app, &o);
+                }
+            }
+            crate::update::Next::NotifyOnly => {
+                if let crate::update::Outcome::Available(o) = outcome {
+                    self.update = crate::update::Phase::Available(o.clone());
+                    self.set_update_note(Some(crate::update::notice_line(&o)));
+                }
+            }
+            crate::update::Next::TellUser(words) => {
+                let prompt = match &outcome {
+                    crate::update::Outcome::NoKey(_, releases) => {
+                        crate::update::tell_prompt(&words, releases.as_deref())
+                    }
+                    crate::update::Outcome::Failed(_, releases) => {
+                        crate::update::fail_prompt(&words, releases.as_deref())
+                    }
+                    _ => crate::update::tell_prompt(&words, None),
+                };
+                let _ = self.show_update_prompt(app, prompt);
+            }
+            crate::update::Next::StayQuiet => {}
+        }
+    }
+
+    /// "Freefall X is available (you have Y). Download?": the click on
+    /// Download is the user's first confirmation.
+    fn ask_to_download(&mut self, app: &Rc<RefCell<TrayApp>>, offer: &crate::update::Offer) {
+        self.set_update_note(None);
+        let prompt = crate::update::download_prompt(offer);
+        let _ = self.show_update_prompt(app, prompt);
+    }
+
+    /// The verified MSI is on disk: check its Authenticode signature
+    /// against the running build and the signed manifest, then ask "Ready.
+    /// Restart and install?" (the second confirmation).
+    fn finish_download(&mut self, app: &Rc<RefCell<TrayApp>>, done: super::update::Finished) {
+        let crate::update::Phase::Downloading { offer, .. } = self.update.clone() else {
+            self.update = crate::update::Phase::Idle;
+            return;
+        };
+        if done.timed_out {
+            self.update = crate::update::Phase::Idle;
+            let prompt = crate::update::fail_prompt(
+                "The download did not finish. Try again later.",
+                offer.releases_url.as_deref(),
+            );
+            let _ = self.show_update_prompt(app, prompt);
+            return;
+        }
+        match crate::update::parse_outcome(&done.output, crate::update::VERSION) {
+            crate::update::Outcome::Downloaded(got) => {
+                let path = got.path.clone().unwrap_or_default();
+                let candidate = super::update::signature_of(Path::new(&path));
+                let running = super::update::signature_of(&Self::tray_exe());
+                match crate::update::trust(&running, &candidate, got.asset.publisher.as_deref()) {
+                    crate::update::Trust::Accept { note } => {
+                        self.update_notes_url = got.notes_url.clone();
+                        self.update_releases_url = got.releases_url.clone();
+                        self.update = crate::update::Phase::Ready {
+                            offer: got.clone(),
+                            msi: path,
+                            note: note.clone(),
+                        };
+                        let prompt = crate::update::restart_prompt(&got, note.as_deref());
+                        let _ = self.show_update_prompt(app, prompt);
+                    }
+                    crate::update::Trust::Refuse(why) => {
+                        let _ = std::fs::remove_file(&path);
+                        self.update = crate::update::Phase::Idle;
+                        let prompt = crate::update::fail_prompt(&why, got.releases_url.as_deref());
+                        let _ = self.show_update_prompt(app, prompt);
+                    }
+                }
+            }
+            other => {
+                let why = match other {
+                    crate::update::Outcome::Failed(m, _) => m,
+                    _ => crate::update::UNREADABLE.into(),
+                };
+                self.update = crate::update::Phase::Idle;
+                let prompt = crate::update::fail_prompt(&why, offer.releases_url.as_deref());
+                let _ = self.show_update_prompt(app, prompt);
+            }
+        }
+    }
+
+    /// What the update menu item does next, as the Mac's menu item does:
+    /// idle checks, an offer asks to download, a verified download asks to
+    /// restart.
+    fn update_menu_action(&mut self, app: &Rc<RefCell<TrayApp>>) {
+        match self.update.clone() {
+            crate::update::Phase::Idle => self.start_check(app, crate::update::Trigger::User),
+            crate::update::Phase::Available(o) => self.ask_to_download(app, &o),
+            crate::update::Phase::Ready { offer, note, .. } => {
+                let prompt = crate::update::restart_prompt(&offer, note.as_deref());
+                let _ = self.show_update_prompt(app, prompt);
+            }
+            _ => {}
+        }
+    }
+
+    /// "Go back to Freefall X…": the prompt asks first.
+    fn ask_to_rollback(&mut self, app: &Rc<RefCell<TrayApp>>) {
+        let profile = self.profile();
+        let Some(old) = crate::update::rollback_version(&crate::update::state_path(&profile)) else {
+            return;
+        };
+        let prompt = crate::update::rollback_prompt(crate::update::VERSION, &old);
+        let _ = self.show_update_prompt(app, prompt);
+    }
+
+    /// A prompt button: what it does is fixed by the prompt's action.
+    /// Returns true when the app must quit (the install helper installs
+    /// once this process is gone).
+    fn update_action(
+        &mut self,
+        app: &Rc<RefCell<TrayApp>>,
+        action: crate::update::PromptAction,
+    ) -> bool {
+        use crate::update::{InstallGate, PromptAction};
+        match action {
+            PromptAction::Download => {
+                self.close_update_prompt();
+                if let crate::update::Phase::Available(o) = self.update.clone() {
+                    self.start_download(app, &o);
+                }
+            }
+            PromptAction::Later | PromptAction::Ok | PromptAction::Keep => {
+                self.close_update_prompt();
+            }
+            PromptAction::ReleaseNotes => {
+                let url = self.update_notes_url.clone();
+                self.close_update_prompt();
+                if let Some(u) = url {
+                    super::update::open_url(&u);
+                }
+            }
+            PromptAction::ViewReleases => {
+                let url = self.update_releases_url.clone();
+                self.close_update_prompt();
+                if let Some(u) = url {
+                    super::update::open_url(&u);
+                }
+            }
+            PromptAction::Restart => {
+                self.close_update_prompt();
+                match crate::update::install_gate(self.status.phase == Phase::Running) {
+                    InstallGate::WaitForTask(why) => {
+                        let prompt = crate::update::tell_prompt(why, None);
+                        let _ = self.show_update_prompt(app, prompt);
+                    }
+                    InstallGate::Ready => return self.install_update(app),
+                }
+            }
+            PromptAction::Rollback => {
+                self.close_update_prompt();
+                match crate::update::install_gate(self.status.phase == Phase::Running) {
+                    InstallGate::WaitForTask(why) => {
+                        let prompt = crate::update::tell_prompt(why, None);
+                        let _ = self.show_update_prompt(app, prompt);
+                    }
+                    InstallGate::Ready => return self.rollback_update(app),
+                }
+            }
+        }
+        false
+    }
+
+    /// The Ask page's update note: "Download…" asks the download prompt
+    /// for the offered release, "Later" hides the line.
+    fn update_note_action(&mut self, app: &Rc<RefCell<TrayApp>>, action: &str) {
+        match action {
+            "download" => {
+                self.set_update_note(None);
+                match self.update.clone() {
+                    crate::update::Phase::Available(o) => self.ask_to_download(app, &o),
+                    crate::update::Phase::Idle => self.start_check(app, crate::update::Trigger::User),
+                    _ => {}
+                }
+            }
+            "later" => self.set_update_note(None),
+            _ => {}
+        }
+    }
+
+    fn start_download(&mut self, app: &Rc<RefCell<TrayApp>>, offer: &crate::update::Offer) {
+        let profile = self.profile();
+        let dir = crate::update::updates_dir(&profile).display().to_string();
+        let exe = Self::tray_exe();
+        let built = tray::update_command(&exe, Self::python_fallback(), Some(&dir));
+        let (program, args) = match built {
+            Ok(c) => c,
+            Err(e) => {
+                self.update = crate::update::Phase::Idle;
+                let prompt = crate::update::fail_prompt(&e, offer.releases_url.as_deref());
+                let _ = self.show_update_prompt(app, prompt);
+                return;
+            }
+        };
+        self.update_releases_url = offer.releases_url.clone();
+        self.update_notes_url = offer.notes_url.clone();
+        self.update = crate::update::Phase::Downloading {
+            offer: offer.clone(),
+            percent: 0,
+        };
+        if !super::update::start(super::update::Job::Download, &program, &args) {
+            self.update = crate::update::Phase::Available(offer.clone());
+        }
+    }
+
+    /// Stop what the worker and the background commands were doing before
+    /// the helper quits this app: the brain child, a notes or speech model
+    /// command and a running updater command.
+    fn stop_for_install(&mut self) {
+        super::speechmodel::cancel();
+        super::notesmodel::cancel();
+        super::update::cancel();
+        self.worker.quit();
+    }
+
+    /// The user accepted "Restart": keep the installed product's cached MSI
+    /// (the rollback goes back to it), write the update state, then quit
+    /// and let the helper run msiexec and start the installed app again.
+    fn install_update(&mut self, app: &Rc<RefCell<TrayApp>>) -> bool {
+        let crate::update::Phase::Ready { offer, msi, .. } = self.update.clone() else {
+            return false;
+        };
+        // Check again right before the swap: the downloaded file sat on disk.
+        let candidate = super::update::signature_of(Path::new(&msi));
+        let running = super::update::signature_of(&Self::tray_exe());
+        if let crate::update::Trust::Refuse(why) =
+            crate::update::trust(&running, &candidate, offer.asset.publisher.as_deref())
+        {
+            let _ = std::fs::remove_file(&msi);
+            self.update = crate::update::Phase::Idle;
+            let prompt = crate::update::fail_prompt(&why, offer.releases_url.as_deref());
+            let _ = self.show_update_prompt(app, prompt);
+            return false;
+        }
+        let profile = self.profile();
+        let Some(installed) = super::update::installed_product() else {
+            self.update = crate::update::Phase::Idle;
+            let prompt = crate::update::fail_prompt(
+                "The installed Freefall package was not found, so the update was not installed.",
+                offer.releases_url.as_deref(),
+            );
+            let _ = self.show_update_prompt(app, prompt);
+            return false;
+        };
+        let previous = crate::update::previous_msi(&profile);
+        if let Err(e) = std::fs::copy(&installed.local_package, &previous) {
+            self.update = crate::update::Phase::Idle;
+            let prompt = crate::update::fail_prompt(
+                &format!(
+                    "The previous version's installer could not be kept ({e}), so the update was not installed."
+                ),
+                offer.releases_url.as_deref(),
+            );
+            let _ = self.show_update_prompt(app, prompt);
+            return false;
+        }
+        let state = crate::update::State {
+            from_version: installed.version.clone(),
+            to_version: offer.version.clone(),
+            previous_msi: previous.display().to_string(),
+            launches: 0,
+            brain_failures: 0,
+            healthy: false,
+        };
+        if let Err(e) = crate::update::save_state(&crate::update::state_path(&profile), &state) {
+            self.update = crate::update::Phase::Idle;
+            let prompt = crate::update::fail_prompt(&e, offer.releases_url.as_deref());
+            let _ = self.show_update_prompt(app, prompt);
+            return false;
+        }
+        self.update = crate::update::Phase::Installing;
+        self.stop_for_install();
+        let exe = Self::tray_exe();
+        let cleanup = [PathBuf::from(&msi)];
+        match super::update::spawn_helper(
+            &profile,
+            std::process::id(),
+            Some(Path::new(&msi)),
+            None,
+            &exe,
+            &cleanup,
+        ) {
+            Ok(()) => true,
+            Err(e) => {
+                self.update = crate::update::Phase::Ready {
+                    offer,
+                    msi,
+                    note: None,
+                };
+                let prompt = crate::update::fail_prompt(&e, None);
+                let _ = self.show_update_prompt(app, prompt);
+                false
+            }
+        }
+    }
+
+    /// The user accepted "Go back to Freefall X": uninstall the newer
+    /// product and install the kept previous MSI in its place through the
+    /// helper, then clear the state.
+    fn rollback_update(&mut self, app: &Rc<RefCell<TrayApp>>) -> bool {
+        let profile = self.profile();
+        let state_path = crate::update::state_path(&profile);
+        let Some(state) = crate::update::load_state(&state_path) else {
+            return false;
+        };
+        if crate::update::rollback_version(&state_path).is_none() {
+            return false;
+        }
+        let previous = PathBuf::from(&state.previous_msi);
+        let Some(installed) = super::update::installed_product() else {
+            let prompt = crate::update::fail_prompt(
+                "The installed Freefall package was not found, so nothing was rolled back.",
+                None,
+            );
+            let _ = self.show_update_prompt(app, prompt);
+            return false;
+        };
+        self.update = crate::update::Phase::Installing;
+        self.stop_for_install();
+        let exe = Self::tray_exe();
+        let cleanup = [previous.clone(), state_path.clone()];
+        match super::update::spawn_helper(
+            &profile,
+            std::process::id(),
+            Some(&previous),
+            Some(&installed.local_package),
+            &exe,
+            &cleanup,
+        ) {
+            Ok(()) => true,
+            Err(e) => {
+                self.update = crate::update::Phase::Idle;
+                let prompt = crate::update::fail_prompt(&e, None);
+                let _ = self.show_update_prompt(app, prompt);
+                false
+            }
+        }
+    }
+
+    /// The brain's health after an update: two failed starts in a row ask
+    /// "Go back to Freefall X?". Builds that were not just installed are
+    /// left alone.
+    fn brain_health(&mut self, ok: bool, app: &Rc<RefCell<TrayApp>>) {
+        let profile = self.profile();
+        let health = crate::update::record_brain(
+            &crate::update::state_path(&profile),
+            ok,
+            crate::update::VERSION,
+        );
+        if let crate::update::Health::OfferRollback(to) = health {
+            let prompt = crate::update::rollback_prompt(crate::update::VERSION, &to);
+            let _ = self.show_update_prompt(app, prompt);
+        }
+    }
+
     fn show_onboarding(&mut self, app: &Rc<RefCell<TrayApp>>) -> Result<(), String> {
         if let Some(h) = self.onboarding {
             present(h);
@@ -947,6 +1546,12 @@ impl TrayApp {
             Kind::History => {
                 if self.history == Some(hwnd) {
                     self.history = None;
+                }
+            }
+            Kind::Update => {
+                if self.update_window == Some(hwnd) {
+                    self.update_window = None;
+                    self.update_prompt = None;
                 }
             }
             Kind::Tray => {}
@@ -1215,10 +1820,34 @@ fn on_web_message(app: &Rc<RefCell<TrayApp>>, kind: Kind, hwnd: HWND, message: &
                 }
             }
         }
+        "updatePrompt" if kind == Kind::Update => update_prompt_message(app, &value),
+        "updateNote" if kind != Kind::Onboarding => {
+            let action = value.get("action").and_then(|v| v.as_str()).unwrap_or("");
+            if let Ok(mut a) = app.try_borrow_mut() {
+                a.update_note_action(app, action);
+            }
+        }
         "close" if kind != Kind::Tray => {
             let _ = unsafe { DestroyWindow(hwnd) };
         }
         _ => {}
+    }
+}
+
+/// A button on the update prompt window: its action is one of the
+/// prompt's own (the page cannot invent one); an install or a rollback
+/// quits this app so the helper can run msiexec without the app in the way.
+fn update_prompt_message(app: &Rc<RefCell<TrayApp>>, value: &serde_json::Value) {
+    let action = value.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    let Some(action) = crate::update::PromptAction::parse(action) else {
+        return;
+    };
+    let leave = match app.try_borrow_mut() {
+        Ok(mut a) => a.update_action(app, action),
+        Err(_) => return,
+    };
+    if leave {
+        quit_app(app);
     }
 }
 
@@ -1308,6 +1937,9 @@ fn selection_from_page(value: Option<&serde_json::Value>, base: &Settings) -> Re
     }
     if let Some(b) = obj.get("memory").and_then(|v| v.as_bool()) {
         s.memory = b;
+    }
+    if let Some(b) = obj.get("update_daily").and_then(|v| v.as_bool()) {
+        s.update_daily = b;
     }
     if let Some(m) = obj.get("microphone").and_then(|v| v.as_str()) {
         let m = m.trim();
@@ -1591,8 +2223,16 @@ fn send_state(app: &TrayApp, kind: Kind, hwnd: HWND) {
         Kind::Ask | Kind::Status => {
             super::web::status(hwnd, &app.status);
             super::web::shortcut_notes(hwnd, app.open_note.as_deref(), app.shortcut_note.as_deref());
+            if kind == Kind::Ask {
+                super::web::update_note(hwnd, app.update_note.as_deref());
+            }
         }
         Kind::History => super::web::history(hwnd, &app.status),
+        Kind::Update => {
+            if let Some(p) = &app.update_prompt {
+                super::web::update_prompt(hwnd, p);
+            }
+        }
         Kind::Tray => {}
     }
 }
@@ -1644,7 +2284,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         Kind::Tray => {
             if msg == WM_TIMER {
                 if let Ok(mut a) = app.try_borrow_mut() {
-                    a.poll();
+                    a.poll(&app);
                 }
                 return LRESULT(0);
             }
@@ -1678,7 +2318,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 if id == CMD_QUIT {
                     quit_app(&app);
                 } else if let Ok(mut a) = app.try_borrow_mut() {
-                    a.poll();
+                    a.poll(&app);
                     match id {
                         CMD_ASK => {
                             let _ = a.show_ask(&app);
@@ -1692,6 +2332,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         CMD_SETUP => {
                             let _ = a.show_onboarding(&app);
                         }
+                        CMD_UPDATE => a.update_menu_action(&app),
+                        CMD_ROLLBACK => a.ask_to_rollback(&app),
                         CMD_RETRY => a.worker.retry(),
                         CMD_STOP => a.worker.stop_task(),
                         CMD_LIVE => a.worker.live(!a.status.live),
@@ -1703,7 +2345,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             if msg == WM_HOTKEY {
                 let id = wparam.0 as i32;
                 if let Ok(mut a) = app.try_borrow_mut() {
-                    a.poll();
+                    a.poll(&app);
                     if id == HOTKEY_OPEN {
                         let _ = a.show_ask(&app);
                     } else if id == HOTKEY_STOP {
@@ -1733,7 +2375,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 return LRESULT(0);
             }
         }
-        Kind::Onboarding | Kind::Ask | Kind::Status | Kind::History => {
+        Kind::Onboarding | Kind::Ask | Kind::Status | Kind::History | Kind::Update => {
             if msg == WM_CLOSE {
                 if kind == Kind::Onboarding {
                     quit_app(&app);
@@ -1809,7 +2451,7 @@ fn show_menu(app: &Rc<RefCell<TrayApp>>, tray: HWND) {
         return;
     }
     if let Ok(mut a) = app.try_borrow_mut() {
-        a.poll();
+        a.poll(app);
         match id {
             CMD_ASK => {
                 let _ = a.show_ask(app);
@@ -1823,6 +2465,8 @@ fn show_menu(app: &Rc<RefCell<TrayApp>>, tray: HWND) {
             CMD_SETUP => {
                 let _ = a.show_onboarding(app);
             }
+            CMD_UPDATE => a.update_menu_action(app),
+            CMD_ROLLBACK => a.ask_to_rollback(app),
             CMD_RETRY => a.worker.retry(),
             CMD_STOP => a.worker.stop_task(),
             CMD_LIVE => a.worker.live(!a.status.live),
@@ -1843,8 +2487,10 @@ fn build_menu(app: &Rc<RefCell<TrayApp>>) -> Result<HMENU, String> {
     let a = app.borrow();
     let s = &a.status;
     let settings = a.settings.clone();
+    let update = a.update.clone();
+    let rollback = crate::update::rollback_version(&crate::update::state_path(&a.profile()));
     let menu = unsafe { CreatePopupMenu() }.map_err(|e| format!("cannot create the tray menu: {e}"))?;
-    let result = fill_menu(menu, s, &settings);
+    let result = fill_menu(menu, s, &settings, &update, rollback.as_deref());
     if let Err(e) = result {
         let _ = unsafe { DestroyMenu(menu) };
         return Err(e);
@@ -1852,7 +2498,13 @@ fn build_menu(app: &Rc<RefCell<TrayApp>>) -> Result<HMENU, String> {
     Ok(menu)
 }
 
-fn fill_menu(menu: HMENU, s: &Status, settings: &crate::tray::Settings) -> Result<(), String> {
+fn fill_menu(
+    menu: HMENU,
+    s: &Status,
+    settings: &crate::tray::Settings,
+    update: &crate::update::Phase,
+    rollback: Option<&str>,
+) -> Result<(), String> {
     append_menu(menu, MF_STRING | MF_GRAYED, 0, &s.menu_status())?;
     append_menu(
         menu,
@@ -1916,6 +2568,19 @@ fn fill_menu(menu: HMENU, s: &Status, settings: &crate::tray::Settings) -> Resul
         "Stop",
     )?;
     append_menu(menu, MF_SEPARATOR, 0, "")?;
+    // The built-in updater: the item's title follows its phase; the
+    // rollback item appears when the new build's brain failed twice.
+    let title = crate::update::menu_title(update);
+    append_menu(
+        menu,
+        if crate::update::menu_enabled(update) { MF_STRING } else { MF_STRING | MF_GRAYED },
+        CMD_UPDATE,
+        &title,
+    )?;
+    if let Some(old) = rollback {
+        append_menu(menu, MF_STRING, CMD_ROLLBACK, &crate::update::rollback_title(old))?;
+    }
+    append_menu(menu, MF_SEPARATOR, 0, "")?;
     append_menu(menu, MF_STRING, CMD_QUIT, "Quit Freefall")?;
     Ok(())
 }
@@ -1927,10 +2592,11 @@ fn append_menu(menu: HMENU, flags: MENU_ITEM_FLAGS, id: u32, text: &str) -> Resu
 }
 
 fn quit_app(app: &Rc<RefCell<TrayApp>>) {
-    // A speech-model download, a notes command or a check still running is
-    // stopped with the app.
+    // A speech-model download, a notes command, an update check or a
+    // download still running is stopped with the app.
     super::speechmodel::cancel();
     super::notesmodel::cancel();
+    super::update::cancel();
     let (windows, tray_hwnd) = {
         let mut a = match app.try_borrow_mut() {
             Ok(a) => a,
@@ -1946,6 +2612,7 @@ fn quit_app(app: &Rc<RefCell<TrayApp>>) {
             a.ask.take(),
             a.status_window.take(),
             a.history.take(),
+            a.update_window.take(),
         ]
             .into_iter()
             .flatten()
