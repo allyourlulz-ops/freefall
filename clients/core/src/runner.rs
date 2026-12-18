@@ -289,13 +289,12 @@ pub fn run_with_output(
         output(format!("{NOT_VERIFIED} at {}", a.brain));
     }
     output(disclosure::line(&created, &disclosure::env_base_url));
-    let outcome;
-    if a.stay {
+    let outcome = if a.stay {
         // A bench client stays without a request: it captures frames at
         // `--fps` and answers the brain's commands until `--seconds` run
         // out or Esc twice stops it.
         c.capture_once()?;
-        outcome = wait_for_stay(&mut c, a);
+        wait_for_stay(&mut c, a)
     } else {
         // No request, no frame: a bare launch (the Linux menu entry, the
         // Windows Start menu check) only checks the connection and sends no
@@ -323,8 +322,8 @@ pub fn run_with_output(
         }
         c.send_text(text)?;
         let start = Instant::now();
-        outcome = wait_for_task(&mut c, Duration::from_secs(a.seconds), || start.elapsed());
-    }
+        wait_for_task(&mut c, Duration::from_secs(a.seconds), || start.elapsed())
+    };
     // Exit: let go of anything the agent still holds (the Drop does it too,
     // for error paths; this one reports what was released).
     let released = c.release_input();
