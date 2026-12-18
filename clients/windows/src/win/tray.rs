@@ -608,19 +608,17 @@ impl TrayApp {
         for (kind, hwnd) in ready {
             send_state(self, kind, hwnd);
         }
-        let mut latest = None;
         while let Ok(s) = self.worker.statuses().try_recv() {
-            latest = Some(s);
-        }
-        if let Some(s) = latest
-            && s != self.status
-        {
+            if s == self.status {
+                continue;
+            }
             let before = self.status.phase;
             self.status = s;
             self.update_tip();
             self.refresh_windows();
             // A brain that fails to start after an update counts towards the
-            // rollback; one that starts confirms the update.
+            // rollback; one that starts confirms the update. Every status is
+            // read in order, so a fast failure still shows its transition.
             if before == Phase::Starting {
                 match self.status.phase {
                     Phase::Ready | Phase::Running => self.brain_health(true, app),

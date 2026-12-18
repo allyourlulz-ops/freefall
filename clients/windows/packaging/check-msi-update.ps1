@@ -169,6 +169,15 @@ function Get-TrayProcess {
   return @(Get-Process -Name "freefall-tray" -ErrorAction SilentlyContinue) | Select-Object -First 1
 }
 
+# The tray shows no window at startup: a second launch of the single
+# instance asks the first one to show its Ask window (one instance per user).
+function Show-Ask([int] $Seconds = 40) {
+  Wait-Until { Find-Window "Freefall" } "the tray window" 30 | Out-Null
+  $second = Start-Process -FilePath $TrayExe -PassThru -Wait
+  if ($second.ExitCode -ne 0) { throw "the second launch failed with $($second.ExitCode)" }
+  return Wait-Window "Ask Freefall" $Seconds
+}
+
 function Get-JsString([string] $Text) {
   return '"' + $Text.Replace('\', '\\').Replace('"', '\"') + '"'
 }
@@ -343,7 +352,7 @@ try {
   Write-Host "3/9 with no update key shipped, Check for Updates only points to the releases page"
   $tray = Start-Process -FilePath $TrayExe -PassThru
   $AppPid = $tray.Id
-  $ask = Wait-Window "Ask Freefall" 40
+  $ask = Show-Ask 40
   Post-TrayCommand 1009
   $prompt = Wait-Window "Freefall update" 30
   $text = Get-TextWhen "update" "no update key" 30
@@ -361,7 +370,7 @@ try {
   Remove-Item -LiteralPath $Requests -Force -ErrorAction SilentlyContinue
   $tray = Start-Process -FilePath $TrayExe -PassThru
   $AppPid = $tray.Id
-  $ask = Wait-Window "Ask Freefall" 40
+  $ask = Show-Ask 40
   Start-Sleep -Seconds 36
   if ((Requests).Count -ne 0) { throw "the daily check ran while it was off: $((Requests) -join ', ')" }
   $askText = Get-PageText "ask"
@@ -375,7 +384,7 @@ try {
   $env:FREEFALL_UPDATE_TEST_KEYS = $Keys
   $tray = Start-Process -FilePath $TrayExe -PassThru
   $AppPid = $tray.Id
-  $ask = Wait-Window "Ask Freefall" 40
+  $ask = Show-Ask 40
   $note = Wait-Until {
     $t = Get-PageText "ask"
     if ($t -like "*Freefall 0.3.0 is available (you have 0.2.0).*" -and $t -like "*Download*" -and $t -like "*Later*") { $t } else { $null }
@@ -437,7 +446,7 @@ try {
   Wait-Until { if ((Get-InstalledVersion) -eq "0.3.0") { $true } else { $false } } "the installed 0.3.0 MSI" 180 | Out-Null
   $newTray = Wait-Until { @(Get-Process -Name "freefall-tray" -ErrorAction SilentlyContinue) | Where-Object { $_.Id -ne $oldPid } | Select-Object -First 1 } "the installed app to start again" 60
   $AppPid = $newTray.Id
-  $ask = Wait-Window "Ask Freefall" 40
+  $ask = Show-Ask 40
   if (-not (Test-Path -LiteralPath $Previous)) { throw "the previous MSI was not kept for a rollback" }
   $st = Wait-Until {
     if (Test-Path -LiteralPath $StateFile) {
@@ -461,7 +470,7 @@ try {
   Rename-Item -LiteralPath $pyExe -NewName "python.exe.off"
   $tray = Start-Process -FilePath $TrayExe -PassThru
   $AppPid = $tray.Id
-  $ask = Wait-Window "Ask Freefall" 40
+  $ask = Show-Ask 40
   Get-TextWhen "ask" "Status: The bundled brain is missing" 40 | Out-Null
   if (Find-Window "Freefall update") { throw "a rollback was offered after one failed start" }
   Post-TrayCommand 1003
@@ -477,7 +486,7 @@ try {
   Wait-Until { if ((Get-InstalledVersion) -eq "0.2.0") { $true } else { $false } } "the rolled-back 0.2.0 MSI" 180 | Out-Null
   $oldTray = Wait-Until { @(Get-Process -Name "freefall-tray" -ErrorAction SilentlyContinue) | Where-Object { $_.Id -ne $oldPid } | Select-Object -First 1 } "the old app to start again" 60
   $AppPid = $oldTray.Id
-  $ask = Wait-Window "Ask Freefall" 40
+  $ask = Show-Ask 40
   if (Test-Path -LiteralPath $StateFile) { throw "the update state was not cleared by the rollback" }
   if (Test-Path -LiteralPath $Previous) { throw "the kept previous MSI was not removed by the rollback" }
   if (Test-Path -LiteralPath $Downloaded) { throw "a download was left after the rollback" }
@@ -490,7 +499,7 @@ try {
   Set-Content -LiteralPath (Join-Path $Release "freefall-update.json.sig") -Value (("A" * 86) + "==") -Encoding ASCII
   $tray = Start-Process -FilePath $TrayExe -PassThru
   $AppPid = $tray.Id
-  $ask = Wait-Window "Ask Freefall" 40
+  $ask = Show-Ask 40
   Post-TrayCommand 1009
   $text = Wait-Until {
     if (Find-Window "Freefall update") {
