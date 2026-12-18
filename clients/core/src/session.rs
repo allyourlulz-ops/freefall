@@ -339,12 +339,22 @@ impl<T: Transport> Client<T> {
     /// Re-activate a task the brain knows (`task.activate`). Its origin is
     /// kept: a model-added task stays model.
     pub fn activate_task(&mut self, task_id: &Value) -> Result<(), String> {
-        self.send(ev::TASK_ACTIVATE, &TaskAction { task_id: task_id.clone() })
+        self.send(
+            ev::TASK_ACTIVATE,
+            &TaskAction {
+                task_id: task_id.clone(),
+            },
+        )
     }
 
     /// Dismiss a task the brain knows (`task.dismiss`): it shows as stopped.
     pub fn dismiss_task(&mut self, task_id: &Value) -> Result<(), String> {
-        self.send(ev::TASK_DISMISS, &TaskAction { task_id: task_id.clone() })
+        self.send(
+            ev::TASK_DISMISS,
+            &TaskAction {
+                task_id: task_id.clone(),
+            },
+        )
     }
 
     /// Push to talk: `held` is whether the talk keys are down now. On the
@@ -1715,11 +1725,7 @@ impl<T: Transport> Client<T> {
         pointer: Point,
         frontmost: Option<TargetBinding>,
     ) -> Result<(), String> {
-        let front = privacy::frontmost_for_wire(
-            frontmost,
-            &self.cfg.scope,
-            &|b| self.b.desktop.app_name(b),
-        );
+        let front = privacy::frontmost_for_wire(frontmost, &self.cfg.scope, &|b| self.b.desktop.app_name(b));
         let state = ClientState {
             held,
             frontmost_app: front,
@@ -1780,11 +1786,9 @@ impl<T: Transport> Client<T> {
             return Ok(false);
         };
         let held = self.b.input.held();
-        let front = privacy::frontmost_for_wire(
-            self.b.desktop.frontmost(),
-            &self.cfg.scope,
-            &|b| self.b.desktop.app_name(b),
-        );
+        let front = privacy::frontmost_for_wire(self.b.desktop.frontmost(), &self.cfg.scope, &|b| {
+            self.b.desktop.app_name(b)
+        });
         let consent = (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent);
         let key: StateKey = (
             held.clone(),

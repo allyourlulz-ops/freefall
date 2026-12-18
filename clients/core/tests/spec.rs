@@ -200,7 +200,13 @@ fn client_payloads_fit_the_spec() {
             fb: None,
         },
     );
-    keys_fit(&s, "MemorySet", &MemorySet { text: "Stated preferences: I use Arc".into() });
+    keys_fit(
+        &s,
+        "MemorySet",
+        &MemorySet {
+            text: "Stated preferences: I use Arc".into(),
+        },
+    );
     keys_fit(&s, "TaskAction", &TaskAction { task_id: json!(1) });
     keys_fit(
         &s,

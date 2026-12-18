@@ -1804,7 +1804,10 @@ fn task_updates_carry_notes_and_origin_and_clock_reports_decode() {
     match c.pump(T).unwrap().unwrap() {
         BrainEvent::ClockReport(r) => {
             assert_eq!(r.cmd_id, "c1");
-            assert_eq!((r.obs, r.net, r.inf, r.line, r.disp), (Some(12.5), Some(1.0), Some(300.0), Some(20.0), Some(3.0)));
+            assert_eq!(
+                (r.obs, r.net, r.inf, r.line, r.disp),
+                (Some(12.5), Some(1.0), Some(300.0), Some(20.0), Some(3.0))
+            );
             assert_eq!((r.app, r.fb), (None, None));
         }
         other => panic!("{other:?}"),
@@ -1819,7 +1822,10 @@ fn memory_replay_and_task_actions_go_over_the_wire() {
     let sent = brain.expect("memory.set");
     assert_eq!(sent["text"].as_str().unwrap().chars().count(), MAX_MEMORY_CHARS);
     c.set_memory("Stated preferences: I use Arc").unwrap();
-    assert_eq!(brain.expect("memory.set")["text"], json!("Stated preferences: I use Arc"));
+    assert_eq!(
+        brain.expect("memory.set")["text"],
+        json!("Stated preferences: I use Arc")
+    );
     c.set_memory("").unwrap();
     assert_eq!(brain.expect("memory.set")["text"], json!(""));
 

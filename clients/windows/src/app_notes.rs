@@ -68,7 +68,13 @@ pub fn parse(output: &str) -> Option<Answer> {
 /// options so an app name or note that starts with `-` is still read as the
 /// app or the note.
 pub fn args(action: &str, app: Option<&str>, note: Option<&str>, config: Option<&str>) -> Vec<String> {
-    let mut out = vec!["-B".into(), "-m".into(), "freefall.cli".into(), "notes".into(), "--json".into()];
+    let mut out = vec![
+        "-B".into(),
+        "-m".into(),
+        "freefall.cli".into(),
+        "notes".into(),
+        "--json".into(),
+    ];
     if let Some(c) = config.filter(|c| !c.is_empty()) {
         out.push("--config".into());
         out.push(c.to_string());
@@ -125,9 +131,10 @@ mod tests {
         assert!(a.ok && a.error.is_none() && a.app.as_deref() == Some("Mail") && a.enabled);
         assert_eq!(a.app_names(), ["Mail", "Safari"]);
         assert_eq!(a.apps["Mail"], ["Signe Sam"]);
-        let refused: Answer =
-            serde_json::from_str(r#"{"ok": false, "error": "a note is at most 200 characters", "app": null, "apps": {}, "enabled": false}"#)
-                .unwrap();
+        let refused: Answer = serde_json::from_str(
+            r#"{"ok": false, "error": "a note is at most 200 characters", "app": null, "apps": {}, "enabled": false}"#,
+        )
+        .unwrap();
         assert!(!refused.ok && !refused.enabled);
         assert_eq!(refused.error.as_deref(), Some("a note is at most 200 characters"));
         assert!(parse("Traceback (most recent call last):\n").is_none());
@@ -142,16 +149,23 @@ mod tests {
         );
         assert_eq!(
             args("add", Some("--config=/tmp/x"), Some("-h"), None),
-            ["-B", "-m", "freefall.cli", "notes", "--json", "add", "--", "--config=/tmp/x", "-h"]
+            [
+                "-B",
+                "-m",
+                "freefall.cli",
+                "notes",
+                "--json",
+                "add",
+                "--",
+                "--config=/tmp/x",
+                "-h"
+            ]
         );
         assert_eq!(
             args("remove", Some("-v"), None, None),
             ["-B", "-m", "freefall.cli", "notes", "--json", "remove", "--", "-v"]
         );
-        assert_eq!(
-            args("clear", None, None, Some("C:\\cfg.toml")).last().unwrap(),
-            "clear"
-        );
+        assert_eq!(args("clear", None, None, Some("C:\\cfg.toml")).last().unwrap(), "clear");
         assert!(args("list", None, None, Some("C:\\cfg.toml")).contains(&"C:\\cfg.toml".to_string()));
     }
 
@@ -166,6 +180,9 @@ mod tests {
         ];
         assert_eq!(choices(running, "freefall-tray"), ["explorer", "notepad"]);
         assert!(choices(Vec::new(), "freefall-tray").is_empty());
-        assert_eq!(choices(vec!["A.exe".into(), "a".into(), "b".into()], "x"), ["A.exe", "b"]);
+        assert_eq!(
+            choices(vec!["A.exe".into(), "a".into(), "b".into()], "x"),
+            ["A.exe", "b"]
+        );
     }
 }

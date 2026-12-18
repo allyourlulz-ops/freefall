@@ -448,7 +448,11 @@ pub struct TaskUpdated {
     pub state: String,
     pub title: String,
     /// The task's notes: the wire accepts one string or a list of them.
-    #[serde(default, deserialize_with = "notes_field::deserialize", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "notes_field::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub notes: Option<Vec<String>>,
     /// "user" (typed, spoken or re-activated in the app) or "model" (added
     /// by the model, delegated by Live or started by an MCP client).

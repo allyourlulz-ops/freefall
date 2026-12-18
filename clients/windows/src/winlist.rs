@@ -434,8 +434,14 @@ mod tests {
 
     #[test]
     fn finds_the_target_by_executable_name() {
-        assert_eq!(image_app_name(r"C:\Windows\System32\notepad.exe").as_deref(), Some("notepad"));
-        assert_eq!(image_app_name(r"C:\x\FREEFALL-Fixture.EXE").as_deref(), Some("FREEFALL-Fixture"));
+        assert_eq!(
+            image_app_name(r"C:\Windows\System32\notepad.exe").as_deref(),
+            Some("notepad")
+        );
+        assert_eq!(
+            image_app_name(r"C:\x\FREEFALL-Fixture.EXE").as_deref(),
+            Some("FREEFALL-Fixture")
+        );
         assert_eq!(image_app_name(r"C:\x\.exe"), None);
         assert_eq!(image_app_name(""), None);
         assert!(exe_matches(r"C:\Windows\System32\notepad.exe", "Notepad"));

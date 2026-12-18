@@ -63,30 +63,28 @@ pub fn start(program: &Path, args: &[String]) -> bool {
         let child_t = Arc::clone(&child_slot);
         let cancelled_t = Arc::clone(&cancelled);
         let done_t = Arc::clone(&done);
-        let spawned = thread::Builder::new()
-            .name("freefall-notes".into())
-            .spawn(move || {
-                if let Some(mut pipe) = pipe {
-                    let mut buf = vec![0u8; 8192];
-                    loop {
-                        match pipe.read(&mut buf) {
-                            Ok(0) | Err(_) => break,
-                            Ok(n) => {
-                                if let Ok(mut out) = out_t.lock() {
-                                    out.extend_from_slice(&buf[..n]);
-                                }
+        let spawned = thread::Builder::new().name("freefall-notes".into()).spawn(move || {
+            if let Some(mut pipe) = pipe {
+                let mut buf = vec![0u8; 8192];
+                loop {
+                    match pipe.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            if let Ok(mut out) = out_t.lock() {
+                                out.extend_from_slice(&buf[..n]);
                             }
                         }
                     }
                 }
-                if !cancelled_t.load(Ordering::SeqCst)
-                    && let Ok(mut slot) = child_t.lock()
-                    && let Some(child) = slot.as_mut()
-                {
-                    let _ = child.wait();
-                }
-                done_t.store(true, Ordering::SeqCst);
-            });
+            }
+            if !cancelled_t.load(Ordering::SeqCst)
+                && let Ok(mut slot) = child_t.lock()
+                && let Some(child) = slot.as_mut()
+            {
+                let _ = child.wait();
+            }
+            done_t.store(true, Ordering::SeqCst);
+        });
         if spawned.is_err() {
             done.store(true, Ordering::SeqCst);
             if let Ok(mut slot) = child_slot.lock()

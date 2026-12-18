@@ -82,9 +82,7 @@ pub fn now_ms() -> f64 {
 pub fn default_history_path() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("AppData").join("Local"))
-        })
+        .or_else(|| std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("AppData").join("Local")))
         .unwrap_or_else(|| PathBuf::from("."));
     base.join("Freefall").join("history.json")
 }
@@ -102,7 +100,10 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".into());
     let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
     std::fs::write(&tmp, bytes).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
     if let Err(e) = std::fs::rename(&tmp, path) {
@@ -308,13 +309,7 @@ impl TaskBook {
     /// Applies a task update; a task first seen gets a new record (fresh id,
     /// start time and mode) even when an older run had the same task id.
     /// Returns the record index and whether it was new.
-    pub fn update(
-        &mut self,
-        t: &TaskUpdated,
-        session: Option<&str>,
-        mode: &str,
-        now: f64,
-    ) -> (usize, bool) {
+    pub fn update(&mut self, t: &TaskUpdated, session: Option<&str>, mode: &str, now: f64) -> (usize, bool) {
         let key = Self::run(session, &t.id_string());
         if let Some(i) = self.tasks.iter().position(|r| r.run.as_deref() == Some(key.as_str())) {
             let r = &mut self.tasks[i];
@@ -339,7 +334,11 @@ impl TaskBook {
                 started: now,
                 ended,
                 mode: mode.to_string(),
-                notes: t.notes.as_ref().map(|n| n.iter().take(MAX_NOTES).cloned().collect()).unwrap_or_default(),
+                notes: t
+                    .notes
+                    .as_ref()
+                    .map(|n| n.iter().take(MAX_NOTES).cloned().collect())
+                    .unwrap_or_default(),
                 steps: Vec::new(),
             },
         );
@@ -444,13 +443,13 @@ pub fn remembers(t: &TaskUpdated, memory_on: bool, first_run: bool) -> bool {
 /// One line, capped, with anything that looks like a key or password dropped.
 pub fn clean_memory_text(text: &str) -> Option<String> {
     let lower = text.to_lowercase();
-    if ["password", "passcode", "api key", "secret", "token"].iter().any(|w| lower.contains(w)) {
+    if ["password", "passcode", "api key", "secret", "token"]
+        .iter()
+        .any(|w| lower.contains(w))
+    {
         return None;
     }
-    let words: Vec<&str> = text
-        .split_whitespace()
-        .filter(|w| !looks_secret(w))
-        .collect();
+    let words: Vec<&str> = text.split_whitespace().filter(|w| !looks_secret(w)).collect();
     let line = words.join(" ");
     if line.is_empty() {
         return None;
@@ -464,9 +463,7 @@ fn looks_secret(word: &str) -> bool {
         return false;
     }
     let allowed = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '+' | '=');
-    core.chars().all(allowed)
-        && core.chars().any(|c| c.is_ascii_digit())
-        && core.chars().any(|c| c.is_alphabetic())
+    core.chars().all(allowed) && core.chars().any(|c| c.is_ascii_digit()) && core.chars().any(|c| c.is_alphabetic())
 }
 
 /// "Remember that I use Arc", "I prefer dark mode", "always reply in French".
@@ -526,15 +523,11 @@ impl MemoryStore {
         let Some(t) = clean_memory_text(task) else {
             return false;
         };
-        self.contents
-            .tasks
-            .retain(|e| !e.text.eq_ignore_ascii_case(&t));
+        self.contents.tasks.retain(|e| !e.text.eq_ignore_ascii_case(&t));
         self.contents.tasks.insert(0, MemoryEntry { text: t, at: now });
         self.contents.tasks.truncate(MAX_MEMORY_TASKS);
         if let Some(p) = stated_preference(task).and_then(|p| clean_memory_text(&p)) {
-            self.contents
-                .preferences
-                .retain(|e| !e.text.eq_ignore_ascii_case(&p));
+            self.contents.preferences.retain(|e| !e.text.eq_ignore_ascii_case(&p));
             self.contents.preferences.insert(0, MemoryEntry { text: p, at: now });
             self.contents.preferences.truncate(MAX_MEMORY_PREFERENCES);
         }
@@ -570,7 +563,11 @@ pub fn context(c: &MemoryContents) -> String {
     if !c.preferences.is_empty() {
         lines.push(format!(
             "Stated preferences: {}",
-            c.preferences.iter().map(|e| e.text.as_str()).collect::<Vec<_>>().join(" | ")
+            c.preferences
+                .iter()
+                .map(|e| e.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" | ")
         ));
     }
     if !c.tasks.is_empty() {
@@ -601,8 +598,16 @@ mod tests {
     fn a_restarted_brain_starts_a_new_record_for_the_same_task_id() {
         let mut book = TaskBook::default();
         let first = 1_000_000.0;
-        book.update(&update("1", "active", "open Google Chrome", Some("user")), Some("s_a"), "background", first);
-        book.record(Step::new("c_000000000001", "press cmd+space", true, "pid-events"), Some("s_a"));
+        book.update(
+            &update("1", "active", "open Google Chrome", Some("user")),
+            Some("s_a"),
+            "background",
+            first,
+        );
+        book.record(
+            Step::new("c_000000000001", "press cmd+space", true, "pid-events"),
+            Some("s_a"),
+        );
         book.update(
             &TaskUpdated {
                 notes: Some(vec!["Opened Chrome".into()]),
@@ -614,21 +619,43 @@ mod tests {
         );
         // The brain restarts: task "1" and command c_000000000001 again.
         let second = 2_000_000.0;
-        book.update(&update("1", "active", "search YouTube", Some("user")), Some("s_b"), "drive", second);
+        book.update(
+            &update("1", "active", "search YouTube", Some("user")),
+            Some("s_b"),
+            "drive",
+            second,
+        );
         book.record(Step::new("c_000000000001", "click 10 10", true, "posted"), Some("s_b"));
-        book.update(&update("1", "done", "search YouTube", Some("user")), Some("s_b"), "drive", second + 3_000.0);
+        book.update(
+            &update("1", "done", "search YouTube", Some("user")),
+            Some("s_b"),
+            "drive",
+            second + 3_000.0,
+        );
 
         assert_eq!(book.tasks.len(), 2);
         let new = &book.tasks[0];
         let old = &book.tasks[1];
         assert_ne!(new.id, old.id);
-        assert_eq!((new.title.as_str(), new.mode.as_str(), new.started), ("search YouTube", "drive", second));
+        assert_eq!(
+            (new.title.as_str(), new.mode.as_str(), new.started),
+            ("search YouTube", "drive", second)
+        );
         assert_eq!(new.ended, Some(second + 3_000.0));
-        assert_eq!(new.steps.iter().map(|s| s.line.as_str()).collect::<Vec<_>>(), ["click 10 10"]);
-        assert_eq!((old.title.as_str(), old.mode.as_str(), old.started), ("open Google Chrome", "background", first));
+        assert_eq!(
+            new.steps.iter().map(|s| s.line.as_str()).collect::<Vec<_>>(),
+            ["click 10 10"]
+        );
+        assert_eq!(
+            (old.title.as_str(), old.mode.as_str(), old.started),
+            ("open Google Chrome", "background", first)
+        );
         assert_eq!(old.ended, Some(first + 5_000.0));
         assert_eq!(old.notes, ["Opened Chrome"]);
-        assert_eq!(old.steps.iter().map(|s| s.line.as_str()).collect::<Vec<_>>(), ["press cmd+space"]);
+        assert_eq!(
+            old.steps.iter().map(|s| s.line.as_str()).collect::<Vec<_>>(),
+            ["press cmd+space"]
+        );
     }
 
     #[test]
@@ -653,7 +680,10 @@ mod tests {
         book.update(&update("1", "active", "new", None), Some("s_b"), "drive", 5_000.0);
         assert!(book.record(Step::new("c_000000000001", "type x", true, "posted"), Some("s_b")));
         assert_eq!(book.tasks.len(), 2);
-        assert_eq!(book.tasks[0].steps.iter().map(|s| s.line.as_str()).collect::<Vec<_>>(), ["type x"]);
+        assert_eq!(
+            book.tasks[0].steps.iter().map(|s| s.line.as_str()).collect::<Vec<_>>(),
+            ["type x"]
+        );
         assert_eq!(book.tasks[1].steps.len(), 1);
         assert_eq!(book.step_index("c_000000000001", Some("s_b")), Some((0, 0)));
     }
@@ -661,7 +691,12 @@ mod tests {
     #[test]
     fn clocks_land_on_their_step_and_the_six_sum_up() {
         let mut book = TaskBook::default();
-        book.update(&update("1", "active", "search", Some("user")), Some("s_a"), "background", 1.0);
+        book.update(
+            &update("1", "active", "search", Some("user")),
+            Some("s_a"),
+            "background",
+            1.0,
+        );
         book.record(Step::new("c1", "click 10 20", true, "posted"), Some("s_a"));
         assert!(book.clock(
             &ClockReport {
@@ -719,7 +754,12 @@ mod tests {
         let path = root.join("history.json");
         let mut book = TaskBook::default();
         for i in 0..(HISTORY_LIMIT + 5) {
-            book.update(&update(&format!("{i}"), "done", &format!("task {i}"), None), Some("s"), "dry-run", i as f64);
+            book.update(
+                &update(&format!("{i}"), "done", &format!("task {i}"), None),
+                Some("s"),
+                "dry-run",
+                i as f64,
+            );
         }
         assert_eq!(book.tasks.len(), HISTORY_LIMIT);
         book.save(&path);
@@ -767,7 +807,15 @@ mod tests {
         assert_eq!(store.contents.preferences[0].text, "I prefer dark mode");
         // The same task does not repeat.
         assert!(store.record("I prefer dark mode", 3.0));
-        assert_eq!(store.contents.tasks.iter().filter(|e| e.text == "I prefer dark mode").count(), 1);
+        assert_eq!(
+            store
+                .contents
+                .tasks
+                .iter()
+                .filter(|e| e.text == "I prefer dark mode")
+                .count(),
+            1
+        );
         let text = store.context();
         assert!(text.starts_with("Stated preferences: I prefer dark mode"), "{text}");
         assert!(text.contains("Recent tasks (newest first):"), "{text}");

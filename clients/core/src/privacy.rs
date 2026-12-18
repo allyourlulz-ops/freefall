@@ -515,7 +515,10 @@ mod tests {
     #[test]
     fn other_apps_names_never_reach_the_wire() {
         let names = |b: TargetBinding| (b == OTHER).then(|| "Notepad".to_string());
-        assert_eq!(frontmost_for_wire(Some(APP), &private(), &names), Some("FixtureApp".into()));
+        assert_eq!(
+            frontmost_for_wire(Some(APP), &private(), &names),
+            Some("FixtureApp".into())
+        );
         assert_eq!(frontmost_for_wire(Some(OTHER), &private(), &names), None);
         // Whole screen: the frontmost app's own name (per-app notes match
         // it); with no target, only the app that is really in front.
@@ -528,6 +531,9 @@ mod tests {
             None,
             "a name the client cannot read is never guessed"
         );
-        assert_eq!(frontmost_for_wire(None, &CaptureScope::FullScreen { display: 1 }, &names), None);
+        assert_eq!(
+            frontmost_for_wire(None, &CaptureScope::FullScreen { display: 1 }, &names),
+            None
+        );
     }
 }
