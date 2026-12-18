@@ -1507,6 +1507,7 @@ impl Session {
             BrainEvent::Commands(_)
             | BrainEvent::ConfirmRequest(_)
             | BrainEvent::AxQuery(_)
+            | BrainEvent::ClockReport(_)
             | BrainEvent::LiveState(_)
             | BrainEvent::LiveTranscript(_)
             | BrainEvent::LiveActivity(_)

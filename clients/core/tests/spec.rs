@@ -166,6 +166,44 @@ fn client_payloads_fit_the_spec() {
     keys_fit(&s, "InputAudioEnd", &InputAudioEnd { pointer: None });
     keys_fit(
         &s,
+        "TaskUpdated",
+        &TaskUpdated {
+            task_id: json!(1),
+            state: "active".into(),
+            title: "show me a dry run".into(),
+            notes: Some(vec!["one".into()]),
+            origin: Some("user".into()),
+        },
+    );
+    keys_fit(
+        &s,
+        "TaskUpdated",
+        &TaskUpdated {
+            task_id: json!("1"),
+            state: "done".into(),
+            title: "show me a dry run".into(),
+            notes: None,
+            origin: None,
+        },
+    );
+    keys_fit(
+        &s,
+        "ClockReport",
+        &ClockReport {
+            cmd_id: "c1".into(),
+            obs: Some(12.5),
+            net: Some(1.0),
+            inf: Some(300.0),
+            line: Some(20.0),
+            disp: Some(3.0),
+            app: None,
+            fb: None,
+        },
+    );
+    keys_fit(&s, "MemorySet", &MemorySet { text: "Stated preferences: I use Arc".into() });
+    keys_fit(&s, "TaskAction", &TaskAction { task_id: json!(1) });
+    keys_fit(
+        &s,
         "LiveStart",
         &LiveStart {
             provider: Some("fake:fixture".into()),

@@ -39,6 +39,18 @@ pub struct RawWindow {
     pub frame_host: bool,
 }
 
+/// The app name for an executable image path: its file name without the
+/// `.exe` suffix (`C:\...\Notepad.exe` -> `Notepad`), or None when empty.
+pub fn image_app_name(path: &str) -> Option<String> {
+    let file = path.rsplit(['\\', '/']).next().unwrap_or(path);
+    let stem = file
+        .strip_suffix(".exe")
+        .or_else(|| file.strip_suffix(".EXE"))
+        .unwrap_or(file)
+        .trim();
+    (!stem.is_empty()).then(|| stem.to_string())
+}
+
 /// The frame every Store (UWP) app is drawn in. It belongs to
 /// ApplicationFrameHost.exe, which all Store apps share.
 pub const FRAME_HOST_CLASS: &str = "ApplicationFrameWindow";
@@ -178,14 +190,10 @@ pub fn running_apps(
         let Some(path) = image(w.owner.pid) else {
             continue;
         };
-        let file = path.rsplit(['\\', '/']).next().unwrap_or(&path);
-        let name = file
-            .strip_suffix(".exe")
-            .or_else(|| file.strip_suffix(".EXE"))
-            .unwrap_or(file)
-            .to_string();
-        if !name.is_empty()
-            && !out.iter().any(|(n, b)| n.eq_ignore_ascii_case(&name) && *b == w.owner)
+        let Some(name) = image_app_name(&path) else {
+            continue;
+        };
+        if !out.iter().any(|(n, b)| n.eq_ignore_ascii_case(&name) && *b == w.owner)
             && !out.iter().any(|(n, _)| n.eq_ignore_ascii_case(&name))
         {
             out.push((name, w.owner));
@@ -426,6 +434,10 @@ mod tests {
 
     #[test]
     fn finds_the_target_by_executable_name() {
+        assert_eq!(image_app_name(r"C:\Windows\System32\notepad.exe").as_deref(), Some("notepad"));
+        assert_eq!(image_app_name(r"C:\x\FREEFALL-Fixture.EXE").as_deref(), Some("FREEFALL-Fixture"));
+        assert_eq!(image_app_name(r"C:\x\.exe"), None);
+        assert_eq!(image_app_name(""), None);
         assert!(exe_matches(r"C:\Windows\System32\notepad.exe", "Notepad"));
         assert!(exe_matches(r"C:\x\freefall-fixture.exe", "freefall-fixture.exe"));
         assert!(!exe_matches(r"C:\x\notepad++.exe", "notepad"));

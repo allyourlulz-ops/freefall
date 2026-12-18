@@ -162,6 +162,12 @@ pub trait Desktop {
     fn frontmost(&self) -> Option<TargetBinding> {
         None
     }
+    /// The app's name (no path, no window title) for a reported instance,
+    /// when the client can tell: per-app notes are matched by it on the
+    /// whole screen. None whenever the name is unknown.
+    fn app_name(&self, _binding: TargetBinding) -> Option<String> {
+        None
+    }
     /// The app instance owning the topmost window at a global point (for
     /// the password-field check of full-screen drawings).
     fn target_at(&self, _point: [f64; 2]) -> Option<TargetBinding> {

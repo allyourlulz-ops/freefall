@@ -447,6 +447,73 @@ pub struct TaskUpdated {
     pub task_id: Value,
     pub state: String,
     pub title: String,
+    /// The task's notes: the wire accepts one string or a list of them.
+    #[serde(default, deserialize_with = "notes_field", skip_serializing_if = "Option::is_none")]
+    pub notes: Option<Vec<String>>,
+    /// "user" (typed, spoken or re-activated in the app) or "model" (added
+    /// by the model, delegated by Live or started by an MCP client).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+}
+
+impl TaskUpdated {
+    /// True only for a task the user started in the app: the app's memory
+    /// keeps those, never a task the model added or an older brain's task.
+    pub fn started_by_user(&self) -> bool {
+        self.origin.as_deref() == Some("user")
+    }
+}
+
+mod notes_field {
+    use serde::{Deserialize, Deserializer};
+    use serde_json::Value;
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
+        Ok(match Option::<Value>::deserialize(d)? {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(vec![s]),
+            Some(Value::Array(items)) => Some(
+                items
+                    .into_iter()
+                    .filter_map(|i| i.as_str().map(str::to_string))
+                    .collect(),
+            ),
+            Some(_) => None,
+        })
+    }
+}
+
+/// The six clocks of one command, in ms. None when a clock was not measured.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ClockReport {
+    pub cmd_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub obs: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inf: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disp: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fb: Option<f64>,
+}
+
+/// The user's local memory (recent tasks, stated preferences) as short
+/// planner context. Empty text clears it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct MemorySet {
+    pub text: String,
+}
+
+/// Activate, dismiss or finish a task by its id.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct TaskAction {
+    pub task_id: Value,
 }
 
 /// Start an always-on live session (voice + screen). `provider` names a
@@ -503,6 +570,7 @@ pub enum BrainEvent {
     Error(ErrorEvent),
     AxQuery(AxQuery),
     TaskUpdated(TaskUpdated),
+    ClockReport(ClockReport),
     LiveState(LiveState),
     LiveTranscript(LiveTranscript),
     LiveActivity(LiveActivity),
@@ -524,6 +592,7 @@ impl BrainEvent {
             ev::ERROR => BrainEvent::Error(data(&env)?),
             ev::AX_QUERY => BrainEvent::AxQuery(data(&env)?),
             ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),
+            ev::CLOCK_REPORT => BrainEvent::ClockReport(data(&env)?),
             ev::LIVE_STATE => BrainEvent::LiveState(data(&env)?),
             ev::LIVE_TRANSCRIPT => BrainEvent::LiveTranscript(data(&env)?),
             ev::LIVE_ACTIVITY => BrainEvent::LiveActivity(data(&env)?),
@@ -581,9 +650,44 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(BrainEvent::parse(r#"{"type":"nope","data":{}}"#).is_err());
-        assert_eq!(
-            BrainEvent::parse(r#"{"type":"clock.report","data":{"cmd_id":"c"}}"#).unwrap(),
-            BrainEvent::Other("clock.report".into())
-        );
+        // A clock report is decoded, not left as an unknown event; missing
+        // clocks are None, never an error.
+        match BrainEvent::parse(
+            r#"{"type":"clock.report","data":{"cmd_id":"c1","obs":12.5,"net":1.0,"inf":300.0,"line":20.0,"disp":3.0,"app":null,"fb":null}}"#,
+        )
+        .unwrap()
+        {
+            BrainEvent::ClockReport(c) => {
+                assert_eq!(c.cmd_id, "c1");
+                assert_eq!((c.obs, c.net, c.inf, c.line, c.disp), (Some(12.5), Some(1.0), Some(300.0), Some(20.0), Some(3.0)));
+                assert_eq!((c.app, c.fb), (None, None));
+            }
+            other => panic!("{other:?}"),
+        }
+        // Notes may be one string or a list, and origin names who started
+        // the task; an older brain has neither.
+        match BrainEvent::parse(
+            r#"{"type":"task.updated","data":{"task_id":3,"state":"active","title":"Search","notes":"one","origin":"user"}}"#,
+        )
+        .unwrap()
+        {
+            BrainEvent::TaskUpdated(t) => {
+                assert_eq!(t.task_id, json!(3));
+                assert_eq!(t.notes, Some(vec!["one".to_string()]));
+                assert!(t.started_by_user());
+            }
+            other => panic!("{other:?}"),
+        }
+        match BrainEvent::parse(
+            r#"{"type":"task.updated","data":{"task_id":"1","state":"done","title":"Search","notes":["a","b"]}}"#,
+        )
+        .unwrap()
+        {
+            BrainEvent::TaskUpdated(t) => {
+                assert_eq!(t.notes, Some(vec!["a".to_string(), "b".to_string()]));
+                assert!(!t.started_by_user(), "an older brain's task has no origin");
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }

@@ -102,6 +102,8 @@ pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 
 const KEEP_FRAMES: usize = 16;
 const KEEP_TABLES: usize = 8;
+/// The most memory text the brain accepts (Unicode scalars, as Python counts).
+pub const MAX_MEMORY_CHARS: usize = 2000;
 /// How often screen frames go to the Live model while it is on.
 const LIVE_FRAME_S: f64 = 0.25;
 /// The last live transcripts kept for the tray and tests.
@@ -317,6 +319,32 @@ impl<T: Transport> Client<T> {
 
     pub fn send_text(&mut self, text: &str) -> Result<(), String> {
         self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
+    }
+
+    /// Send a stored title from History: `replay: true` makes it a model
+    /// task (the title may have been written by the model or Live), so the
+    /// app never remembers it as the user's own task or preference.
+    pub fn send_replay(&mut self, text: &str) -> Result<(), String> {
+        self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text, "replay": true }))
+    }
+
+    /// The user's local memory as short planner context: the brain adds it
+    /// to the planner prompt and keeps it out of run logs. Empty clears it
+    /// (and the brain's earlier tasks of the session too).
+    pub fn set_memory(&mut self, text: &str) -> Result<(), String> {
+        let capped: String = text.chars().take(MAX_MEMORY_CHARS).collect();
+        self.send(ev::MEMORY_SET, &MemorySet { text: capped })
+    }
+
+    /// Re-activate a task the brain knows (`task.activate`). Its origin is
+    /// kept: a model-added task stays model.
+    pub fn activate_task(&mut self, task_id: &Value) -> Result<(), String> {
+        self.send(ev::TASK_ACTIVATE, &TaskAction { task_id: task_id.clone() })
+    }
+
+    /// Dismiss a task the brain knows (`task.dismiss`): it shows as stopped.
+    pub fn dismiss_task(&mut self, task_id: &Value) -> Result<(), String> {
+        self.send(ev::TASK_DISMISS, &TaskAction { task_id: task_id.clone() })
     }
 
     /// Push to talk: `held` is whether the talk keys are down now. On the
@@ -969,6 +997,7 @@ impl<T: Transport> Client<T> {
                 }
             }
             BrainEvent::Other(_) => {}
+            BrainEvent::ClockReport(_) => {}
             BrainEvent::LiveState(l) => {
                 if l.on {
                     let provider = l.provider.clone().unwrap_or_else(|| self.live_provider.clone());
@@ -1686,9 +1715,14 @@ impl<T: Transport> Client<T> {
         pointer: Point,
         frontmost: Option<TargetBinding>,
     ) -> Result<(), String> {
+        let front = privacy::frontmost_for_wire(
+            frontmost,
+            &self.cfg.scope,
+            &|b| self.b.desktop.app_name(b),
+        );
         let state = ClientState {
             held,
-            frontmost_app: privacy::frontmost_for_wire(frontmost, &self.cfg.scope),
+            frontmost_app: front,
             pointer,
             drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
         };
@@ -1746,7 +1780,11 @@ impl<T: Transport> Client<T> {
             return Ok(false);
         };
         let held = self.b.input.held();
-        let front = privacy::frontmost_for_wire(self.b.desktop.frontmost(), &self.cfg.scope);
+        let front = privacy::frontmost_for_wire(
+            self.b.desktop.frontmost(),
+            &self.cfg.scope,
+            &|b| self.b.desktop.app_name(b),
+        );
         let consent = (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent);
         let key: StateKey = (
             held.clone(),

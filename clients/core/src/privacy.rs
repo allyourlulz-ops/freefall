@@ -308,11 +308,18 @@ pub fn element_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) 
     (table, truncated)
 }
 
-/// `client.state.frontmost_app`: the target's name when it is frontmost, else
-/// None. Another app's name never leaves the client.
-pub fn frontmost_for_wire(frontmost: Option<TargetBinding>, scope: &CaptureScope) -> Option<String> {
+/// `client.state.frontmost_app`: with a target app, the target's name when
+/// it is frontmost, else None: another app's name is never sent. On the
+/// whole screen (no target), the frontmost app's own name, which per-app
+/// notes are matched by, or None when the client cannot name it.
+pub fn frontmost_for_wire(
+    frontmost: Option<TargetBinding>,
+    scope: &CaptureScope,
+    name_of: &dyn Fn(TargetBinding) -> Option<String>,
+) -> Option<String> {
     match scope {
         CaptureScope::Private { binding, name, .. } if frontmost == Some(*binding) => Some(name.clone()),
+        CaptureScope::FullScreen { .. } => frontmost.and_then(name_of),
         _ => None,
     }
 }
@@ -507,11 +514,20 @@ mod tests {
 
     #[test]
     fn other_apps_names_never_reach_the_wire() {
-        assert_eq!(frontmost_for_wire(Some(APP), &private()), Some("FixtureApp".into()));
-        assert_eq!(frontmost_for_wire(Some(OTHER), &private()), None);
+        let names = |b: TargetBinding| (b == OTHER).then(|| "Notepad".to_string());
+        assert_eq!(frontmost_for_wire(Some(APP), &private(), &names), Some("FixtureApp".into()));
+        assert_eq!(frontmost_for_wire(Some(OTHER), &private(), &names), None);
+        // Whole screen: the frontmost app's own name (per-app notes match
+        // it); with no target, only the app that is really in front.
         assert_eq!(
-            frontmost_for_wire(Some(OTHER), &CaptureScope::FullScreen { display: 1 }),
-            None
+            frontmost_for_wire(Some(OTHER), &CaptureScope::FullScreen { display: 1 }, &names),
+            Some("Notepad".into())
         );
+        assert_eq!(
+            frontmost_for_wire(Some(APP), &CaptureScope::FullScreen { display: 1 }, &names),
+            None,
+            "a name the client cannot read is never guessed"
+        );
+        assert_eq!(frontmost_for_wire(None, &CaptureScope::FullScreen { display: 1 }, &names), None);
     }
 }

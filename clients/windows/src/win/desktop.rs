@@ -110,6 +110,14 @@ impl Desktop for WinDesktop {
         probe::start_time(pid).map(|start_time| TargetBinding { pid, start_time })
     }
 
+    fn app_name(&self, binding: TargetBinding) -> Option<String> {
+        // The pid must still be the same process instance (pids are reused).
+        (probe::start_time(binding.pid) == Some(binding.start_time))
+            .then(|| probe::image_path(binding.pid))
+            .flatten()
+            .and_then(|p| crate::winlist::image_app_name(&p))
+    }
+
     fn target_at(&self, point: [f64; 2]) -> Option<TargetBinding> {
         // A global point to the physical pixel of the display that shows it;
         // the topmost window there names the app whose password fields must

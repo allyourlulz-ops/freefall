@@ -220,6 +220,8 @@ pub struct FakeDesktop {
     pub pointer: Rc<RefCell<Option<[f64; 2]>>>,
     /// The frontmost app instance.
     pub frontmost: Rc<RefCell<Option<TargetBinding>>>,
+    /// The app's name, reported on the whole screen when frontmost.
+    pub frontmost_name: Rc<RefCell<Option<String>>>,
     /// The app instance owning the window at a global point (None elsewhere).
     pub at: Rc<RefCell<Option<TargetBinding>>>,
 }
@@ -247,6 +249,13 @@ impl Desktop for FakeDesktop {
     }
     fn frontmost(&self) -> Option<TargetBinding> {
         *self.frontmost.borrow()
+    }
+    fn app_name(&self, binding: TargetBinding) -> Option<String> {
+        if *self.frontmost.borrow() == Some(binding) {
+            self.frontmost_name.borrow().clone()
+        } else {
+            None
+        }
     }
     fn target_at(&self, _point: [f64; 2]) -> Option<TargetBinding> {
         *self.at.borrow()
@@ -451,6 +460,7 @@ pub struct FakeHandles {
     pub opened: Rc<RefCell<Vec<(String, bool)>>>,
     pub pointer: Rc<RefCell<Option<[f64; 2]>>>,
     pub frontmost: Rc<RefCell<Option<TargetBinding>>>,
+    pub frontmost_name: Rc<RefCell<Option<String>>>,
     pub clipboard: Rc<RefCell<Vec<Vec<u8>>>>,
     pub clipboard_texts: Rc<RefCell<Vec<String>>>,
     pub clipboard_fail: Rc<RefCell<bool>>,
@@ -517,6 +527,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         opened: desktop.opened.clone(),
         pointer: desktop.pointer.clone(),
         frontmost: desktop.frontmost.clone(),
+        frontmost_name: desktop.frontmost_name.clone(),
         clipboard: clipboard.written.clone(),
         clipboard_texts: clipboard.texts.clone(),
         clipboard_fail: clipboard.fail.clone(),
