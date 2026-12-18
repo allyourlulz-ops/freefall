@@ -20,6 +20,19 @@ thread_local! {
     /// Pages that posted `ready` while the tray state was borrowed (the
     /// timer answers them as soon as the borrow is released).
     static PENDING: RefCell<Vec<(Kind, HWND)>> = const { RefCell::new(Vec::new()) };
+    /// Tray actions that arrived while the tray state was borrowed (a
+    /// dialog's web view being built): handled on the next tick, so a click
+    /// or a menu command given while a dialog opens is never lost.
+    static DEFERRED: RefCell<Vec<Action>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A tray action from a window message: what the tray does for it now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Action {
+    /// WM_SHOW or a click on the tray icon: the onboarding page or Ask.
+    Show,
+    /// A tray menu item id (WM_COMMAND).
+    Command(u32),
 }
 
 use freefall_client_core::backend::Backends;
@@ -627,6 +640,54 @@ impl TrayApp {
                     _ => {}
                 }
             }
+        }
+        // The clicks and menu commands that arrived while the tray was busy:
+        // the borrow that held them off is gone now.
+        let deferred: Vec<Action> = DEFERRED.with(|d| d.borrow_mut().drain(..).collect());
+        for action in deferred {
+            match action {
+                Action::Show => {
+                    if let Some(h) = self.onboarding {
+                        present(h);
+                    } else {
+                        let _ = self.show_ask(app);
+                    }
+                }
+                Action::Command(id) => self.command(app, id),
+            }
+        }
+    }
+
+    /// A tray menu item: what it does now. Also run from the next poll when
+    /// the id arrived while the tray was busy (a dialog opening).
+    fn command(&mut self, app: &Rc<RefCell<TrayApp>>, id: u32) {
+        match id {
+            CMD_ASK => {
+                let _ = self.show_ask(app);
+            }
+            CMD_STATUS => {
+                let _ = self.show_status(app);
+            }
+            CMD_HISTORY => {
+                let _ = self.show_history(app);
+            }
+            CMD_SETUP => {
+                let _ = self.show_onboarding(app);
+            }
+            CMD_UPDATE => self.update_menu_action(app),
+            CMD_ROLLBACK => self.ask_to_rollback(app),
+            CMD_RETRY => self.worker.retry(),
+            CMD_STOP => self.worker.stop_task(),
+            CMD_LIVE => self.worker.live(!self.status.live),
+            id if (CMD_DISPLAY_BASE..CMD_DISPLAY_BASE + 64).contains(&id) => {
+                let _ = self.pick_scope(Some(id - CMD_DISPLAY_BASE), None);
+            }
+            id if (CMD_APP_BASE..CMD_APP_BASE + 16).contains(&id) => {
+                if let Some(name) = picker_apps().get((id - CMD_APP_BASE) as usize).cloned() {
+                    let _ = self.pick_scope(None, Some(name));
+                }
+            }
+            _ => {}
         }
     }
 
@@ -2308,6 +2369,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     } else {
                         let _ = a.show_ask(&app);
                     }
+                } else {
+                    DEFERRED.with(|d| d.borrow_mut().push(Action::Show));
                 }
                 return LRESULT(0);
             }
@@ -2320,6 +2383,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         } else {
                             let _ = a.show_ask(&app);
                         }
+                    } else {
+                        DEFERRED.with(|d| d.borrow_mut().push(Action::Show));
                     }
                 } else if mouse == WM_RBUTTONUP {
                     show_menu(&app, hwnd);
@@ -2332,26 +2397,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     quit_app(&app);
                 } else if let Ok(mut a) = app.try_borrow_mut() {
                     a.poll(&app);
-                    match id {
-                        CMD_ASK => {
-                            let _ = a.show_ask(&app);
-                        }
-                        CMD_STATUS => {
-                            let _ = a.show_status(&app);
-                        }
-                        CMD_HISTORY => {
-                            let _ = a.show_history(&app);
-                        }
-                        CMD_SETUP => {
-                            let _ = a.show_onboarding(&app);
-                        }
-                        CMD_UPDATE => a.update_menu_action(&app),
-                        CMD_ROLLBACK => a.ask_to_rollback(&app),
-                        CMD_RETRY => a.worker.retry(),
-                        CMD_STOP => a.worker.stop_task(),
-                        CMD_LIVE => a.worker.live(!a.status.live),
-                        _ => {}
-                    }
+                    a.command(&app, id);
+                } else {
+                    DEFERRED.with(|d| d.borrow_mut().push(Action::Command(id)));
                 }
                 return LRESULT(0);
             }
@@ -2364,6 +2412,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     } else if id == HOTKEY_STOP {
                         a.worker.stop_task();
                     }
+                } else if id == HOTKEY_OPEN {
+                    DEFERRED.with(|d| d.borrow_mut().push(Action::Command(CMD_ASK)));
+                } else if id == HOTKEY_STOP {
+                    DEFERRED.with(|d| d.borrow_mut().push(Action::Command(CMD_STOP)));
                 }
                 return LRESULT(0);
             }
@@ -2465,34 +2517,9 @@ fn show_menu(app: &Rc<RefCell<TrayApp>>, tray: HWND) {
     }
     if let Ok(mut a) = app.try_borrow_mut() {
         a.poll(app);
-        match id {
-            CMD_ASK => {
-                let _ = a.show_ask(app);
-            }
-            CMD_STATUS => {
-                let _ = a.show_status(app);
-            }
-            CMD_HISTORY => {
-                let _ = a.show_history(app);
-            }
-            CMD_SETUP => {
-                let _ = a.show_onboarding(app);
-            }
-            CMD_UPDATE => a.update_menu_action(app),
-            CMD_ROLLBACK => a.ask_to_rollback(app),
-            CMD_RETRY => a.worker.retry(),
-            CMD_STOP => a.worker.stop_task(),
-            CMD_LIVE => a.worker.live(!a.status.live),
-            id if (CMD_DISPLAY_BASE..CMD_DISPLAY_BASE + 64).contains(&id) => {
-                let _ = a.pick_scope(Some(id - CMD_DISPLAY_BASE), None);
-            }
-            id if (CMD_APP_BASE..CMD_APP_BASE + 16).contains(&id) => {
-                if let Some(name) = picker_apps().get((id - CMD_APP_BASE) as usize).cloned() {
-                    let _ = a.pick_scope(None, Some(name));
-                }
-            }
-            _ => {}
-        }
+        a.command(app, id);
+    } else {
+        DEFERRED.with(|d| d.borrow_mut().push(Action::Command(id)));
     }
 }
 
