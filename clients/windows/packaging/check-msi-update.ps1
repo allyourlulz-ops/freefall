@@ -317,7 +317,10 @@ try {
   }
   Uninstall-Freefall
   if (Test-Path -LiteralPath $LocalApp) { Remove-Item -LiteralPath $LocalApp -Recurse -Force }
-  if (Test-Path -LiteralPath $Install) { throw "not a clean install: $Install already exists" }
+  # Files a run that failed left in the install folder (a renamed
+  # python.exe.off, say) are not the MSI's to remove: clear them first.
+  if (Test-Path -LiteralPath $Install) { Remove-Item -LiteralPath $Install -Recurse -Force }
+  if (Test-Path -LiteralPath $Install) { throw "not a clean install: $Install still exists" }
   foreach ($k in $EnvNames) { $OldKeys[$k] = [Environment]::GetEnvironmentVariable($k) }
   if (-not (Test-Path -LiteralPath $Py)) {
     throw "the staged brain's Python is missing: $Py (run build-msi.ps1 first, or build the 0.3.0 MSI last)"
