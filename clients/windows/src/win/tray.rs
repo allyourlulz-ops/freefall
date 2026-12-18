@@ -1236,23 +1236,29 @@ impl TrayApp {
                 }
             }
             PromptAction::Restart => {
-                self.close_update_prompt();
                 match crate::update::install_gate(self.status.phase == Phase::Running) {
+                    // The prompt says why in place, in the same window: the
+                    // user's task is still running.
                     InstallGate::WaitForTask(why) => {
                         let prompt = crate::update::tell_prompt(why, None);
                         let _ = self.show_update_prompt(app, prompt);
                     }
-                    InstallGate::Ready => return self.install_update(app),
+                    InstallGate::Ready => {
+                        self.close_update_prompt();
+                        return self.install_update(app);
+                    }
                 }
             }
             PromptAction::Rollback => {
-                self.close_update_prompt();
                 match crate::update::install_gate(self.status.phase == Phase::Running) {
                     InstallGate::WaitForTask(why) => {
                         let prompt = crate::update::tell_prompt(why, None);
                         let _ = self.show_update_prompt(app, prompt);
                     }
-                    InstallGate::Ready => return self.rollback_update(app),
+                    InstallGate::Ready => {
+                        self.close_update_prompt();
+                        return self.rollback_update(app);
+                    }
                 }
             }
         }
