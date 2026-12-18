@@ -258,7 +258,7 @@ function Get-ShortcutAlert([string] $Id) {
 
 function Get-ShortcutWords([string] $Id) {
   $js = "(() => { const r = document.getElementById(" + (Get-JsString $Id) +
-    "); if (!r) return 'missing'; const s = r.querySelector('span.sr-only'); return s ? s.getAttribute('aria-label') : 'none'; })()"
+    "); if (!r) return 'missing'; const s = r.querySelector('span.sr-only[aria-label]'); return s ? s.getAttribute('aria-label') : 'none'; })()"
   return [string](Get-JsValueRetry "onboarding" $js)
 }
 
