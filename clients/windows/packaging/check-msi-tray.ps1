@@ -241,6 +241,54 @@ function Test-PageButton([string] $Kind, [string] $Text, [string] $State) {
   if ($got -ne $State) { throw "button '$Text' in the $Kind page is '$got', expected '$State'" }
 }
 
+# The shortcut recorders in the setup pages: what a recorder shows, the note
+# that refuses a shortcut, what is read out for it, and the buttons that
+# change, cancel or remove the shortcuts.
+function Get-ShortcutKbd([string] $Id) {
+  $js = "(() => { const r = document.getElementById(" + (Get-JsString $Id) +
+    "); if (!r) return 'missing'; const k = r.querySelector('kbd'); return k ? k.textContent : 'no-kbd'; })()"
+  return [string](Get-JsValueRetry "onboarding" $js)
+}
+
+function Get-ShortcutAlert([string] $Id) {
+  $js = "(() => { const r = document.getElementById(" + (Get-JsString $Id) +
+    "); if (!r) return 'missing'; const a = r.querySelector('[role=alert]'); return a ? a.textContent : ''; })()"
+  return [string](Get-JsValueRetry "onboarding" $js)
+}
+
+function Get-ShortcutWords([string] $Id) {
+  $js = "(() => { const r = document.getElementById(" + (Get-JsString $Id) +
+    "); if (!r) return 'missing'; const s = r.querySelector('span.sr-only'); return s ? s.getAttribute('aria-label') : 'none'; })()"
+  return [string](Get-JsValueRetry "onboarding" $js)
+}
+
+function Get-ShortcutButtonCounts {
+  $js = '(() => { const t = Array.from(document.querySelectorAll(''button'')); const change = t.filter(b => (b.getAttribute(''aria-label'') || '''').startsWith(''Change '')).length; const remove = t.filter(b => (b.getAttribute(''aria-label'') || '''').startsWith(''Remove '')).length; return change + '':'' + remove; })()'
+  return [string](Get-JsValueRetry "onboarding" $js)
+}
+
+function Invoke-AriaClick([string] $Kind, [string] $Aria) {
+  $js = "(() => { const b = Array.from(document.querySelectorAll('button')).find(x => x.getAttribute('aria-label') === " +
+    (Get-JsString $Aria) + "); if (!b) return 'missing'; if (b.disabled) return 'disabled'; b.click(); return 'clicked'; })()"
+  $got = [string](Get-JsValueRetry $Kind $js)
+  if ($got -ne "clicked") { throw "button '$Aria' was not clicked in the $Kind page (got '$got')" }
+}
+
+# A keydown on the page, as a recorder listens for it: the key with the
+# modifiers pressed while recording (ctrlKey, altKey, shiftKey, metaKey).
+function Send-RecorderKeys([string] $Key, [string] $Code, [string[]] $Mods = @()) {
+  $fields = @()
+  $fields += "key: " + (Get-JsString $Key)
+  $fields += "code: " + (Get-JsString $Code)
+  $fields += "bubbles: true"
+  $fields += "cancelable: true"
+  foreach ($m in $Mods) { $fields += "${m}: true" }
+  $init = "{ " + ($fields -join ", ") + " }"
+  $js = "(() => { window.dispatchEvent(new KeyboardEvent('keydown', $init)); return 'sent'; })()"
+  $got = [string](Get-JsValueRetry "onboarding" $js)
+  if ($got -ne "sent") { throw "the recorder keys '$Key' could not be sent (got '$got')" }
+}
+
 function Test-LiveToggle {
   $js = '(() => { const b = document.querySelector(''button[aria-label="Live mode"]''); if (!b) return ''missing''; return (b.getAttribute(''aria-checked'') === ''true'' ? ''on'' : ''off'') + (b.disabled ? ''-disabled'' : ''-enabled''); })()'
   return [string](Get-JsValueRetry "ask" $js)
@@ -459,14 +507,62 @@ try {
   }
   if ($voice -like "*Play a test reply*") { throw "the test reply is offered while spoken replies are off" }
   Test-PageButton "onboarding" "Open microphone settings" "enabled"
-  # The shortcut recorders can be changed (a shortcut Windows or Freefall
-  # already uses is refused with the reason) and open/stop can be removed.
+  # The shortcut recorders can be changed (Esc cancels, a shortcut Windows or
+  # Freefall already uses is refused with the reason) and open/stop can be
+  # removed. Talk, open and stop each have Change; only a shortcut that has
+  # keys can be removed, so only open (on by default) has Remove.
   $voiceButtons = Wait-Until {
-    $js = '(() => { const t = Array.from(document.querySelectorAll(''button'')); const change = t.filter(b => (b.getAttribute(''aria-label'') || '''').startsWith(''Change '')).length; const remove = t.filter(b => (b.getAttribute(''aria-label'') || '''').startsWith(''Remove '')).length; return change + '':'' + remove; })()'
-    $got = [string](Get-JsValueRetry "onboarding" $js)
+    $got = Get-ShortcutButtonCounts
     if ($got -like "3:*") { $got } else { $null }
   } "the shortcut recorders to show Change and Remove buttons" 30
-  if ($voiceButtons -notlike "3:2") { throw "the shortcut recorders are missing buttons: $voiceButtons" }
+  if ($voiceButtons -notlike "3:1") { throw "the shortcut recorders are missing buttons: $voiceButtons" }
+  if ((Get-ShortcutKbd "talk-shortcut") -ne "Ctrl+Space") { throw "the talk shortcut is $(Get-ShortcutKbd "talk-shortcut")" }
+  if ((Get-ShortcutKbd "open-shortcut") -ne "Win+Shift+Space") { throw "the open shortcut is $(Get-ShortcutKbd "open-shortcut")" }
+  if ((Get-ShortcutKbd "stop-shortcut") -ne "None") { throw "the stop shortcut is $(Get-ShortcutKbd "stop-shortcut")" }
+  if ((Get-ShortcutWords "open-shortcut") -ne "Open the command box shortcut: Windows, Shift, and Space") {
+    throw "the open shortcut is read out as $(Get-ShortcutWords "open-shortcut")"
+  }
+  # Change waits for the keys; Esc cancels without changing the shortcut.
+  Invoke-AriaClick "onboarding" "Change Push to talk (hold)"
+  Wait-Until { if ((Get-ShortcutKbd "talk-shortcut") -like "Press keys*") { $true } else { $null } } "the talk recorder to wait for keys" 10 | Out-Null
+  Send-RecorderKeys "Escape" "Escape"
+  Wait-Until { if ((Get-ShortcutKbd "talk-shortcut") -eq "Ctrl+Space") { $true } else { $null } } "the talk recorder to cancel on Esc" 10 | Out-Null
+  # A shortcut the talk key already uses is refused with its reason and the
+  # stop shortcut stays as it was.
+  Invoke-AriaClick "onboarding" "Change Also stop with"
+  Wait-Until { if ((Get-ShortcutKbd "stop-shortcut") -like "Press keys*") { $true } else { $null } } "the stop recorder to wait for keys" 10 | Out-Null
+  Send-RecorderKeys " " "Space" @("ctrlKey")
+  Wait-Until {
+    $a = Get-ShortcutAlert "stop-shortcut"
+    if ($a -like "*Ctrl+Space is already a Freefall shortcut*") { $a } else { $null }
+  } "the stop recorder to refuse Ctrl+Space" 10 | Out-Null
+  if ((Get-ShortcutKbd "stop-shortcut") -ne "None") { throw "a refused key changed the stop shortcut: $(Get-ShortcutKbd "stop-shortcut")" }
+  # Ctrl+Alt+F9 is free: stop takes it, can be removed, and removing it
+  # leaves None again.
+  Invoke-AriaClick "onboarding" "Change Also stop with"
+  Wait-Until { if ((Get-ShortcutKbd "stop-shortcut") -like "Press keys*") { $true } else { $null } } "the stop recorder to wait for keys" 10 | Out-Null
+  Send-RecorderKeys "F9" "F9" @("ctrlKey", "altKey")
+  Wait-Until { if ((Get-ShortcutKbd "stop-shortcut") -eq "Ctrl+Alt+F9") { $true } else { $null } } "the stop recorder to take Ctrl+Alt+F9" 10 | Out-Null
+  if ((Get-ShortcutAlert "stop-shortcut") -ne "") { throw "the stop recorder still says $(Get-ShortcutAlert "stop-shortcut")" }
+  Wait-Until { if ((Get-ShortcutButtonCounts) -eq "3:2") { $true } else { $null } } "the stop recorder to offer Remove" 5 | Out-Null
+  Invoke-AriaClick "onboarding" "Remove Also stop with shortcut"
+  Wait-Until { if ((Get-ShortcutKbd "stop-shortcut") -eq "None") { $true } else { $null } } "the stop recorder to clear" 5 | Out-Null
+  Wait-Until { if ((Get-ShortcutButtonCounts) -eq "3:1") { $true } else { $null } } "the stop recorder to lose Remove" 5 | Out-Null
+  # Removing open turns it off; recording Win+Shift+Space brings it back.
+  Invoke-AriaClick "onboarding" "Remove Open the command box shortcut"
+  Wait-Until { if ((Get-ShortcutKbd "open-shortcut") -eq "None") { $true } else { $null } } "the open recorder to clear" 5 | Out-Null
+  if ((Get-ShortcutWords "open-shortcut") -ne "Open the command box shortcut: None") {
+    throw "the removed open shortcut is read out as $(Get-ShortcutWords "open-shortcut")"
+  }
+  Wait-Until { if ((Get-ShortcutButtonCounts) -eq "3:0") { $true } else { $null } } "the open recorder to lose Remove" 5 | Out-Null
+  Invoke-AriaClick "onboarding" "Change Open the command box"
+  Wait-Until { if ((Get-ShortcutKbd "open-shortcut") -like "Press keys*") { $true } else { $null } } "the open recorder to wait for keys" 10 | Out-Null
+  Send-RecorderKeys " " "Space" @("metaKey", "shiftKey")
+  Wait-Until { if ((Get-ShortcutKbd "open-shortcut") -eq "Win+Shift+Space") { $true } else { $null } } "the open recorder to take Win+Shift+Space" 10 | Out-Null
+  if ((Get-ShortcutWords "open-shortcut") -ne "Open the command box shortcut: Windows, Shift, and Space") {
+    throw "the open shortcut is read out as $(Get-ShortcutWords "open-shortcut")"
+  }
+  Wait-Until { if ((Get-ShortcutButtonCounts) -eq "3:1") { $true } else { $null } } "the open recorder to offer Remove again" 5 | Out-Null
   # The on-device models come from the brain's speech-model status; each row
   # shows what is on disk (Download when it is missing, Remove when ready).
   $modelsText = Wait-Until {
