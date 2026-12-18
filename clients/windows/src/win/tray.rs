@@ -2400,7 +2400,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             if msg == WM_COMMAND {
                 let id = (wparam.0 & 0xFFFF) as u32;
                 if id == CMD_QUIT {
-                    quit_app(&app);
+                    if app.try_borrow_mut().is_ok() {
+                        quit_app(&app);
+                    } else {
+                        // A dialog is still being created and its WebView2
+                        // pumps messages while the tray is borrowed: post
+                        // Quit again for when the tray is free, so the
+                        // click is not lost.
+                        let _ = unsafe { PostMessageW(Some(hwnd), WM_COMMAND, wparam, lparam) };
+                    }
                 } else if let Ok(mut a) = app.try_borrow_mut() {
                     a.poll(&app);
                     a.command(&app, id);
