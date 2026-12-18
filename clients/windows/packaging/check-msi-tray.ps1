@@ -519,7 +519,7 @@ try {
   if ((Get-ShortcutKbd "talk-shortcut") -ne "Ctrl+Space") { throw "the talk shortcut is $(Get-ShortcutKbd "talk-shortcut")" }
   if ((Get-ShortcutKbd "open-shortcut") -ne "Win+Shift+Space") { throw "the open shortcut is $(Get-ShortcutKbd "open-shortcut")" }
   if ((Get-ShortcutKbd "stop-shortcut") -ne "None") { throw "the stop shortcut is $(Get-ShortcutKbd "stop-shortcut")" }
-  if ((Get-ShortcutWords "open-shortcut") -ne "Open the command box shortcut: Windows, Shift, and Space") {
+  if ((Get-ShortcutWords "open-shortcut") -ne "Open the command box shortcut: Windows, Shift and Space") {
     throw "the open shortcut is read out as $(Get-ShortcutWords "open-shortcut")"
   }
   # Change waits for the keys; Esc cancels without changing the shortcut.
@@ -559,7 +559,7 @@ try {
   Wait-Until { if ((Get-ShortcutKbd "open-shortcut") -like "Press keys*") { $true } else { $null } } "the open recorder to wait for keys" 10 | Out-Null
   Send-RecorderKeys " " "Space" @("metaKey", "shiftKey")
   Wait-Until { if ((Get-ShortcutKbd "open-shortcut") -eq "Win+Shift+Space") { $true } else { $null } } "the open recorder to take Win+Shift+Space" 10 | Out-Null
-  if ((Get-ShortcutWords "open-shortcut") -ne "Open the command box shortcut: Windows, Shift, and Space") {
+  if ((Get-ShortcutWords "open-shortcut") -ne "Open the command box shortcut: Windows, Shift and Space") {
     throw "the open shortcut is read out as $(Get-ShortcutWords "open-shortcut")"
   }
   Wait-Until { if ((Get-ShortcutButtonCounts) -eq "3:1") { $true } else { $null } } "the open recorder to offer Remove again" 5 | Out-Null
