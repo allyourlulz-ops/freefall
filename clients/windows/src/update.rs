@@ -24,7 +24,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The platform the brain's updater reports for Windows x64.
 pub const PLATFORM: &str = "windows-x64";
 
-pub const MODULE: [&str; 3] = ["-m", "freefall.cli", "update"];
+/// The brain's module: `python -m freefall.cli update ...`.
+pub const MODULE: [&str; 2] = ["-m", "freefall.cli"];
 
 pub const PROMPT_TITLE: &str = "Freefall update";
 
@@ -766,7 +767,7 @@ mod tests {
 \"asset\":{{\"name\":\"Freefall-windows-x64.msi\",\"size\":123,\"sha256\":\"{SHA}\",\"publisher\":null}}"
         );
         if let Some(p) = path {
-            s.push_str(&format!(",\"path\":\"{p}\""));
+            s.push_str(&format!(",\"path\":\"{}\"", p.replace('\\', "\\\\")));
         }
         s.push('}');
         s
