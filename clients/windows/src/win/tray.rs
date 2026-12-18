@@ -303,13 +303,13 @@ fn register_class() -> Result<(), String> {
     Ok(())
 }
 
-fn backends(demo: bool) -> Result<Backends, String> {
+fn backends(demo: bool, background: bool) -> Result<Backends, String> {
     if demo {
         Ok(fakes::backends(None).0)
     } else {
         super::init()?;
         let (target, exclude) = capture_settings();
-        super::backends(target, exclude)
+        super::backends(target, exclude, background)
     }
 }
 

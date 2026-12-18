@@ -388,7 +388,9 @@ pub enum Command {
     Quit,
 }
 
-pub type BackendsFactory = fn(bool) -> Result<Backends, String>;
+/// Builds a session's backends: `demo` (the fake ones) and background mode
+/// (no focus-stealing UI Automation actions).
+pub type BackendsFactory = fn(bool, bool) -> Result<Backends, String>;
 pub type BrainLauncher = fn(&BrainCommand) -> Result<Child, String>;
 /// Finds the running app instance for the Private app picker: the topmost
 /// visible window whose executable is that name (pid plus start time).
@@ -1302,13 +1304,6 @@ impl Session {
         if self.stop.load(Ordering::SeqCst) || self.quit.load(Ordering::SeqCst) {
             return false;
         }
-        let backends = match (self.backends)(self.demo) {
-            Ok(b) => b,
-            Err(e) => {
-                self.set_error("Freefall could not start its backends", e);
-                return false;
-            }
-        };
         let mut cfg = ClientConfig::new(CLIENT_NAME);
         // The demo is always a dry run; the desktop's mode is the user's
         // choice, and Drive without its opt-in is refused (never Dry-run).
@@ -1321,6 +1316,13 @@ impl Session {
                     self.set_error("Cannot use Drive mode", e);
                     return false;
                 }
+            }
+        };
+        let backends = match (self.backends)(self.demo, mode == Mode::Background) {
+            Ok(b) => b,
+            Err(e) => {
+                self.set_error("Freefall could not start its backends", e);
+                return false;
             }
         };
         cfg.mode = mode;
@@ -1942,7 +1944,7 @@ mod tests {
         assert!(s.menu_status().contains("Status: Starting"), "{}", s.menu_status());
     }
 
-    fn no_backends(_: bool) -> Result<Backends, String> {
+    fn no_backends(_: bool, _: bool) -> Result<Backends, String> {
         Err("no backends in this test".into())
     }
     fn no_launch(_: &tray::BrainCommand) -> Result<std::process::Child, String> {
