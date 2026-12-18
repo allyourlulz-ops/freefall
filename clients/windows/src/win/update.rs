@@ -242,20 +242,19 @@ pub fn cancel() {
 
 // ------------------------------------------------------------- Authenticode
 
-fn trust_trace(line: &str) {
-    use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(std::env::temp_dir().join("freefall-trust-trace.txt"))
-    {
-        let _ = writeln!(f, "{line}");
-    }
+/// Windows PowerShell 5.1 with a module path of its own. A PowerShell 7
+/// window puts its own modules first in PSModulePath; 5.1 then tries to
+/// load PowerShell 7's Microsoft.PowerShell.Security (which holds the
+/// Get-AuthenticodeSignature the updater needs), cannot, and the cmdlet is
+/// not found. Without the variable, 5.1 builds its own default path.
+fn windows_powershell(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.env_remove("PSModulePath");
+    cmd
 }
 
 fn run_powershell(command: &str) -> Option<String> {
-    trust_trace(&format!("run_powershell begin: {command}"));
-    let spawned = Command::new("powershell.exe")
+    let mut child = windows_powershell("powershell.exe")
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -268,24 +267,14 @@ fn run_powershell(command: &str) -> Option<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW_FLAG)
-        .spawn();
-    let mut child = match spawned {
-        Ok(child) => child,
-        Err(e) => {
-            trust_trace(&format!("spawn failed: {e}"));
-            return None;
-        }
-    };
+        .spawn()
+        .ok()?;
     let deadline = Instant::now() + TRUST_TIMEOUT;
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => {
-                trust_trace(&format!("exit: {status:?}"));
-                break;
-            }
+            Ok(Some(_)) => break,
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(50)),
-            other => {
-                trust_trace(&format!("wait failed: {other:?}"));
+            _ => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;
@@ -293,15 +282,7 @@ fn run_powershell(command: &str) -> Option<String> {
         }
     }
     let mut out = String::new();
-    let Some(mut stdout) = child.stdout.take() else {
-        trust_trace("stdout was not piped");
-        return None;
-    };
-    let read = stdout.read_to_string(&mut out);
-    trust_trace(&format!("read: {read:?} out: {out:?}"));
-    if read.is_err() {
-        return None;
-    }
+    child.stdout.take()?.read_to_string(&mut out).ok()?;
     Some(out)
 }
 
@@ -312,10 +293,6 @@ fn run_powershell(command: &str) -> Option<String> {
 /// a signature that does not verify. The signer certificate's simple name
 /// (its CN) is the publisher.
 pub fn signature_of(path: &Path) -> Signature {
-    trust_trace(&format!(
-        "signature_of {path:?} current_exe={:?}",
-        std::env::current_exe()
-    ));
     let p = path.display().to_string().replace('\'', "''");
     let script = format!(
         "$s = Get-AuthenticodeSignature -LiteralPath '{p}'; \
@@ -332,7 +309,6 @@ pub fn signature_of(path: &Path) -> Signature {
     let mut lines = out.lines().map(str::trim).filter(|l| !l.is_empty());
     let status = lines.next().unwrap_or("");
     let publisher = lines.next().filter(|p| !p.is_empty()).map(str::to_string);
-    trust_trace(&format!("status={status:?} publisher={publisher:?}"));
     match status {
         "Valid" => Signature::Signed { valid: true, publisher },
         "NotSigned" => Signature::Unsigned,
@@ -569,7 +545,7 @@ pub fn spawn_helper(
         .map(|p| p.display().to_string())
         .collect::<Vec<_>>()
         .join(";");
-    let mut cmd = Command::new("powershell.exe");
+    let mut cmd = windows_powershell("powershell.exe");
     cmd.args([
         "-NoProfile",
         "-ExecutionPolicy",
