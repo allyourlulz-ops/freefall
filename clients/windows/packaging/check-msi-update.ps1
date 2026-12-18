@@ -284,7 +284,10 @@ function Get-InstalledVersion {
     $props = Join-Path $key.PSPath "InstallProperties"
     if (Test-Path -LiteralPath $props) {
       $p = Get-ItemProperty -LiteralPath $props
-      if ([string]$p.DisplayName -eq "Freefall") { return [string]$p.DisplayVersion }
+      if ($p.PSObject.Properties['DisplayName'] -and [string]$p.DisplayName -eq "Freefall") {
+        if ($p.PSObject.Properties['DisplayVersion']) { return [string]$p.DisplayVersion }
+        return $null
+      }
     }
   }
   return $null
@@ -292,7 +295,8 @@ function Get-InstalledVersion {
 
 function Uninstall-Freefall {
   $products = @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
-    Get-ItemProperty | Where-Object { $_.DisplayName -eq 'Freefall' })
+    Get-ItemProperty -ErrorAction SilentlyContinue |
+    Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'Freefall' })
   foreach ($p in $products) {
     $arg = '/x ' + $p.PSChildName + ' /qn /norestart'
     $proc = Start-Process msiexec.exe -Wait -PassThru -ArgumentList $arg
