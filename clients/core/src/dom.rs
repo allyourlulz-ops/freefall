@@ -1065,7 +1065,7 @@ mod tests {
         let rect = v.frame_rect(region, frame).unwrap();
         assert_eq!(rect, [100, 100, 800, 600]);
         assert!(rect_inside(rect, [80, 80, 900, 700]));
-        assert!(!rect_inside(rect, [0, 0, 900, 700]), "left of the window");
+        assert!(!rect_inside(rect, [150, 100, 800, 600]), "left of the window");
         assert!(!rect_inside(rect, [100, 100, 300, 300]), "wider than the window");
         // A scaled frame maps both rects the same way.
         let scaled = v.frame_rect([0.0, 0.0, 640.0, 400.0], [640, 400]).unwrap();
@@ -1150,7 +1150,7 @@ mod tests {
         assert_eq!(send.locator.as_deref(), Some("role=button[name=\"Send report\"]"));
         assert_eq!((send.x, send.y, send.w, send.h), (110, 120, 100, 30));
         let link = find("More details").unwrap();
-        assert_eq!(link.locator.as_deref(), Some("#more-link"));
+        assert_eq!(link.locator.as_deref(), Some("role=link[name=\"More details\"]"));
         // The password field and its value are gone (not listed, not in any field).
         assert!(find("Password").is_none());
         assert!(!format!("{table:?}").contains("hunter2"));

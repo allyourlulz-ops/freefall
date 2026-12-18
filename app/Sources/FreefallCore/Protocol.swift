@@ -368,6 +368,22 @@ public struct InputNack: Codable, Equatable, Sendable {
     }
 }
 
+/// Push to talk released, after the audio frames or with none at all:
+/// `pointer` is where the user pointed at that moment (whole global points),
+/// so a spoken instant command lands there.
+public struct InputAudioEnd: Codable, Equatable, Sendable {
+    public struct Pointer: Codable, Equatable, Sendable {
+        public var x: Double
+        public var y: Double
+        public init(x: Double, y: Double) {
+            self.x = x
+            self.y = y
+        }
+    }
+    public var pointer: Pointer?
+    public init(pointer: Pointer? = nil) { self.pointer = pointer }
+}
+
 /// A typed request. `replay: true` (History's "Replay in Dry-run") starts it
 /// as a model task (origin "model"): a replayed title may be model text, so
 /// it never becomes a remembered task or preference. Absent = typed by the user.
