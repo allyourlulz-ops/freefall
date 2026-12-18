@@ -437,7 +437,7 @@ def test_windows_voice_push_to_talk_spoken_replies_and_speech_models():
         assert needle in fake, needle
     tray = (ROOT / "clients/windows/src/tray.rs").read_text(encoding="utf-8")
     for needle in [
-        "pub enum TalkKey",
+        "pub struct Shortcut",
         "pub enum VoiceEngine",
         "pub talk_key",
         "pub microphone",
@@ -691,3 +691,225 @@ def test_the_readme_names_the_tray_lifecycle():
     assert "no API key" in text and "no network" in text
     assert "instance runs per signed-in user" in text
     assert "stops only the brain child it started" in text
+
+
+def test_windows_tasks_history_shortcuts_notes_and_memory():
+    protocol = (ROOT / "clients/core/src/protocol.rs").read_text(encoding="utf-8")
+    for needle in [
+        "pub struct TaskUpdated",
+        "pub struct ClockReport",
+        "pub struct MemorySet",
+        "pub struct TaskAction",
+        "pub fn started_by_user",
+        "pub fn id_string",
+        "BrainEvent::ClockReport",
+        "notes_field::deserialize",
+    ]:
+        assert needle in protocol, needle
+    spec = (ROOT / "protocol/freefall-protocol.v1.json").read_text(encoding="utf-8")
+    for needle in ['"ClockReport"', '"MemorySet"', '"TaskAction"', '"origin"', '"notes"']:
+        assert needle in spec, needle
+
+    session = (ROOT / "clients/core/src/session.rs").read_text(encoding="utf-8")
+    for needle in [
+        "pub const MAX_MEMORY_CHARS",
+        "pub fn set_memory",
+        "pub fn send_replay",
+        "pub fn activate_task",
+        "pub fn dismiss_task",
+        "MemorySet",
+        "TaskAction",
+    ]:
+        assert needle in session, needle
+    privacy = (ROOT / "clients/core/src/privacy.rs").read_text(encoding="utf-8")
+    assert "pub fn frontmost_for_wire" in privacy and "CaptureScope::FullScreen" in privacy
+    backend = (ROOT / "clients/core/src/backend.rs").read_text(encoding="utf-8")
+    assert "fn app_name" in backend
+    fake = (ROOT / "clients/core/tests/session_fake.rs").read_text(encoding="utf-8")
+    for needle in [
+        "fn task_updates_carry_notes_and_origin_and_clock_reports_decode",
+        "fn memory_replay_and_task_actions_go_over_the_wire",
+        "fn the_whole_screen_reports_the_frontmost_app_name_for_notes",
+    ]:
+        assert needle in fake, needle
+
+    history = (ROOT / "clients/windows/src/history.rs").read_text(encoding="utf-8")
+    for needle in [
+        "pub struct TaskBook",
+        "pub struct TaskRecord",
+        "pub struct Step",
+        "pub struct MemoryStore",
+        "pub struct MemoryContents",
+        "pub fn remembers",
+        "pub fn default_history_path",
+        "pub fn default_memory_path",
+        "MAX_MEMORY_TASKS",
+        "MAX_MEMORY_ENTRY_CHARS",
+        "pub fn context",
+        "pub fn words",
+        "fn a_restarted_brain_starts_a_new_record_for_the_same_task_id",
+        "fn steps_and_clocks_ignore_stale_records_from_history",
+        "fn memory_keeps_only_user_tasks_with_memory_on_and_outside_demo",
+        "fn memory_records_tasks_and_preferences_newest_first_and_caps_them",
+        "fn older_history_files_without_run_still_load",
+    ]:
+        assert needle in history, needle
+    notes = (ROOT / "clients/windows/src/app_notes.rs").read_text(encoding="utf-8")
+    for needle in [
+        "pub struct Answer",
+        "pub fn parse",
+        "pub fn args",
+        "pub fn choices",
+        "fn reads_the_brains_answer_and_skips_warnings",
+    ]:
+        assert needle in notes, needle
+    notes_job = (ROOT / "clients/windows/src/win/notesmodel.rs").read_text(encoding="utf-8")
+    for needle in ["pub fn start", "pub fn poll", "pub fn cancel"]:
+        assert needle in notes_job, needle
+
+    tray = (ROOT / "clients/windows/src/tray.rs").read_text(encoding="utf-8")
+    for needle in [
+        "pub struct Shortcut",
+        "pub open_key",
+        "pub stop_key",
+        "pub memory",
+        "pub fn shortcut_conflict",
+        "pub fn notes_command",
+        "HISTORY_TITLE",
+        "pub const HISTORY_TITLE",
+        "fn shortcuts_are_configurable_and_conflicts_are_refused_or_warned",
+        "shortcuts_are_configurable_and_conflicts_are_refused_or_warned",
+        "--memory-on",
+        "Memory is on by default",
+    ]:
+        assert needle in tray, needle
+    cli = (ROOT / "src/freefall/cli.py").read_text(encoding="utf-8")
+    assert "--memory-on" in cli and "memory_on=bool" in cli
+    setup = (ROOT / "src/freefall/setup.py").read_text(encoding="utf-8")
+    assert "def first_run_text" in setup and "memory_on" in setup
+
+    agent = (ROOT / "clients/windows/src/agent.rs").read_text(encoding="utf-8")
+    for needle in [
+        "Command::ClearMemory",
+        "Command::Replay",
+        "pub fn clear_memory",
+        "pub fn replay",
+        "pub fn set_memory",
+        "send_replay",
+        "fn sync_results",
+        "fn sync_lists",
+        "fn send_memory",
+        "history::remembers",
+        "BrainEvent::ClockReport",
+        "pub history: Vec<TaskRecord>",
+        "pub memory_on",
+        "pub memory_tasks",
+        "pub memory_preferences",
+        "pub fn current_task",
+        "pub fn recent_tasks",
+        "pub fn live(&self, on: bool)",
+    ]:
+        assert needle in agent, needle
+    wtray = (ROOT / "clients/windows/src/win/tray.rs").read_text(encoding="utf-8")
+    for needle in [
+        "CMD_HISTORY",
+        "HOTKEY_OPEN",
+        "HOTKEY_STOP",
+        "RegisterHotKey",
+        "UnregisterHotKey",
+        "fn apply_hotkeys",
+        "fn show_history",
+        "fn sync_notes",
+        "fn on_web_message",
+        '"history" if kind != Kind::Onboarding',
+        '"replay" if kind == Kind::History',
+        '"copyLog" if kind == Kind::History',
+        '"notes" if kind == Kind::Onboarding',
+        '"stop" if kind != Kind::Onboarding',
+        "notes_command",
+        "clipboard::copy_text",
+        "shortcut_conflict",
+        "super::web::history",
+        "super::web::memory",
+        "super::web::notes",
+        "super::web::shortcut_notes",
+    ]:
+        assert needle in wtray, needle
+    web = (ROOT / "clients/windows/src/win/web.rs").read_text(encoding="utf-8")
+    for needle in [
+        '"steps"',
+        '"recent"',
+        '"history"',
+        "pub(crate) fn history",
+        "pub(crate) fn memory",
+        "pub(crate) fn notes",
+        "pub(crate) fn shortcut_notes",
+        "shortcut_notes",
+        "Kind::History => \"history\"",
+        '"open_key"',
+        '"stop_key"',
+    ]:
+        assert needle in web, needle
+    clipboard = (ROOT / "clients/windows/src/win/clipboard.rs").read_text(encoding="utf-8")
+    assert "pub(crate) fn copy_text" in clipboard
+
+    ui = (ROOT / "clients/windows/ui/src/app.tsx").read_text(encoding="utf-8")
+    for needle in [
+        "function HistoryWindow",
+        "Replay in Dry-run",
+        "Copy log",
+        "Search tasks",
+        'role="listbox"',
+        "aria-selected",
+        "aria-activedescendant",
+        "function ShortcutRecorder",
+        "Open the command box",
+        "Stop everything",
+        "Also stop with",
+        "Remember my recent tasks and preferences",
+        "Clear memory",
+        "Notes for one app",
+        "Add note",
+        "Remove all notes",
+        "type: 'notes'",
+        "type: 'replay'",
+        "type: 'copyLog'",
+        "type: 'memory'",
+        "type: 'history'",
+        "type: 'stop'",
+        "function NowSection",
+        "function RecentSection",
+        "function TaskHistoryRow",
+        "Action ${n}",
+        "Active steps",
+        "Recent tasks",
+        "shortcutConflict",
+        "shortcutWords",
+    ]:
+        assert needle in ui, needle
+    check = CHECK.read_text(encoding="utf-8")
+    for needle in [
+        "Memory is on by default",
+        "Open the command box",
+        "Stop everything",
+        "Also stop with",
+        "History",
+        "Recent",
+    ]:
+        assert needle in check, needle
+    readme = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
+    for needle in [
+        "Task history, steps and memory",
+        "Per-app notes",
+        "Shortcuts",
+        "History…",
+        "Replay in Dry-run",
+        "Copy log",
+        "open_key",
+        "stop_key",
+        "memory=1",
+    ]:
+        assert needle in readme, needle
+    control = (ROOT / "tests/test_windows_control.py").read_text(encoding="utf-8")
+    assert 'skipif(sys.platform != "win32"' not in control
+    assert "test_the_mcp_bridge_keeps_the_local_mode_and_stop_rules" in control

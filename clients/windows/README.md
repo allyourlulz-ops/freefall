@@ -231,9 +231,10 @@ stops everything. The background model can `clear` its own drawings.
 
 ### Voice: push to talk and spoken replies
 
-Hold **Ctrl+Space** (or the shortcut picked under **Hold to talk** in the
-Voice step: Ctrl+Shift+Space, Alt+Space, Ctrl+Alt+Space, F8 or F9) in any app
-to talk. Releasing samples the pointer at that moment (whole global points)
+Hold **Ctrl+Space** (or the shortcut picked under **Push to talk (hold)** in
+the Voice step; the quick picks offer Ctrl+Shift+Space, Alt+Space,
+Ctrl+Alt+Space, F8 and F9, and **Change** records any one key with
+modifiers) in any app to talk. Releasing samples the pointer at that moment (whole global points)
 and sends it with `input.audio.end`, so a spoken instant command ("click",
 "scroll down") lands where the user pointed; typed Ask sends no pointer.
 While the keys are held the microphone's chunks go to the brain as media
@@ -287,18 +288,95 @@ missing key, past 120 s, missing on-device model, transcription failed),
 shown as `Voice: ...` in the Ask and Status summaries, the tray menu and
 tooltip and the companion, never as a task error.
 
-`settings.ini` gains `talk_key` (`ctrl+space`, the default; also
-`ctrl+shift+space`, `alt+space`, `ctrl+alt+space`, `f8`, `f9`), `microphone`
+`settings.ini` gains `talk_key` (`ctrl+space`, the default; any safe shortcut
+or one of the presets `ctrl+shift+space`, `alt+space`, `ctrl+alt+space`, `f8`,
+`f9`), `open_key` (the shortcut that opens the Ask window from any app:
+`win+shift+space` by default, empty = none), `stop_key` (an extra stop
+shortcut; empty = none; Esc twice always stops too), `memory` (`1` by
+default: remember recent tasks and stated preferences), `microphone`
 (device name; empty = the system default), `voice_engine` (`system`, the
 default, or `openai`) and `voice_name` (a SAPI voice id or a cloud voice;
 empty = the default). The setup catalog sends `talk_key`, `talk_keys`,
-`microphone`, `microphones`, `voice_engine`, `voice_name`, `voices`,
-`cloud_voices` and `speech` (the models with their state and progress); the
-page posts `speech` (action `status`, `install` or `remove`, with `model`),
-`speechCancel`, `openMicSettings` and `testVoice` (`voice_engine`,
-`voice_name`). `session.create` lists `voice.out` in `capabilities` when the
+`open_key`, `stop_key`, `memory`, `microphone`, `microphones`,
+`voice_engine`, `voice_name`, `voices`, `cloud_voices` and `speech` (the
+models with their state and progress); the page posts `speech` (action
+`status`, `install` or `remove`, with `model`), `speechCancel`,
+`openMicSettings` and `testVoice` (`voice_engine`, `voice_name`).
+`session.create` lists `voice.out` in `capabilities` when the
 client can speak, and `input.audio.end` carries the release `pointer`
 (protocol v1).
+
+### Task history, steps and memory
+
+Every `task.updated` gets one record (a fresh id, start time and mode, even
+when the brain restarted and numbers tasks from 1 again); `origin` says
+whether the user started the task, and `notes` (a string or a list) is kept
+on the record. Each finished command becomes a step with its six clocks from
+`clock.report` (See, Send, Think, Act, App, Check, in ms; null when not
+measured): `clients/windows/src/history.rs` holds `TaskBook`, `Step` and
+plain words (`Typed "Jev"`, `Clicked`). History is saved in
+`%LOCALAPPDATA%\Freefall\history.json` (cap 200 tasks, atomic writes).
+The Ask and Status pages show the active task's steps (**Now**, with Stop)
+and the latest finished tasks (**Recent**, at most three). **History…** in
+the tray menu and the History button open the History window: tasks by day
+(Today, Yesterday, Earlier), search, a keyboard listbox (↑ ↓, Home, End,
+`aria-activedescendant`), each action's six clock bars and accessibility
+label, **Replay in Dry-run** (sends `input.text.append` with `replay: true`
+in a Dry-run session, so memory never stores it again) and **Copy log**
+(`CF_UNICODETEXT` through `win/clipboard.rs::copy_text`).
+
+Memory is opt-in in Set up… (on by default), inspectable and clearable
+there: when on, only tasks the user started (`origin: "user"`, active, never
+Demo's scripted run) are remembered, newest first, with stated preferences
+("Remember that …", "I prefer …", "always …") — at most 12 tasks, 12
+preferences and 200 characters per entry. Anything that looks like a key or
+password is dropped, and a task that mentions password, passcode, API key,
+secret or token is not stored at all. The file is `~/.freefall/memory.json`
+(`%USERPROFILE%\.freefall\memory.json`), the same place the macOS app keeps
+it, written atomically. Only a short summary (`memory.set`, at most 1500
+characters, `MAX_MEMORY_CHARS` 2000) goes with a request to the planner;
+clearing or turning memory off sends `memory.set` with empty text, which also
+drops the brain's earlier tasks of the session. The body of the request is
+unchanged: memory never reaches the run log.
+
+### Per-app notes
+
+Per-app notes are the brain's (`src/freefall/app_notes.py`,
+`freefall notes`). Set up… > **Notes for one app** lists, adds and removes
+them by running the bundled brain's Python directly
+(`-B -m freefall.cli notes --json …`, `win/notesmodel.rs`; one command at a
+time, no brain server needed). The picker offers the running apps by their
+executable names (Freefall itself left out, each name once, sorted); the
+brain matches names by `app_key` (case, surrounding spaces and a trailing
+`.exe` do not matter). Notes are capped at 10 apps, 5 notes each and 200
+characters, stored in the brain's data folder (`~/.freefall/app-notes.json`
+by default), with its Windows file lock (`msvcrt.locking`) and atomic
+replaces. An app's notes are sent with a request only while that app is the
+session's target app or the app the client reports as frontmost: on the
+whole screen `client.state.frontmost_app` is the frontmost app's own
+executable name (`Desktop::app_name`); in Private mode it is the target's
+name when the target is frontmost and null otherwise (another app's name is
+never sent). They never turn confirmations off.
+
+### Shortcuts
+
+`Shortcut` in `clients/windows/src/tray.rs` is one key plus Ctrl, Alt, Shift
+or Win: any letter, digit, F1–F24, Space, Tab, Enter, arrows, Home/End,
+Page Up/Down, Insert, Delete, Esc or common punctuation. `shortcut_conflict`
+refuses Esc (kept for stopping), duplicates among Freefall's shortcuts, a
+plain key without Ctrl, Alt or Win (other than F1–F24), and Windows' own
+shortcuts (Ctrl+C, Ctrl+V, Alt+Tab, Win+Tab and others); Win+Space is a
+non-blocking warning (keyboard input switching). The Voice page's recorders
+(**Push to talk (hold)**, **Open the command box**, **Also stop with**)
+record a chord with Esc to cancel and show the conflict in place; the host
+validates the choices again before saving and reports an unsafe saved
+shortcut by falling back on load. The talk chord stays held-only through
+`GetAsyncKeyState` (polled in `win/audio.rs::talk_held`) and is filtered out
+of the user-input monitor (`hooks::TalkFilter`) so it never takes over or
+NACKs a command. Open and stop are registered as Windows hotkeys
+(`RegisterHotKey` with `MOD_NOREPEAT`, handled as `WM_HOTKEY` on the tray
+window); a hotkey another app already holds is named in the page instead of
+failing silently. **Stop everything** stays **Esc Esc** and cannot be changed.
 
 ### Live: voice and screen
 
@@ -349,7 +427,9 @@ freefall-fixture`.
 
 `settings.ini` holds `onboarded=1`, `demo=1`, the picked `provider`, `model`,
 `decider`, `stt`, `voice` (spoken replies, off by default), `talk_key`,
-`microphone`, `voice_engine`, `voice_name`, `live_provider` (a supported
+`open_key` (empty = none), `stop_key` (empty = none), `memory=1` (the
+default; `0` sends no memory), `microphone`, `voice_engine`, `voice_name`,
+`live_provider` (a supported
 realtime provider; `gemini-live:gemini-4-live` by default), `accepted` (who
 the user agreed to), the MCP `tunnel` address, the shared `display` (1 = the
 primary monitor, written only when it is not 1), the `private` app name,
@@ -375,13 +455,20 @@ Demo keeps `fake:demo`, `fake` and `fake:` and gets no key.
 The first run sends the page the first-run text plus the setup catalog
 (`firstRun` and `onboarding`: providers, decider choices, saved key names, the
 disclosure, the settings so far, the displays (`displays`), the running
-apps (`apps`) and the voice catalog (`talk_key`, `talk_keys`, `microphone`,
-`microphones`, `voice_engine`, `voice_name`, `voices`, `cloud_voices`,
-`speech`, `live_provider` and `live_providers`)). The page posts `check` with
-its choices; the page also posts `live` (`on`) from the Ask and Status Live
-switch. The app runs the brain's `freefall setup --json` in the background (agent
+apps (`apps`) and the voice catalog (`talk_key`, `talk_keys`, `open_key`,
+`stop_key`, `memory`, `microphone`, `microphones`, `voice_engine`,
+`voice_name`, `voices`, `cloud_voices`, `speech`, `live_provider` and
+`live_providers`)). It also posts `memory` (the entries, for inspection and
+Clear) and `openNote`/`shortcutNote` when a hotkey is held by another app.
+The page posts `check` with its choices (and `open_key`, `stop_key`,
+`memory`); the page also posts `live` (`on`) from the Ask and Status Live
+switch, `notes` (action `list`, `add`, `remove` or `clear`, with `app` and
+`note`) for per-app notes, `memory` (action `clear` or `refresh`), and from
+the Ask/History pages `stop`, `history`, `replay` and `copyLog`. The app
+runs the brain's `freefall setup --json` in the background (agent
 categories, a trusted cloudflared, permissions and the tunnel check, no key in
-its arguments) and posts `checks` (or `checksError`) for that selection. The
+its arguments; `--memory-on` while memory is on, so the disclosure says what
+it sends) and posts `checks` (or `checksError`) for that selection. The
 page can post `saveKey` and `forgetKey`; the app answers `keySaved`, never a
 key value. `continue` may carry `settings` and the accepted recipients; the
 app checks them again (a recipient not accepted asks for the disclosure

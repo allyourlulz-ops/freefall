@@ -428,6 +428,18 @@ try {
   Click-Disclosure
   Get-TextWhen "onboarding" "You agreed: Freefall may send to OpenRouter." 20 | Out-Null
   Test-PageButton "onboarding" "Continue" "enabled"
+  # Memory, per-app notes and shortcuts live in the setup pages: memory is on
+  # by default, inspectable and clearable, and notes are listed for one app.
+  $setupText = Wait-Until {
+    $t = Get-PageText "onboarding"
+    if ($t -like "*Remember my recent tasks and preferences: On*" -and
+        $t -like "*Notes for one app*" -and $t -like "*Add note*") { $t } else { $null }
+  } "the Memory and per-app notes sections" 30
+  foreach ($needle in @("Memory is on by default", "Remember my recent tasks and preferences: On",
+                        "Nothing remembered yet.", "Clear memory", "Notes for one app",
+                        "No app notes yet.", "Add note", "Choose a running app")) {
+    if ($setupText -notlike "*$needle*") { throw "the What is sent page is missing: $needle" }
+  }
 
   # The Permissions and Voice steps follow; spoken replies stay off by default.
   Invoke-PageClick "onboarding" "Permissions"
@@ -441,11 +453,20 @@ try {
   foreach ($needle in @("Hold to talk", "Ctrl+Space", "Ctrl+Shift+Space", "Microphone", "System default",
                         "Speech to text", "Parakeet v3", "Recommended", "670 MB", "Whisper Small",
                         "Whisper Turbo", "Whisper on this PC", "Cloud", "Gemini Live", "OpenAI Realtime",
-                        "Streams your voice and screen")) {
+                        "Streams your voice and screen", "Push to talk (hold)", "Open the command box",
+                        "Win+Shift+Space", "Stop everything", "Esc Esc", "Also stop with")) {
     if ($voice -notlike "*$needle*") { throw "the Voice page is missing: $needle" }
   }
   if ($voice -like "*Play a test reply*") { throw "the test reply is offered while spoken replies are off" }
   Test-PageButton "onboarding" "Open microphone settings" "enabled"
+  # The shortcut recorders can be changed (a shortcut Windows or Freefall
+  # already uses is refused with the reason) and open/stop can be removed.
+  $voiceButtons = Wait-Until {
+    $js = '(() => { const t = Array.from(document.querySelectorAll(''button'')); const change = t.filter(b => (b.getAttribute(''aria-label'') || '''').startsWith(''Change '')).length; const remove = t.filter(b => (b.getAttribute(''aria-label'') || '''').startsWith(''Remove '')).length; return change + '':'' + remove; })()'
+    $got = [string](Get-JsValueRetry "onboarding" $js)
+    if ($got -like "3:*") { $got } else { $null }
+  } "the shortcut recorders to show Change and Remove buttons" 30
+  if ($voiceButtons -notlike "3:2") { throw "the shortcut recorders are missing buttons: $voiceButtons" }
   # The on-device models come from the brain's speech-model status; each row
   # shows what is on disk (Download when it is missing, Remove when ready).
   $modelsText = Wait-Until {
@@ -516,6 +537,26 @@ try {
   if ($demoText -notlike "*Status: Done*") { throw "Demo did not finish: $demoText" }
   if ($demoText -notlike "*Sharing: Stays on this PC*") { throw "Demo lost its sharing scope: $demoText" }
   if ($demoText -notlike "*Microphone: off*") { throw "Demo lost the microphone state: $demoText" }
+  Write-Host "  Recent tasks and History: steps, clocks, Replay in Dry-run and Copy log"
+  $withRecent = Wait-Until {
+    $t = Get-PageText "ask"
+    if ($t -like "*Recent*" -and $t -like "*Find the most obvious button*" -and
+        $t -notlike "*Nothing yet. Ask for something above.*") { $t } else { $null }
+  } "the Ask page to show the finished Demo task in Recent" 40
+  Test-PageButton "ask" "History" "enabled"
+  Post-TrayCommand 1008
+  $histWin = Wait-Window "Freefall history" 30
+  $histText = Get-TextWhen "history" "Replay in Dry-run" 40
+  foreach ($needle in @("History", "Search tasks", "Today", "Copy log", "Replay in Dry-run",
+                        "See", "Send", "Think", "Act", "App", "Check")) {
+    if ($histText -notlike "*$needle*") { throw "the History window is missing: $needle" }
+  }
+  if ($histText -notlike "*Find the most obvious button*") { throw "the History window is missing the Demo task: $histText" }
+  Test-PageButton "history" "Replay in Dry-run" "enabled"
+  Test-PageButton "history" "Copy log" "enabled"
+  Invoke-PageClick "history" "Close"
+  Wait-No-Window "Freefall history"
+  if (-not $withRecent) { throw "the Recent list did not show the Demo task" }
 
   Write-Host "  Live preview: visible mic and sharing, turn on, off and on again"
   $liveOff = Get-TextWhen "ask" "Talk while it watches and acts" 20

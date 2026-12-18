@@ -923,12 +923,26 @@ pub fn parse_settings(text: &str) -> Settings {
                 }
             }
             "open_key" => {
-                s.open_key = if value.is_empty() { None } else { Shortcut::parse(value) };
+                if value.is_empty() {
+                    s.open_key = None;
+                } else if let Some(k) = Shortcut::parse(value) {
+                    s.open_key = Some(k);
+                }
             }
             "stop_key" => {
-                s.stop_key = if value.is_empty() { None } else { Shortcut::parse(value) };
+                if value.is_empty() {
+                    s.stop_key = None;
+                } else if let Some(k) = Shortcut::parse(value) {
+                    s.stop_key = Some(k);
+                }
             }
-            "memory" => s.memory = value == "1",
+            "memory" => {
+                if value == "1" {
+                    s.memory = true;
+                } else if value == "0" {
+                    s.memory = false;
+                }
+            }
             "microphone" => {
                 let v = value.trim();
                 if valid_text(v) {
