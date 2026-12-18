@@ -845,7 +845,7 @@ def test_windows_tasks_history_shortcuts_notes_and_memory():
         "pub(crate) fn notes",
         "pub(crate) fn shortcut_notes",
         "shortcut_notes",
-        "Kind::History => \"history\"",
+        'Kind::History => "history"',
         '"open_key"',
         '"stop_key"',
     ]:
