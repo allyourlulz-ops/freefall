@@ -57,6 +57,7 @@ type Status = {
   voice_stays_local?: boolean
   talk_key?: string
   voice_note?: string | null
+  task?: string
   steps?: StepInfo[]
   recent?: TaskInfo[]
 }
@@ -259,16 +260,6 @@ function Header({ status }: { status?: Status }) {
       </div>
       <StatusPill status={status} />
     </header>
-  )
-}
-
-function Summary({ status, className = '' }: { status?: Status; className?: string }) {
-  return (
-    <div className={`${PANEL} min-h-0 overflow-y-auto px-6 py-6 ${className}`}>
-      <pre className="font-sans text-[13px] leading-5 whitespace-pre-wrap text-(--ink)">
-        {status?.summary || 'Starting…'}
-      </pre>
-    </div>
   )
 }
 
