@@ -258,9 +258,7 @@ impl Shortcut {
                         return None;
                     }
                     let key = canonical_key(&tok)?;
-                    if key_vk(key).is_none() {
-                        return None;
-                    }
+                    key_vk(key)?;
                     s.key = key;
                 }
             }

@@ -50,47 +50,43 @@ pub fn start(program: &Path, args: &[String]) -> bool {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW_FLAG);
-    match command.spawn() {
-        Ok(mut child) => {
-            let pipe = child.stdout.take();
-            if let Ok(mut slot) = child_slot.lock() {
-                *slot = Some(child);
-            }
-            let out_t = Arc::clone(&stdout);
-            let child_t = Arc::clone(&child_slot);
-            let cancelled_t = Arc::clone(&cancelled);
-            let spawned = thread::Builder::new()
-                .name("freefall-notes".into())
-                .spawn(move || {
-                    if let Some(mut pipe) = pipe {
-                        let mut buf = vec![0u8; 8192];
-                        loop {
-                            match pipe.read(&mut buf) {
-                                Ok(0) | Err(_) => break,
-                                Ok(n) => {
-                                    if let Ok(mut out) = out_t.lock() {
-                                        out.extend_from_slice(&buf[..n]);
-                                    }
+    if let Ok(mut child) = command.spawn() {
+        let pipe = child.stdout.take();
+        if let Ok(mut slot) = child_slot.lock() {
+            *slot = Some(child);
+        }
+        let out_t = Arc::clone(&stdout);
+        let child_t = Arc::clone(&child_slot);
+        let cancelled_t = Arc::clone(&cancelled);
+        let spawned = thread::Builder::new()
+            .name("freefall-notes".into())
+            .spawn(move || {
+                if let Some(mut pipe) = pipe {
+                    let mut buf = vec![0u8; 8192];
+                    loop {
+                        match pipe.read(&mut buf) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => {
+                                if let Ok(mut out) = out_t.lock() {
+                                    out.extend_from_slice(&buf[..n]);
                                 }
                             }
                         }
                     }
-                    if !cancelled_t.load(Ordering::SeqCst)
-                        && let Ok(mut slot) = child_t.lock()
-                        && let Some(child) = slot.as_mut()
-                    {
-                        let _ = child.wait();
-                    }
-                });
-            if spawned.is_err() {
-                if let Ok(mut slot) = child_slot.lock()
+                }
+                if !cancelled_t.load(Ordering::SeqCst)
+                    && let Ok(mut slot) = child_t.lock()
                     && let Some(child) = slot.as_mut()
                 {
-                    let _ = child.kill();
+                    let _ = child.wait();
                 }
-            }
+            });
+        if spawned.is_err()
+            && let Ok(mut slot) = child_slot.lock()
+            && let Some(child) = slot.as_mut()
+        {
+            let _ = child.kill();
         }
-        Err(_) => {}
     }
     RUNNING.with(|r| {
         *r.borrow_mut() = Some(Running {
