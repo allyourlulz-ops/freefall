@@ -472,6 +472,13 @@ try {
   Wait-ProcessExit $AppPid 20
   $pyExe = Join-Path $Install "brain\python\python.exe"
   Rename-Item -LiteralPath $pyExe -NewName "python.exe.off"
+  # The new build's brain fails from its first start: the update has not
+  # been confirmed yet (the first good start is what sets healthy).
+  $st = Get-Content -LiteralPath $StateFile -Raw | ConvertFrom-Json
+  $st.healthy = $false
+  $st.launches = 0
+  $st.brainFailures = 0
+  Set-Content -LiteralPath $StateFile -Value ($st | ConvertTo-Json) -Encoding UTF8
   $tray = Start-Process -FilePath $TrayExe -PassThru
   $AppPid = $tray.Id
   $ask = Show-Ask 40
