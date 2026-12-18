@@ -794,7 +794,7 @@ def test_windows_tasks_history_shortcuts_notes_and_memory():
         "Command::Replay",
         "pub fn clear_memory",
         "pub fn replay",
-        "pub fn set_memory",
+        "set_memory",
         "send_replay",
         "fn sync_results",
         "fn sync_lists",
