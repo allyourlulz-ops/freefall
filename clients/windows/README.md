@@ -425,8 +425,9 @@ not an administrator), removes the downloaded MSI and starts the installed
 app again. The new build counts its launch and its brain's first good start
 confirms the update; two failed brain starts in a row add **Go back to
 Freefall X…** to the menu and ask **Go back to Freefall X?**: the helper
-uninstalls the newer product (`msiexec /x` its cached package) and installs
-the kept previous MSI, then clears the state and the kept MSI.
+uninstalls the newer product (`msiexec /x` its product code, the Uninstall
+key's name) and installs the kept previous MSI, then clears the state and
+the kept MSI.
 `packaging/check-msi-update.ps1` proves this on real Windows from the
 0.2.0 and 0.3.0 MSIs.
 
@@ -855,6 +856,33 @@ parser, the shortcut presets and conflicts, the settings catalog keys),
 clippy with warnings denied, rustfmt, the UI typecheck, ruff and pytest
 (128 tests, including the Windows control end-to-end and the local MCP
 bridge checks) all passed.
+
+The proof passed again on the MSIs with the built-in updates (0.2.0 sha256
+`7CE562550B4F57FF95ACDC0BD61B557A7E88C2E17A4FB3983FF9E304E22BBAB6`,
+0.3.0 sha256
+`D480C6B46FB601D6A9E89C57EC40130B990DF9729FF175E138794A1066A9259A`):
+`clients/windows/packaging/check-msi-update.ps1`, through its nine steps.
+With no update key shipped, **Check for Updates…** showed the prompt that
+names the releases page and sent nothing; the daily check made no request
+in 36 s while off, then, with it on, asked the fake GitHub once and showed
+the Ask note (**Download…**, **Later**) without downloading anything;
+**Download** verified the MSI against the signed manifest and SHA-256 from
+a throwaway Ed25519 key, and on **Restart** with a task running the prompt
+said **Stop the current task first. Freefall restarts to install the
+update.** in the same window; once the task was stopped, **Restart** closed
+the app, installed 0.3.0 through msiexec, kept the installed 0.2.0 MSI as
+Freefall-previous.msi, wrote the update state and started the new build,
+whose brain confirmed the update (a launch counted, healthy, no rollback
+offered); with the new build's brain failing twice, **Go back to Freefall
+0.2.0?** uninstalled 0.3.0 by its product code, installed the kept 0.2.0
+MSI, cleared the state and the kept MSI and started the app again; a bad
+release signature was refused without downloading or installing anything;
+and the final uninstall left no files or product behind. On that PC the
+core tests (44 unit, 6 brain, 43 session and 3 spec), the 125 Windows
+library tests (the updater's versions, decision table, manifest parsing,
+trust rules, state and rollback, the product code lookup, the helper's
+arguments and the deferred tray commands), clippy with warnings denied,
+rustfmt, the UI typecheck, ruff and pytest (128) all passed.
 
 Still first tested on a real desktop by `FREEFALL_WINDOWS_E2E=1` (the
 `windows-latest` CI job): capture (monitor and per-window, the first-frame

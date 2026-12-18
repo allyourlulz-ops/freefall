@@ -49,23 +49,29 @@ revision and the evidence linked. The connected test desktop is Windows 10
 22H2 (build 19045) x64; Windows 11 x64 desktop acceptance is still to be
 done for every row.
 
-- **Revision tested:** `fc8bfd0` (branch `windows-tray-msi`), built by
-  `clients/windows/packaging/build-msi.ps1` into the x64 MSIs below and run
-  on Windows 10 22H2.
+- **Revision tested:** `c0ebc3f` (branch `windows-tray-msi`), run on
+  Windows 10 22H2; the MSIs come from `a512e04`, the last revision that
+  changed the app, built by `clients/windows/packaging/build-msi.ps1`.
 - **Install, tray and brain lifecycle; Onboarding and models; Dry-run,
   Background, Drive, Guide; Targeting and command coverage; Confirmation
   and emergency stop; Capture, privacy and disclosure; Companion, drawings
   and answers; Push-to-talk, STT and replies; Live preview; Settings,
-  productivity and tools; Built-in updates** – `clients/windows/packaging/
-  check-msi-tray.ps1` (its eight steps) and `clients/windows/packaging/
+  productivity and tools** – `clients/windows/packaging/check-msi-tray.ps1`
+  (its eight steps) passed against `Freefall-0.2.0-x64.msi` (sha256
+  `7CE562550B4F57FF95ACDC0BD61B557A7E88C2E17A4FB3983FF9E304E22BBAB6`).
+  **Built-in updates** – `clients/windows/packaging/
   check-msi-update.ps1` (no-key check, opt-in daily check, explicit
-  prompts, signed MSI verification, upgrade 0.2.0 -> 0.3.0, rollback and
-  uninstall) passed against `Freefall-0.2.0-x64.msi` (sha256 `<sha2>`) and
-  `Freefall-0.3.0-x64.msi` (sha256 `<sha3>`).
+  prompts, signed manifest and SHA-256, upgrade 0.2.0 -> 0.3.0 with the
+  brain's confirmation, rollback and uninstall) passed against
+  `Freefall-0.2.0-x64.msi` (sha256
+  `7CE562550B4F57FF95ACDC0BD61B557A7E88C2E17A4FB3983FF9E304E22BBAB6`) and
+  `Freefall-0.3.0-x64.msi` (sha256
+  `D480C6B46FB601D6A9E89C57EC40130B990DF9729FF175E138794A1066A9259A`).
 - **Tests on that PC:** `cargo test` for the core (44 unit, 6 brain, 43
   session, 3 spec) and the Windows library (125: the updater's versions,
-  decision table, manifest parsing, trust rules, state and rollback, plus
-  the tray, history, shortcuts, settings and speech), clippy with warnings
+  decision table, manifest parsing, trust rules, state and rollback, the
+  product code lookup and the deferred tray commands, plus the tray,
+  history, shortcuts, settings and speech), clippy with warnings
   denied, rustfmt, the UI typecheck, ruff and pytest (128) as recorded in
   `clients/windows/README.md`.
 - **Built-in updates, what the proof did:** with no update key shipped the
