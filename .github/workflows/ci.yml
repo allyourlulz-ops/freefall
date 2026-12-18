@@ -303,3 +303,16 @@ jobs:
       - name: Clean x64 MSI install, tray, Demo, CLI and uninstall
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File clients/windows/packaging/check-msi-tray.ps1 -Msi clients/windows/packaging/out/Freefall-0.2.0-x64.msi
+      - name: Build the next MSI (0.3.0) for the update proof
+        shell: pwsh
+        env:
+          PY_URL: ${{ vars.FREEFALL_PY_URL }}
+          PY_SHA256: ${{ vars.FREEFALL_PY_SHA256 }}
+        run: clients/windows/packaging/build-msi.ps1 -PythonUrl "$env:PY_URL" -PythonSha256 "$env:PY_SHA256" -Version 0.3.0
+      # Built-in updates on the runner's desktop: no update key shipped, the
+      # opt-in daily check, the explicit prompts, the signed manifest and
+      # Authenticode verification, the upgrade to 0.3.0, the rollback to the
+      # kept 0.2.0 MSI and a clean uninstall.
+      - name: Built-in updates: prompts, upgrade, rollback and uninstall
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File clients/windows/packaging/check-msi-update.ps1 -Msi clients/windows/packaging/out/Freefall-0.2.0-x64.msi -NextMsi clients/windows/packaging/out/Freefall-0.3.0-x64.msi

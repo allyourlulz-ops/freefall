@@ -913,3 +913,175 @@ def test_windows_tasks_history_shortcuts_notes_and_memory():
     control = (ROOT / "tests/test_windows_control.py").read_text(encoding="utf-8")
     assert 'skipif(sys.platform != "win32"' not in control
     assert "test_the_mcp_bridge_keeps_the_local_mode_and_stop_rules" in control
+
+
+def test_windows_built_in_updates_match_the_parity_audit():
+    """Opt-in signed update flow, explicit prompts, rollback for the x64 MSI.
+
+    Fixture keys live in the proof (tests/fake_github.py keygen); the shipped
+    update_keys.json is empty, so production updates stay unavailable until
+    trusted signing is configured."""
+    keys = json.loads((ROOT / "src/freefall/update_keys.json").read_text(encoding="utf-8"))
+    assert keys == {"schema": 1, "keys": []}, "no production update key ships yet"
+    update = (ROOT / "clients/windows/src/update.rs").read_text(encoding="utf-8")
+    for needle in [
+        "pub fn parse_version",
+        "pub fn is_newer",
+        "pub fn parse_outcome",
+        "pub fn progress(",
+        "pub fn check_args",
+        "pub fn download_args",
+        'pub const PLATFORM: &str = "windows-x64"',
+        "pub enum Trigger",
+        "pub fn should_check",
+        "pub fn next(",
+        "pub fn notice_line",
+        "pub enum InstallGate",
+        "pub fn install_gate",
+        "pub enum Signature",
+        "pub fn trust(",
+        "pub enum Trust",
+        "This build is not signed. Freefall checked the signed update manifest and the download's SHA-256 instead.",
+        "Your installed Freefall's signature does not verify; reinstall from the releases page.",
+        "Stop the current task first. Freefall restarts to install the update.",
+        "pub struct State",
+        "pub fn record_launch",
+        "pub fn record_brain",
+        "pub fn rollback_version",
+        "pub struct Prompt",
+        "pub fn download_prompt",
+        "pub fn restart_prompt",
+        "pub fn rollback_prompt",
+        "pub fn tell_prompt",
+        "pub fn fail_prompt",
+        "pub enum Phase",
+        "pub fn menu_title",
+        "Check for Updates…",
+        "Checking for Updates…",
+        "Download Freefall {",
+        "Downloading Freefall {",
+        "Restart to Install Freefall {",
+        "Go back to Freefall {",
+        "update-state.json",
+        "Freefall-previous.msi",
+    ]:
+        assert needle in update, needle
+    win = (ROOT / "clients/windows/src/win/update.rs").read_text(encoding="utf-8")
+    for needle in [
+        "pub enum Job",
+        "pub fn start(",
+        "pub fn poll()",
+        "pub fn peek_progress",
+        "pub fn cancel()",
+        "pub fn signature_of",
+        "Get-AuthenticodeSignature",
+        "SignerCertificate",
+        "GetNameInfo",
+        "pub fn installed_product",
+        "LocalPackage",
+        "DisplayVersion",
+        "pub const INSTALL_SCRIPT",
+        "msiexec.exe",
+        "/qn /norestart",
+        "pub fn spawn_helper",
+        "pub fn open_url",
+    ]:
+        assert needle in win, needle
+    wtray = (ROOT / "clients/windows/src/win/tray.rs").read_text(encoding="utf-8")
+    for needle in [
+        "const CMD_UPDATE: u32",
+        "const CMD_ROLLBACK: u32",
+        "fn current_version()",
+        "fn show_update_prompt",
+        "fn close_update_prompt",
+        "fn update_daily_tick",
+        "fn start_check",
+        "fn finish_check",
+        "fn handle_check_outcome",
+        "fn ask_to_download",
+        "fn finish_download",
+        "fn update_menu_action",
+        "fn ask_to_rollback",
+        "fn update_action",
+        "fn update_note_action",
+        "fn start_download",
+        "fn install_update",
+        "fn rollback_update",
+        "fn brain_health",
+        '"updatePrompt" if kind == Kind::Update',
+        '"updateNote" if kind != Kind::Onboarding',
+        "crate::update::record_launch",
+        "crate::update::rollback_version",
+    ]:
+        assert needle in wtray, needle
+    web = (ROOT / "clients/windows/src/win/web.rs").read_text(encoding="utf-8")
+    for needle in [
+        'Kind::Update => "update"',
+        "pub(crate) fn update_prompt",
+        "pub(crate) fn update_note",
+        '"updatePrompt"',
+        '"updateNote"',
+        'catalog["update_daily"]',
+    ]:
+        assert needle in web, needle
+    tray = (ROOT / "clients/windows/src/tray.rs").read_text(encoding="utf-8")
+    for needle in [
+        "pub update_daily: bool",
+        "pub update_last_check: u64",
+        "pub fn update_command",
+        '"update_daily"',
+        '"update_last_check"',
+        "update_daily=",
+        "update_last_check=",
+    ]:
+        assert needle in tray, needle
+    ui = (ROOT / "clients/windows/ui/src/app.tsx").read_text(encoding="utf-8")
+    for needle in [
+        "function UpdatePromptWindow",
+        "type UpdatePromptInfo",
+        "updatePrompt",
+        "updateNote",
+        "Check for updates once a day",
+        "Asks GitHub for a newer signed release and only tells you; nothing downloads without your OK.",
+        "Off: Freefall checks only when you pick Check for Updates in the tray's right-click menu.",
+        "type: 'updatePrompt'",
+        "type: 'updateNote'",
+        "update_daily",
+    ]:
+        assert needle in ui, needle
+    proof = (ROOT / "clients/windows/packaging/check-msi-update.ps1").read_text(encoding="utf-8")
+    for needle in [
+        "FREEFALL_UPDATE_TEST_FEED",
+        "FREEFALL_UPDATE_TEST_KEYS",
+        "tests\\fake_github.py",
+        "keygen",
+        "Freefall-previous.msi",
+        "update-state.json",
+        "msiexec.exe",
+        "Go back to 0.2.0",
+        "Stop the current task first. Freefall restarts to install the update.",
+        "This build is not signed. Freefall checked the signed update manifest and the download's SHA-256 instead.",
+    ]:
+        assert needle in proof, needle
+    fake = (ROOT / "tests/fake_github.py").read_text(encoding="utf-8")
+    for needle in ["--publisher", "--log", '"publisher"']:
+        assert needle in fake, needle
+    ci = CI.read_text(encoding="utf-8")
+    for needle in ["check-msi-tray.ps1", "check-msi-update.ps1", "-Version 0.3.0"]:
+        assert needle in ci, needle
+    readme = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
+    for needle in [
+        "Built-in updates",
+        "Check for Updates",
+        "Freefall update",
+        "Freefall-previous.msi",
+        "update-state.json",
+        "update_keys.json",
+        "FREEFALL_UPDATE_TEST_FEED",
+        "msiexec",
+        "rollback",
+    ]:
+        assert needle in readme, needle
+    parity = (ROOT / "docs/windows-parity.md").read_text(encoding="utf-8")
+    for needle in ["## Evidence recorded", "Built-in updates", "Windows 11 x64 desktop acceptance"]:
+        assert needle in parity, needle

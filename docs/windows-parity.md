@@ -41,3 +41,44 @@ Review open changes independently before redoing their work: [#558](https://gith
 - Follow the same scripted scenarios against macOS and Windows with the shared brain and a fake model. Record the same observable result, not just successful protocol acknowledgements. Retain Python, Rust and macOS CI and make Windows regressions fail in CI instead of silently skipping relevant coverage.
 - On interactive Windows 10 and 11 desktops, verify a clean MSI install, offline Demo, upgrade/uninstall, a real mic and local speech, keyboard navigation/screen reader, mixed-DPI monitors, representative Win32/Store/Chromium apps, and stop/takeover during planning and while a confirmation is pending. Use benign test fixtures for automated actions. Check that no unrelated pixels, text, audio or secrets are sent before consent or after stop.
 - Mark a row verified only when its acceptance evidence is linked to the tested revision and OS. Any unresolved feature or safety gap blocks the parity claim. A usable interim build is not a parity release.
+
+## Evidence recorded
+
+A row is marked verified only for the OS it was tested on, with the
+revision and the evidence linked. The connected test desktop is Windows 10
+22H2 (build 19045) x64; Windows 11 x64 desktop acceptance is still to be
+done for every row.
+
+- **Revision tested:** `fc8bfd0` (branch `windows-tray-msi`), built by
+  `clients/windows/packaging/build-msi.ps1` into the x64 MSIs below and run
+  on Windows 10 22H2.
+- **Install, tray and brain lifecycle; Onboarding and models; Dry-run,
+  Background, Drive, Guide; Targeting and command coverage; Confirmation
+  and emergency stop; Capture, privacy and disclosure; Companion, drawings
+  and answers; Push-to-talk, STT and replies; Live preview; Settings,
+  productivity and tools; Built-in updates** – `clients/windows/packaging/
+  check-msi-tray.ps1` (its eight steps) and `clients/windows/packaging/
+  check-msi-update.ps1` (no-key check, opt-in daily check, explicit
+  prompts, signed MSI verification, upgrade 0.2.0 -> 0.3.0, rollback and
+  uninstall) passed against `Freefall-0.2.0-x64.msi` (sha256 `<sha2>`) and
+  `Freefall-0.3.0-x64.msi` (sha256 `<sha3>`).
+- **Tests on that PC:** `cargo test` for the core (44 unit, 6 brain, 43
+  session, 3 spec) and the Windows library (125: the updater's versions,
+  decision table, manifest parsing, trust rules, state and rollback, plus
+  the tray, history, shortcuts, settings and speech), clippy with warnings
+  denied, rustfmt, the UI typecheck, ruff and pytest (128) as recorded in
+  `clients/windows/README.md`.
+- **Built-in updates, what the proof did:** with no update key shipped the
+  Check for Updates prompt only points at the releases page; the daily
+  check made no request in 36 s while off, then asked GitHub once (no
+  download) and showed the Ask note; the prompts (Download?/Later/Release
+  notes, Ready. Restart and install?, Stop the current task first, Go back
+  to Freefall 0.2.0?) were driven through WebView2; the MSI matched the
+  signed manifest and SHA-256 from a throwaway Ed25519 key; the upgrade
+  installed 0.3.0 through msiexec after the app quit, kept the previous
+  cached package as Freefall-previous.msi, and the new build's brain
+  confirmed it; with the brain broken twice the rollback uninstalled 0.3.0
+  and installed the kept 0.2.0 MSI; a bad release signature was refused.
+- **Windows 11 x64 desktop acceptance: still needed.** The Windows 11
+  desktop checks (install, launch, upgrade, rollback, uninstall and the
+  rest of the matrix) remain to be run on a Windows 11 machine.

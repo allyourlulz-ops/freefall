@@ -378,6 +378,58 @@ NACKs a command. Open and stop are registered as Windows hotkeys
 window); a hotkey another app already holds is named in the page instead of
 failing silently. **Stop everything** stays **Esc Esc** and cannot be changed.
 
+### Built-in updates
+
+The tray menu's **Check for Updates…** asks GitHub once for a newer signed
+release; the opt-in **Check for updates once a day** switch in Set up… >
+What is sent (off by default) does the same at most once a day after the
+app has been open 30 seconds, and only tells: the Ask page shows "Freefall
+X is available (you have Y)." with **Download…** and **Later**. The network,
+the signed manifest (`freefall-update.json` with its Ed25519 signature) and
+the MSI's SHA-256 live in the brain (`freefall/update.py`): the app runs the
+bundled brain's Python as `python -I -B -m freefall.cli update check --json
+--current VERSION --platform windows-x64` or `update download --json
+--progress --current VERSION --platform windows-x64 --to DIR` (into
+`%LOCALAPPDATA%\Freefall\Updates`). The
+installed version is Windows Installer's DisplayVersion for the Freefall
+product (`win/update.rs::installed_product`, the registry's LocalPackage
+and DisplayVersion); a build without an installed product uses its own
+version. This build ships no update key (`src/freefall/update_keys.json`
+is empty), so in production a check answers `no_key` and the **Freefall
+update** prompt only points at the releases page; tests and the proof use
+a throwaway Ed25519 key through `FREEFALL_UPDATE_TEST_FEED` and
+`FREEFALL_UPDATE_TEST_KEYS` against a fake GitHub on loopback.
+
+The prompts are explicit: **Freefall update** is a WebView2 dialog (the
+`update` page of the React UI) with the title, the detail and the buttons
+the host sends – **Freefall X is available (you have Y). Download?** with
+**Download**, **Later** and **Release notes**; after Download verifies the
+MSI (the signed manifest, its SHA-256 and its Authenticode signature),
+**Ready. Restart and install?** with **Restart** and **Later**; **Go back
+to Freefall X?** with **Go back to X** and **Keep X**; and messages with
+**OK** and **View releases**. Nothing downloads without the click on
+Download, and Restart waits while a task runs (**Stop the current task
+first. Freefall restarts to install the update.**).
+
+The MSI's Authenticode signature is checked with PowerShell's
+`Get-AuthenticodeSignature` (WinVerifyTrust): a build signed by a publisher
+accepts only an installer signed by the same publisher and named by the
+signed manifest; an unsigned build relies on the signed manifest plus the
+SHA-256 and says so on the restart prompt (`UNSIGNED_NOTE`), and a broken
+or tampered signature is refused. On **Restart** the app keeps the installed
+product's cached MSI as `%LOCALAPPDATA%\Freefall\Freefall-previous.msi`,
+writes `update-state.json` (from, to, launches, brain failures), stops its
+brain, quits, and a PowerShell helper (`Freefall-install.ps1`) waits for it
+to exit, runs `msiexec /i <msi> /qn /norestart` (through UAC when the app is
+not an administrator), removes the downloaded MSI and starts the installed
+app again. The new build counts its launch and its brain's first good start
+confirms the update; two failed brain starts in a row add **Go back to
+Freefall X…** to the menu and ask **Go back to Freefall X?**: the helper
+uninstalls the newer product (`msiexec /x` its cached package) and installs
+the kept previous MSI, then clears the state and the kept MSI.
+`packaging/check-msi-update.ps1` proves this on real Windows from the
+0.2.0 and 0.3.0 MSIs.
+
 ### Live: voice and screen
 
 Live keeps one realtime multimodal model connected: while it is on the

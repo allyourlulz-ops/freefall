@@ -35,8 +35,7 @@ pub const UNREADABLE: &str = "Freefall could not read the update check's answer.
 /// The note shown on the "Restart and install?" prompt of an unsigned build:
 /// the signed manifest and SHA-256 stood in for a signature, and Windows
 /// asks to allow the per-machine install.
-pub const UNSIGNED_NOTE: &str = "This build is not signed. Freefall checked the signed update manifest and the \
-download's SHA-256 instead. When the update installs, Windows asks you to allow Freefall to make changes.";
+pub const UNSIGNED_NOTE: &str = "This build is not signed. Freefall checked the signed update manifest and the download's SHA-256 instead. When the update installs, Windows asks you to allow Freefall to make changes.";
 
 pub const RUNNING_BROKEN: &str =
     "Your installed Freefall's signature does not verify; reinstall from the releases page.";
