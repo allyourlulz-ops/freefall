@@ -448,6 +448,60 @@ pub fn installed_product() -> Option<Installed> {
     found
 }
 
+/// The installed Freefall product's code (the Uninstall key's name, e.g.
+/// "{8CE23E8A-...}"): what `msiexec /x` takes to remove the newer product.
+pub fn installed_product_code() -> Option<String> {
+    let path = wide(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall");
+    let mut root = HKEY::default();
+    let rc = unsafe {
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(path.as_ptr()), None, KEY_READ, &mut root)
+    };
+    if rc != WIN32_ERROR(0) {
+        return None;
+    }
+    let mut found = None;
+    let mut index = 0u32;
+    loop {
+        let mut name = [0u16; 256];
+        let mut len = name.len() as u32;
+        let rc = unsafe {
+            RegEnumKeyExW(
+                root,
+                index,
+                Some(windows::core::PWSTR(name.as_mut_ptr())),
+                &mut len,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        index += 1;
+        if rc != WIN32_ERROR(0) {
+            break;
+        }
+        let sub = String::from_utf16_lossy(&name[..len as usize]);
+        let sub_w = wide(&sub);
+        let mut key = HKEY::default();
+        let rc = unsafe { RegOpenKeyExW(root, PCWSTR(sub_w.as_ptr()), None, KEY_READ, &mut key) };
+        if rc != WIN32_ERROR(0) {
+            continue;
+        }
+        let display = reg_string(key, "DisplayName");
+        unsafe {
+            let _ = RegCloseKey(key);
+        }
+        if display.as_deref() == Some("Freefall") {
+            found = Some(sub);
+            break;
+        }
+    }
+    unsafe {
+        let _ = RegCloseKey(root);
+    }
+    found
+}
+
 // ------------------------------------------------------------ install helper
 
 /// The helper that does what this app cannot do while it runs: wait for it

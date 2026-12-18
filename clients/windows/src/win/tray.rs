@@ -518,7 +518,8 @@ impl TrayApp {
             update_releases_url: None,
             update_note: None,
             update_started: Instant::now(),
-            update_tick: Instant::now(),
+            // The first daily-check tick is 30 s after the launch.
+            update_tick: Instant::now() - Duration::from_secs(3600),
             icon_added: false,
             quitting: false,
         }
@@ -884,6 +885,9 @@ impl TrayApp {
     fn close_update_prompt(&mut self) {
         self.update_prompt = None;
         if let Some(h) = self.update_window.take() {
+            // Drop the page's web view even when this runs inside its own
+            // message (the timer reaps the dropped view).
+            super::web::close(h);
             let _ = unsafe { DestroyWindow(h) };
         }
     }
@@ -1341,7 +1345,7 @@ impl TrayApp {
             return false;
         }
         let previous = PathBuf::from(&state.previous_msi);
-        let Some(installed) = super::update::installed_product() else {
+        let Some(code) = super::update::installed_product_code() else {
             let prompt = crate::update::fail_prompt(
                 "The installed Freefall package was not found, so nothing was rolled back.",
                 None,
@@ -1357,7 +1361,7 @@ impl TrayApp {
             &profile,
             std::process::id(),
             Some(&previous),
-            Some(&installed.local_package),
+            Some(Path::new(&code)),
             &exe,
             &cleanup,
         ) {
