@@ -1828,6 +1828,8 @@ class Brain:
         seq0 = getattr(self.ring, "seq", None)
         obs = getattr(cmd, "observation", None)
         stale_obs = self._observation_changed(cmd, obs) if obs is not None else None
+        if stale_obs:
+            print(f"DEBUG stale {cmd.raw}: {stale_obs} old={obs} new={self._observation(cmd, self.ring.newest() if self.ring.newest() else frame)}", file=sys.stderr, flush=True)
         if refocus_error:
             res = ExecResult(cmd, error=refocus_error)
         elif stale_obs:
