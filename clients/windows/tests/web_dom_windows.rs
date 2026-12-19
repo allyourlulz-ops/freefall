@@ -24,6 +24,8 @@ use freefall_client_core::privacy::{AxNode, WindowInfo, element_table};
 use freefall_client_core::protocol::DisplayInfo;
 use freefall_windows::win::{self, probe};
 use freefall_windows::winlist;
+use windows::Win32::Foundation::RECT;
+use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 
 const PAGE: &str = r##"<!doctype html>
 <html lang="en">
@@ -313,7 +315,27 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
     let (hwnd, info) = wait_window(&token, Duration::from_secs(30));
     let target = info.owner;
     proc.pid = Some(target.pid);
-    eprintln!("web dom fixture: window {hwnd} pid {} title {:?}", target.pid, probe::title(hwnd));
+    eprintln!(
+        "web dom fixture: window {hwnd} rect {:?} pid {} title {:?}",
+        info.rect,
+        target.pid,
+        probe::title(hwnd)
+    );
+    for child in probe::child_windows(hwnd) {
+        let class = probe::class_name(probe::hwnd(child));
+        let mut r = RECT::default();
+        // SAFETY: a plain read of a child window's rectangle.
+        unsafe {
+            let _ = GetWindowRect(probe::hwnd(child), &mut r);
+        }
+        eprintln!(
+            "web dom fixture: child {child} class {class:?} rect [{},{},{},{}]",
+            r.left,
+            r.top,
+            r.right - r.left,
+            r.bottom - r.top
+        );
+    }
     let ports = win::dom::loopback_listeners(target.pid);
     eprintln!("web dom fixture: target listeners {ports:?}");
     for port in &ports {
@@ -373,6 +395,21 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
         eprintln!(
             "web dom fixture: vp raw {vp_value} parsed {vp:?} rect {:?}",
             vp.and_then(|v| v.frame_rect(region, frame))
+        );
+        let metrics = cdp
+            .call(
+                "Runtime.evaluate",
+                serde_json::json!({
+                    "expression": "({screenX:window.screenX,screenY:window.screenY,outerWidth:window.outerWidth,outerHeight:window.outerHeight,screenLeft:window.screenLeft,screenTop:window.screenTop,innerWidth:window.innerWidth,innerHeight:window.innerHeight,devicePixelRatio:window.devicePixelRatio})",
+                    "returnByValue": true,
+                    "awaitPromise": false
+                }),
+                Duration::from_millis(800),
+            )
+            .unwrap_or_else(|e| panic!("metrics evaluation error: {e}"));
+        eprintln!(
+            "web dom fixture: page metrics {}",
+            metrics.get("result").and_then(|r| r.get("value")).unwrap_or(&serde_json::Value::Null)
         );
         let snap = cdp
             .call(
