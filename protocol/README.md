@@ -113,6 +113,11 @@ keeps the parts it can check.
   stop/task end (`copy` puts the brain's PNG on it; Insert types through the
   safety gate).
 
+These controls borrow from NVIDIA NOCA's Five Controls and its agent
+architecture and audit guidance: explicit capability rules and budgets, a human
+approval bound to the exact call, an observation-bound execution context,
+reconciliation of uncertain calls, and a local redacted audit trail.
+
 ## Saved routines
 
 A client that owns local routines advertises `routines` in `session.create`.
