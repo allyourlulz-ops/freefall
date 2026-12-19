@@ -63,7 +63,8 @@ public enum OCRTable {
             return ka < kb
         }
         let truncated = found.count > maxElements
-        let rows = found.prefix(maxElements).enumerated().map { i, item in
+        let rows = found.prefix(maxElements).enumerated().map { pair -> AXElementInfo in
+            let (i, item) = pair
             let (text, rect, _) = item
             return AXElementInfo(role: "text", title: text, x: rect[0], y: rect[1], w: rect[2], h: rect[3],
                                  n: i + 1, source: "ocr")

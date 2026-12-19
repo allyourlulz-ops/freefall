@@ -33,7 +33,7 @@ public enum Markers {
             ctx.setFillColor(CGColor(red: 0.86, green: 0.08, blue: 0.08, alpha: 1))
             ctx.fillEllipse(in: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
             let text = NSAttributedString(string: String(n), attributes: [
-                .font: font,
+                NSAttributedString.Key(rawValue: kCTFontAttributeName as String): font,
                 NSAttributedString.Key(rawValue: kCTForegroundColorAttributeName as String):
                     CGColor(red: 1, green: 1, blue: 1, alpha: 1),
             ])

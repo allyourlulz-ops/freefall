@@ -834,13 +834,13 @@ public final class ClientSession {
         readingElements = true
         let jpeg = latestFrame?.jpeg ?? Data()
         axWork.async { [weak self] in
+            guard let self else { return }
             let t0 = Date()
-            let (entries, truncated) = self?.readElements(target: target, bound: bound, mapping: mapping, jpeg: jpeg) {
-                centre, pid in self?.ocrFields(at: centre, bound: pid) ?? []
-            } ?? ([], false)
+            let (entries, truncated) = self.readElements(target: target, bound: bound, mapping: mapping, jpeg: jpeg) {
+                centre, pid in self.ocrFields(at: centre, bound: pid)
+            }
             let ms = Date().timeIntervalSince(t0) * 1000
             DispatchQueue.main.async {
-                guard let self else { return }
                 self.readingElements = false
                 self.elementReads.append(ms)
                 if self.elementReads.count > 200 { self.elementReads.removeFirst(100) }
