@@ -138,8 +138,7 @@ impl WebDom {
     /// Find and open the bound page's endpoint: the loopback ports listening
     /// in the bound process, a Chromium DevTools answer, and the page target
     /// matching the bound Chromium window's title. None when the app has no
-    /// endpoint, when no page matches (never a guess at another tab), or when
-    /// the page is not inside the bound window.
+    /// endpoint or when no page matches (never a guess at another tab).
     pub fn discover(target: TargetBinding, region: [f64; 4], frame: [u32; 2]) -> Option<WebDom> {
         if probe::start_time(target.pid) != Some(target.start_time) {
             return None;
@@ -148,7 +147,7 @@ impl WebDom {
         if ports.is_empty() {
             return None;
         }
-        let windows: Vec<(isize, String, [i64; 4])> = probe::windows()
+        let windows: Vec<(isize, String)> = probe::windows()
             .into_iter()
             .filter(|(h, w)| {
                 w.owner == target
@@ -159,8 +158,8 @@ impl WebDom {
             })
             .filter_map(|(h, w)| {
                 let title = probe::title(h);
-                let wframe = web::frame_rect(w.rect, region, frame)?;
-                (!title.trim().is_empty()).then_some((h, title, wframe))
+                web::frame_rect(w.rect, region, frame)?;
+                (!title.trim().is_empty()).then_some((h, title))
             })
             .collect();
         if windows.is_empty() {
@@ -176,14 +175,17 @@ impl WebDom {
             if pages.is_empty() {
                 continue;
             }
-            for (hwnd, title, wframe) in &windows {
+            for (hwnd, title) in &windows {
                 let Some(page) = web::bound_page(&pages, title) else {
                     continue;
                 };
-                let Ok(conn) = Cdp::connect(port, &page.ws_path, PROBE_TIMEOUT) else {
+                let Ok(mut conn) = Cdp::connect(port, &page.ws_path, PROBE_TIMEOUT) else {
                     continue;
                 };
-                let mut dom = WebDom {
+                let Ok(vp) = web::read_viewport(&mut conn, READ_TIMEOUT) else {
+                    continue;
+                };
+                return Some(WebDom {
                     target,
                     port,
                     page_id: page.id.clone(),
@@ -192,28 +194,33 @@ impl WebDom {
                     conn,
                     rows: Vec::new(),
                     viewport_frame: [0; 4],
-                    vp: Viewport {
-                        scroll_x: 0.0,
-                        scroll_y: 0.0,
-                        width: 0.0,
-                        height: 0.0,
-                        dpr: 1.0,
-                        screen_left: 0.0,
-                        screen_top: 0.0,
-                    },
+                    vp,
                     read_at: Instant::now(),
-                };
-                if dom.refresh(region, frame, *wframe).is_ok() {
-                    return Some(dom);
-                }
+                });
             }
         }
         None
     }
 
-    /// Read the bound page again through the open connection.
-    pub fn refresh(&mut self, region: [f64; 4], frame: [u32; 2], window_frame: [i64; 4]) -> Result<(), String> {
-        let (rows, view, vp) = web::read_page(&mut self.conn, READ_TIMEOUT, region, frame, window_frame, self.target)?;
+    /// Read the bound page again through the open connection. `viewport_frame`
+    /// is the page viewport's rectangle in the frame when OS accessibility
+    /// gives it (the page's own `window.screenLeft` may be the outer window).
+    pub fn refresh(
+        &mut self,
+        region: [f64; 4],
+        frame: [u32; 2],
+        window_frame: [i64; 4],
+        viewport_frame: Option<[i64; 4]>,
+    ) -> Result<(), String> {
+        let (rows, view, vp) = web::read_page_in(
+            &mut self.conn,
+            READ_TIMEOUT,
+            region,
+            frame,
+            window_frame,
+            viewport_frame,
+            self.target,
+        )?;
         self.rows = rows;
         self.viewport_frame = view;
         self.vp = vp;

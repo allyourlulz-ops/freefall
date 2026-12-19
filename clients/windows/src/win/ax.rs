@@ -334,6 +334,40 @@ fn map_rects(e: &mut UiaElement, region: [f64; 4], frame: [u32; 2]) {
     }
 }
 
+/// The page viewport's rectangle in the frame, read from the bound page's
+/// UI Automation document node: the document whose bounds match the page's
+/// own viewport metrics (CSS pixels scaled to the frame). `window.screenLeft`
+/// can be the outer window (with a browser's border and side panels).
+fn uia_viewport(
+    merged: &[(isize, AxNode)],
+    hwnd: isize,
+    target: TargetBinding,
+    vp: &web::Viewport,
+    region: [f64; 4],
+    frame: [u32; 2],
+) -> Option<[i64; 4]> {
+    if region[2] <= 0.0 || region[3] <= 0.0 {
+        return None;
+    }
+    let want_w = vp.width * vp.dpr * frame[0] as f64 / region[2];
+    let want_h = vp.height * vp.dpr * frame[1] as f64 / region[3];
+    if want_w < 1.0 || want_h < 1.0 {
+        return None;
+    }
+    fn find(n: &AxNode, target: TargetBinding, want_w: f64, want_h: f64) -> Option<[i64; 4]> {
+        if n.role == "document"
+            && n.owner == Some(target)
+            && (n.rect[2] as f64 - want_w).abs() <= 2.0
+            && (n.rect[3] as f64 - want_h).abs() <= 2.0
+        {
+            return Some(n.rect);
+        }
+        n.children.iter().find_map(|c| find(c, target, want_w, want_h))
+    }
+    let (_, root) = merged.iter().find(|(h, _)| *h == hwnd)?;
+    find(root, target, want_w, want_h)
+}
+
 /// A node's rect lies inside the page viewport (frame pixels, with a 2 px
 /// rounding margin).
 fn inside_rect(rect: [i64; 4], viewport: [i64; 4]) -> bool {
@@ -496,8 +530,9 @@ impl Accessibility for WinAx {
                     .find(|(h, w)| *h == dom.hwnd && w.owner == target)
                     .and_then(|(_, w)| web::frame_rect(w.rect, region, frame));
                 if let Some(wframe) = wframe {
+                    let uia_view = uia_viewport(&merged, dom.hwnd, target, &dom.vp, region, frame);
                     done = Some(
-                        dom.refresh(region, frame, wframe)
+                        dom.refresh(region, frame, wframe, uia_view)
                             .map(|()| (dom.viewport_frame, dom.hwnd))
                             .map_err(|_| ()),
                     );

@@ -476,6 +476,18 @@ impl Cdp {
 /// where that viewport sits on the screen (CSS pixels).
 pub const VIEWPORT_JS: &str = "({ scrollX: window.scrollX, scrollY: window.scrollY, innerWidth: window.innerWidth, innerHeight: window.innerHeight, devicePixelRatio: window.devicePixelRatio, screenLeft: (typeof window.screenLeft === 'number' && isFinite(window.screenLeft)) ? window.screenLeft : window.screenX, screenTop: (typeof window.screenTop === 'number' && isFinite(window.screenTop)) ? window.screenTop : window.screenY })";
 
+/// The page's viewport metrics (CSS pixels), read with the one read-only
+/// expression this module evaluates.
+pub fn read_viewport(cdp: &mut Cdp, timeout: Duration) -> Result<Viewport, String> {
+    let eval = cdp.call(
+        "Runtime.evaluate",
+        json!({ "expression": VIEWPORT_JS, "returnByValue": true, "awaitPromise": false }),
+        timeout,
+    )?;
+    let vp_value = eval.get("result").and_then(|r| r.get("value")).unwrap_or(&Value::Null);
+    Viewport::parse(vp_value).ok_or_else(|| "web_dom: no usable viewport".to_string())
+}
+
 /// Read the bound page once: its viewport, its DOM snapshot (main frame
 /// only, shadow roots included) and its accessibility tree, mapped into the
 /// normalized nodes of the element table. Read-only: no navigation and no
@@ -488,23 +500,32 @@ pub fn read_page(
     window_frame: [i64; 4],
     binding: TargetBinding,
 ) -> Result<(Vec<AxNode>, [i64; 4], Viewport), String> {
+    read_page_in(cdp, timeout, region, frame, window_frame, None, binding)
+}
+
+/// [`read_page`] with the page viewport's rectangle in the frame when the
+/// OS accessibility tree gives it (more exact than `window.screenLeft`).
+pub fn read_page_in(
+    cdp: &mut Cdp,
+    timeout: Duration,
+    region: [f64; 4],
+    frame: [u32; 2],
+    window_frame: [i64; 4],
+    viewport_frame: Option<[i64; 4]>,
+    binding: TargetBinding,
+) -> Result<(Vec<AxNode>, [i64; 4], Viewport), String> {
     let _ = cdp.call("Accessibility.enable", json!({}), timeout);
     let _ = cdp.call("DOM.enable", json!({}), timeout);
-    let eval = cdp.call(
-        "Runtime.evaluate",
-        json!({ "expression": VIEWPORT_JS, "returnByValue": true, "awaitPromise": false }),
-        timeout,
-    )?;
-    let vp_value = eval.get("result").and_then(|r| r.get("value")).unwrap_or(&Value::Null);
-    let vp = Viewport::parse(vp_value).ok_or("web_dom: no usable viewport")?;
+    let vp = read_viewport(cdp, timeout)?;
     let snapshot = cdp.call(
         "DOMSnapshot.captureSnapshot",
         json!({ "computedStyles": [], "includePaintOrder": false, "includeDOMRects": true }),
         timeout,
     )?;
     let ax = cdp.call("Accessibility.getFullAXTree", json!({}), timeout)?;
-    let (nodes, viewport) = nodes_from_cdp(&ax, &snapshot, &vp, region, frame, window_frame, binding)
-        .ok_or("web_dom: the page is not inside the bound window")?;
+    let (nodes, viewport) =
+        nodes_from_cdp_in(&ax, &snapshot, &vp, region, frame, window_frame, viewport_frame, binding)
+            .ok_or("web_dom: the page is not inside the bound window")?;
     Ok((nodes, viewport, vp))
 }
 
@@ -842,8 +863,9 @@ struct Ctx<'a> {
     vp: &'a Viewport,
     scroll_x: f64,
     scroll_y: f64,
-    region: [f64; 4],
-    frame: [u32; 2],
+    /// The viewport's rectangle in the pixels of the frame (from the OS
+    /// accessibility document when available, else the page's own metrics).
+    viewport_frame: [i64; 4],
     binding: TargetBinding,
     seen: usize,
 }
@@ -858,13 +880,17 @@ fn to_frame(rect: [f64; 4], ctx: &Ctx) -> Option<[i64; 4]> {
     if cx < 0.0 || cy < 0.0 || cx >= ctx.vp.width || cy >= ctx.vp.height {
         return None; // scrolled or clipped outside the viewport: not shown
     }
-    let screen = [
-        (ctx.vp.screen_left + x) * ctx.vp.dpr,
-        (ctx.vp.screen_top + y) * ctx.vp.dpr,
-        w * ctx.vp.dpr,
-        h * ctx.vp.dpr,
-    ];
-    frame_rect(screen, ctx.region, ctx.frame)
+    let sx = ctx.viewport_frame[2] as f64 / ctx.vp.width;
+    let sy = ctx.viewport_frame[3] as f64 / ctx.vp.height;
+    if sx <= 0.0 || sy <= 0.0 {
+        return None;
+    }
+    Some([
+        (ctx.viewport_frame[0] as f64 + x * sx).round() as i64,
+        (ctx.viewport_frame[1] as f64 + y * sy).round() as i64,
+        (w * sx).round() as i64,
+        (h * sy).round() as i64,
+    ])
 }
 
 fn walk(id: &str, recs: &HashMap<String, AxRec>, ctx: &mut Ctx, depth: usize) -> Vec<AxNode> {
@@ -961,7 +987,23 @@ pub fn nodes_from_cdp(
     window_frame: [i64; 4],
     binding: TargetBinding,
 ) -> Option<(Vec<AxNode>, [i64; 4])> {
-    let viewport = vp.frame_rect(region, frame)?;
+    nodes_from_cdp_in(ax, snapshot, vp, region, frame, window_frame, None, binding)
+}
+
+/// [`nodes_from_cdp`] with the page viewport's rectangle in the frame when
+/// the OS accessibility tree gives it (the page's own `window.screenLeft` can
+/// be the outer window, including the browser's border and side panels).
+pub fn nodes_from_cdp_in(
+    ax: &Value,
+    snapshot: &Value,
+    vp: &Viewport,
+    region: [f64; 4],
+    frame: [u32; 2],
+    window_frame: [i64; 4],
+    viewport_frame: Option<[i64; 4]>,
+    binding: TargetBinding,
+) -> Option<(Vec<AxNode>, [i64; 4])> {
+    let viewport = viewport_frame.or_else(|| vp.frame_rect(region, frame))?;
     if !rect_inside(viewport, window_frame) {
         return None;
     }
@@ -978,8 +1020,7 @@ pub fn nodes_from_cdp(
         vp,
         scroll_x,
         scroll_y,
-        region,
-        frame,
+        viewport_frame: viewport,
         binding,
         seen: 0,
     };
