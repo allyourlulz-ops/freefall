@@ -959,7 +959,7 @@ class Brain:
         """The table an action is judged against now: the newest table the
         client sent for the newest frame when it has one, else this turn's."""
         if self.elements is not None:
-            latest = self.elements.latest
+            latest = getattr(self.elements, "latest", None)
             if latest is not None:
                 return latest
         return self.table
