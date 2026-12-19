@@ -1087,3 +1087,81 @@ def test_windows_built_in_updates_match_the_parity_audit():
     parity = (ROOT / "docs/windows-parity.md").read_text(encoding="utf-8")
     for needle in ["## Evidence recorded", "Built-in updates", "Windows 11 x64 desktop acceptance"]:
         assert needle in parity, needle
+
+
+def test_windows_dom_perception_is_opt_in_and_bound_to_the_page():
+    dom = (ROOT / "clients/core/src/dom.rs").read_text(encoding="utf-8")
+    for needle in [
+        "pub fn devtools_version",
+        "pub fn read_viewport",
+        "pub fn read_page_in",
+        "pub fn nodes_from_cdp_in",
+        "pub fn role_for",
+        "pub fn aria_properties",
+        "pub fn semantic_locator",
+        "pub fn is_secure_input",
+        "fn snapshot_string",
+        "shadow roots included",
+        '"vivaldi"',
+    ]:
+        assert needle in dom, needle
+    win_dom = (ROOT / "clients/windows/src/win/dom.rs").read_text(encoding="utf-8")
+    for needle in [
+        "pub fn loopback_listeners",
+        "pub fn discover(",
+        "pub fn refresh(",
+        "read_viewport",
+        "read_page_in",
+        "is_chromium_class",
+    ]:
+        assert needle in win_dom, needle
+    ax = (ROOT / "clients/windows/src/win/ax.rs").read_text(encoding="utf-8")
+    for needle in [
+        "fn uia_viewport",
+        "fn ask_chromium",
+        "fn act_dom",
+        "CHROMIUM_RENDER_CLASS",
+        "dom-press",
+        "dom-focus",
+        "dom-insert",
+    ]:
+        assert needle in ax, needle
+    tray = (ROOT / "clients/windows/src/tray.rs").read_text(encoding="utf-8")
+    for needle in ["pub web_dom: bool", '"web_dom"', "web_dom="]:
+        assert needle in tray, needle
+    win_tray = (ROOT / "clients/windows/src/win/tray.rs").read_text(encoding="utf-8")
+    assert "web_dom" in win_tray
+    web = (ROOT / "clients/windows/src/win/web.rs").read_text(encoding="utf-8")
+    assert 'catalog["web_dom"]' in web
+    app = (ROOT / "clients/windows/ui/src/app.tsx").read_text(encoding="utf-8")
+    for needle in [
+        "Browser pages",
+        "Read browser and Electron pages (DOM)",
+        "web_dom: webDom",
+        "Password and secure fields are never read.",
+    ]:
+        assert needle in app, needle
+    fixture = (ROOT / "clients/windows/tests/web_dom_windows.rs").read_text(encoding="utf-8")
+    for needle in [
+        "FREEFALL_WEB_DOM_FIXTURE",
+        "the_bound_browser_page_is_read_and_acted_on_through_the_dom",
+        "Inside shadow",
+        "Sends the report to the team",
+        "hunter2",
+        "Clicked send report",
+    ]:
+        assert needle in fixture, needle
+    readme = (ROOT / "clients/windows/README.md").read_text(encoding="utf-8")
+    for needle in [
+        "web_dom=0",
+        "Browser and Electron pages (DOM)",
+        "Read browser and Electron pages (DOM)",
+        "loopback Chrome DevTools endpoint",
+        "shadow DOM",
+        "Password and secure fields",
+        "uia_viewport",
+    ]:
+        assert needle in readme, needle
+    parity = (ROOT / "docs/windows-parity.md").read_text(encoding="utf-8")
+    for needle in ["opt-in DOM perception", "web_dom_windows.rs"]:
+        assert needle in parity, needle

@@ -101,6 +101,26 @@ elevated …`) or one whose level cannot be read (`protected_target: … could
 not be verified`) is refused before any posted message, `SendInput` or UIA
 action. Whole-screen Drive also checks the foreground window's process.
 
+**Browser and Electron pages (DOM)** are off by default (`web_dom=0`; turn on
+**Read browser and Electron pages (DOM)** in Set up… > What is sent). In a
+Private session bound to a Chromium browser or Electron app, the client looks
+for a loopback Chrome DevTools endpoint already listening in that app's own
+process (same pid and start time), reads `/json/version` and `/json/list`, and
+follows only the page target whose title matches the bound window's active
+tab. When the app has no endpoint, it turns Chromium accessibility on through
+UI Automation. It reads that page's roles, names, ARIA text, shadow DOM and
+semantic locators; never a background tab, another profile, a remote host or a
+domain. Password and secure fields (`type=password`, or one-time-code/card
+`autocomplete` tokens) and everything under them are never read. The page
+viewport is mapped through the UI Automation document rectangle, so DOM rows
+line up with screenshots and UIA rows (not `window.screenLeft`, which can be
+the outer window). Element lines carry `[dom <locator>]` (or `[dom]`), and the
+brain's element table numbers those rows like any other. Acting uses UI
+Automation when the element is there; otherwise the page's DevTools connection
+(mouse press at the viewport centre, focus, insert text), never the OS pointer.
+Without a bound app, a whole-screen session still reads only the accessibility
+tree.
+
 **Pointer speed** (Settings: Slow, Normal, Fast; the macOS factors 0.65, 1 and
 1.6) makes the agent's own pointer in Drive glide from where it is to each
 target in steps (240 pt every 30 ms at Normal, so 156 pt or 384 pt at the same
@@ -497,8 +517,9 @@ the comma-separated `exclude` list of apps hidden from capture, the input
 `mode` (`dry-run`, `background`, `drive` or `guide`), `drive=1` for the
 Drive opt-in, `confirm=1` (the default; `0` denies without asking),
 `countdown` (1-10 s), `pointer_speed` (`slow`, `normal` or `fast`),
-`drawings=1` (let Freefall draw on screen; the default) and
-`drawings_visible=1` (let the model see its drawings; the default).
+`drawings=1` (let Freefall draw on screen; the default),
+`drawings_visible=1` (let the model see its drawings; the default) and
+`web_dom=0` (read the bound browser or Electron page's DOM; off by default).
 Unknown values are ignored. The tunnel token is never written there.
 
 API keys are never in `settings.ini`: each is one generic credential in the
@@ -615,6 +636,7 @@ $env:CARGO_TARGET_DIR = "C:\ft"
 | Capture, full screen | Windows.Graphics.Capture monitor item of the picked display, D3D11 staging readback, WIC JPEG; excluded apps' windows blacked out; empty frames (a minimized or mid-resize window) are skipped | `frame.rs` (crop, blacken, fit the longer edge to 1920), core `gate.rs` (changed rect, 1 s heartbeat) |
 | Capture, Private mode | one capture item per top-level window of the target, composited on black; no window or a failed window capture means no frame; `Frame.owner` is the target; the owner and start time are re-read before and after each read and sharing stops when the app exits, is replaced or is excluded | `frame.rs` (composite), `winlist.rs` (paint order, excluded bindings), core `privacy.rs`, `session.rs` |
 | Accessibility | `IUIAutomation`, `ElementFromHandleBuildCache` on the target's windows, one cache request (control view, subtree) | `uia.rs` (`to_ax`, rect mapping, re-locating an element) |
+| Browser/Electron DOM (opt-in) | Loopback DevTools HTTP (`/json/version`, `/json/list`) and WebSocket (`Runtime.evaluate`, `DOMSnapshot.captureSnapshot`, `Accessibility.getFullAXTree`, `Input.dispatchMouseEvent`, `DOM.focus`, `Input.insertText`); or `ElementFromHandleBuildCache` on the Chromium render widget to turn accessibility on; `GetExtendedTcpTable` to find the bound process's loopback listener | `win/dom.rs`, `win/ax.rs` (`uia_viewport`, `ask_chromium`, `act_dom`); core `dom.rs` (string table attributes, explicit viewport, password and shadow DOM) |
 | Secure fields | `IsPassword` cached; the value is never in the cache request and is read afterwards for plain fields only, never for a password field or under one; a password field is never acted on by element; the same cached frames (never values or subtrees) are reported to the drawing layer so nothing is drawn over one | `uia.rs` (`reads_value`, `plan_act`), `win/ax.rs` (`secure_fields`); core `draw.rs` (`secure_covers`) |
 | Act, background | `InvokePattern`, `TogglePattern`, `SelectionItemPattern`, `ExpandCollapsePattern`, `ValuePattern.SetValue`, `SetFocus`; raw lines as messages posted to the target's own windows (`WindowFromPoint` checked against the target; keys go to the target thread's focus window, or, when Windows reports none because the app is in the background, its caret window, active window, then topmost window). The pointer never moves. Shortcuts with modifiers need drive mode. | `uia.rs` (`plan_act`), `background.rs`, `winlist.rs` (`first_window`) |
 | Act, drive | `SendInput`, every record tagged `EVENT_TAG` in `dwExtraInfo`; typed text goes one character per call with a 15 ms pause at every length (one burst lost and repeated characters in Windows 11 Notepad, and squeezing long lines down to 6 ms still corrupted 2,000-character runs, public #939); the brain refuses a Drive `type` line over 1,000 characters (about 15 s) and tells the model to split it; before each character after the first, a user key or button press, a scroll, lost hooks, a held modifier or another window in front stops the line and lets go of held keys; refused while the user holds left or right Shift, Ctrl, Alt or Win (keys the agent holds itself are left out); in Private mode every point and press must be on the target's window and keys go out only while it is in front; punctuation through `VkKeyScanExW` on the foreground layout; the agent's pointer glides at the pointer speed, the user's mouse is never paced | `keys.rs` (`drive`, `pace_typing`, `modifier_guard`, `require_on_target`), `pointer.rs` (`lane`) |
