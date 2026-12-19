@@ -132,13 +132,17 @@ def changed_reason(old: Observation | None, new: Observation | None) -> str | No
         ("app", "app"),
         ("table", "element table"),
         ("url", "page URL"),
-        ("focus", "focus"),
         ("geometry", "target geometry"),
         ("occlusion", "occlusion"),
     ):
         a, b = getattr(old, name), getattr(new, name)
         if a != b and (a is not None or b is not None):
             return f"{label} changed"
+    # A missing new focus report is the brain's own earlier line having
+    # moved focus (the client's old report no longer counts), not a change of
+    # the observed screen; a new or different report is a real change.
+    if old.focus != new.focus and new.focus not in (None, "unknown"):
+        return "focus changed"
     if old.frame_seq is not None and new.frame_seq is not None and old.frame_seq != new.frame_seq:
         return "the frame changed"
     return None

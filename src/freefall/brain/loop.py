@@ -988,11 +988,12 @@ class Brain:
             and self._pointer_at is not None
         ):
             out.append(self._hit_table(table, *self._pointer_at))
-        elif (v == "press" and bool(set(a["keys"]) & FOCUS_KEYS)) or (
-            v == "hold" and a.get("key") in FOCUS_KEYS
-        ) or (v == "type" and any(c in a["text"] for c in " \n\r")):
-            if f := self.client_focus():
-                out.append(f)
+        elif (
+            (v == "press" and bool(set(a["keys"]) & FOCUS_KEYS))
+            or (v == "hold" and a.get("key") in FOCUS_KEYS)
+            or (v == "type" and any(c in a["text"] for c in " \n\r"))
+        ):
+            pass
         return [e for e in out if e]
 
     @staticmethod
@@ -1929,7 +1930,6 @@ class Brain:
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
         status = "ok" if res.error is None else f"error: {res.error}"
-        print(f"DEBUG RESULT {cmd.raw} -> {status} verdict={verdict.action}", file=sys.stderr, flush=True)
         if self.cfg.dry_run and res.events:
             status = "ok, simulated"
         if verdict.action == "confirm":
@@ -2334,7 +2334,6 @@ class Brain:
                 self.print(f"cmd {turn}.{n_cmds}  {p.raw}")
                 context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
                 plan = self._plan(p)
-                print(f"DEBUG PLAN {p.raw} -> app={plan.get('app')}", file=sys.stderr, flush=True)
                 if p.verb in (MUTATING | {"release"}):
                     p.observation = self._observation(p, frame)
                 assessment = asyncio.create_task(self.gate.assess(p, frame, context, **plan))
@@ -3016,7 +3015,6 @@ class Brain:
             if self._after_repeat(changes0, result):
                 break
         result.turns = turn
-        print(f"DEBUG RUN DONE status={result.status} summary={result.summary} error={result.error}", file=sys.stderr, flush=True)
         # Clocks still waiting for a screen change are not worth waiting for.
         for w in self._watchers:
             w.cancel()
