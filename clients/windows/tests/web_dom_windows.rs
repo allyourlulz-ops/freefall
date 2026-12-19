@@ -323,16 +323,15 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
 
     let mut ax = win::ax::WinAx::new(false, true).unwrap();
     let deadline = Instant::now() + Duration::from_secs(35);
-    let mut last = String::new();
     let tree = loop {
-        match ax.tree(target, region, frame) {
+        let problem = match ax.tree(target, region, frame) {
             Ok(tree) if dom_node(&nodes(&tree), "button", "Send report").is_some() => break tree,
-            Ok(tree) => last = format!("DOM rows: {:?}", summary(&tree)),
-            Err(e) => last = format!("tree failed: {e}"),
-        }
+            Ok(tree) => format!("DOM rows: {:?}", summary(&tree)),
+            Err(e) => format!("tree failed: {e}"),
+        };
         assert!(
             Instant::now() < deadline,
-            "the bound page's DOM rows never arrived ({last})"
+            "the bound page's DOM rows never arrived ({problem})"
         );
         std::thread::sleep(Duration::from_millis(500));
     };
