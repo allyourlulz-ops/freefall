@@ -468,14 +468,15 @@ def test_policy_validation_and_rate_limits():
     # Window slides.
     assert p.check({"click"}, apps=("FixtureApp",), now=63).action == "allow"
 
-    bad = ActionPolicy.parse(
-        {"version": 1, "default": "allow", "apps": {"FixtureApp": {"allow": ["teleport"]}}}
-    )
-    assert bad.error and "unknown capability" in bad.error
-    assert bad.check({"click"}, apps=("FixtureApp",)).action == "deny"
-    unknown_key = ActionPolicy.parse({"version": 1, "default": "allow", "extra": True})
-    assert unknown_key.error
-    assert ActionPolicy.parse({"version": 1, "default": "maybe"}).error
+    with pytest.raises(Exception) as bad:
+        ActionPolicy.parse({"version": 1, "default": "allow", "apps": {"FixtureApp": {"allow": ["teleport"]}}})
+    assert "unknown capability" in str(bad.value)
+    bad_policy = ActionPolicy.fail_closed(str(bad.value))
+    assert bad_policy.check({"click"}, apps=("FixtureApp",)).action == "deny"
+    with pytest.raises(Exception):
+        ActionPolicy.parse({"version": 1, "default": "allow", "extra": True})
+    with pytest.raises(Exception):
+        ActionPolicy.parse({"version": 1, "default": "maybe"})
 
 
 def test_audit_trail_is_redacted_inspectable_and_clearable(monkeypatch, tmp_path, capsys):

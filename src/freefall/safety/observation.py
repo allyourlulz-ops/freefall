@@ -73,7 +73,7 @@ class Observation:
     def with_digest(self) -> Observation:
         """The observation with its digest computed from the bound fields."""
         d = digest(self._key())
-        return d if d == self.digest else replace(self, digest=d)
+        return self if d == self.digest else replace(self, digest=d)
 
     def _key(self) -> dict:
         return {

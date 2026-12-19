@@ -168,6 +168,10 @@ class ActionAudit:
 
     def entries(self, limit: int | None = None) -> list[dict]:
         self._load()
+        if self.path is not None and not self.path.exists() and self._memory:
+            # Cleared elsewhere (another process or `freefall audit clear`):
+            # the file is the record once it was persisted.
+            self._memory = []
         out = self._memory
         if limit is not None and limit >= 0:
             out = out[-limit:]
