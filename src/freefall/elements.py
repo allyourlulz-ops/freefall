@@ -117,6 +117,7 @@ class ElementTable:
 
         The point is the element's centre in the coordinate space the model
         writes (pixels or the 0-1000 grid), so it can match ids to the image.
+        A DOM row's semantic locator follows the point: `@734,144 [dom ...]`.
         """
         out = []
         for n, el in list(self.elements.items())[:limit]:
@@ -134,11 +135,12 @@ class ElementTable:
                 line += " (disabled)"
             if el.get("layer"):
                 line += f" (in open {el['layer']})"
+            line += f" @{cx},{cy}"
             if el.get("locator"):
                 line += f" [dom {el['locator']}]"
             elif el.get("source") == "dom":
                 line += " [dom]"
-            out.append(f"{line} @{cx},{cy}")
+            out.append(line)
         return out
 
     def state_text(self, limit: int = 40) -> str:
