@@ -314,6 +314,25 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
     let target = info.owner;
     proc.pid = Some(target.pid);
     eprintln!("web dom fixture: window {hwnd} pid {} title {:?}", target.pid, probe::title(hwnd));
+    let ports = win::dom::loopback_listeners(target.pid);
+    eprintln!("web dom fixture: target listeners {ports:?}");
+    for port in &ports {
+        eprintln!(
+            "web dom fixture: port {port} version {:?}",
+            freefall_client_core::dom::devtools_version(*port, Duration::from_millis(400))
+        );
+    }
+    for (h, w) in probe::windows().into_iter().filter(|(_, w)| w.on_screen).take(40) {
+        let class = probe::class_name(probe::hwnd(h));
+        if winlist::is_chromium_class(&class) {
+            eprintln!(
+                "web dom fixture: chromium window {h} pid {} title {:?} listeners {:?}",
+                w.owner.pid,
+                probe::title(h),
+                win::dom::loopback_listeners(w.owner.pid)
+            );
+        }
+    }
     let displays = win::capture::display_list();
     let display = display_for(info.rect, &displays);
     let region = [display.origin[0], display.origin[1], display.width_pt, display.height_pt];
