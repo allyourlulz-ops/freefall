@@ -118,8 +118,9 @@ done for every row.
   inspected and cleared with `freefall audit [show|clear]`. On that PC
   `cargo test -p freefall-protocol -p freefall-client-core -p freefall-windows`
   (353 tests), rustfmt and clippy with warnings denied passed after the
-  last Rust change. The Python safety/gate/elements/server/planner/guide
-  suites passed, and the full pytest suite (excluding the long
+  last Rust change. Ruff check and format --check passed, the Python
+  safety/gate/elements/server/planner/guide suites passed, and the full
+  pytest suite (excluding the long
   `test_gate_backtracking` timing sweep, not completed, and the
   pre-existing `test_no_wait_for` source check, deselected because
   `bench_live.py` from the 0.3.0 merge still calls `asyncio.wait_for`)
