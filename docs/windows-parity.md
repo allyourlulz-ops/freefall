@@ -79,6 +79,8 @@ done for every row.
   tray commands, plus the tray, history, shortcuts, settings and speech),
   clippy with warnings denied, rustfmt, the UI typecheck and pytest (152
   passed) as recorded in `clients/windows/README.md`.
+- **Local screen OCR and Set-of-Mark markers (opt-in)** – pending the Windows PC
+  and mixed-DPI / synthetic canvas proof described in `clients/windows/README.md`.
 - **Browser and Electron DOM perception (opt-in)** –
   `cargo test --locked -p freefall-windows --test web_dom_windows` with
   `FREEFALL_WEB_DOM_FIXTURE=1` passed on the Windows 10 22H2 test PC with

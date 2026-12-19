@@ -193,6 +193,9 @@ pub struct OcrLine {
     pub rect: [i64; 4],
 }
 
+/// Longest OCR line text, in characters.
+const MAX_OCR_TEXT: usize = 200;
+
 /// Builds the OCR element table from local OCR lines. Every row is screen
 /// text (`role: "text"`, `source: "ocr"`), untrusted like page text, never an
 /// app control. Whitespace collapses, text is capped at `MAX_TEXT` (200), and
@@ -210,7 +213,7 @@ pub fn ocr_elements(lines: &[OcrLine], frame: [u32; 2], secure: &[[f64; 4]]) -> 
     let mut found: Vec<(String, [i64; 4])> = Vec::new();
     for line in lines {
         let text = line.text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let text: String = text.chars().take(MAX_TEXT).collect();
+        let text: String = text.chars().take(MAX_OCR_TEXT).collect();
         if text.is_empty() {
             continue;
         }
@@ -243,7 +246,7 @@ pub fn ocr_elements(lines: &[OcrLine], frame: [u32; 2], secure: &[[f64; 4]]) -> 
             y,
             w,
             h,
-            source: Some("ocr"),
+            source: Some("ocr".to_string()),
             ..Default::default()
         })
         .collect();
@@ -734,7 +737,7 @@ mod tests {
         assert!(!truncated);
         let names: Vec<_> = rows
             .iter()
-            .map(|e| (e.n.unwrap(), e.role.as_str(), e.title.as_deref().unwrap(), e.source))
+            .map(|e| (e.n.unwrap(), e.role.as_str(), e.title.as_deref().unwrap(), e.source.as_deref()))
             .collect();
         assert_eq!(
             names,
@@ -756,7 +759,7 @@ mod tests {
         assert_eq!((rows.len(), truncated), (MAX_ELEMENTS, true));
         let mut text = "x".repeat(300);
         let (rows, _) = ocr_elements(&[line(&text, [0, 0, 20, 20])], [640, 400], &[]);
-        assert_eq!(rows[0].title.as_deref().unwrap().chars().count(), MAX_TEXT);
+        assert_eq!(rows[0].title.as_deref().unwrap().chars().count(), MAX_OCR_TEXT);
         text.clear();
     }
 }

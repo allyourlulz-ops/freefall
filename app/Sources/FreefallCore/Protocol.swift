@@ -117,7 +117,8 @@ public struct SessionCreate: Codable, Equatable, Sendable {
     /// quitting an app or closing a window or tab.
     public var confirmations: Bool?
     /// Optional features this client implements: "ax.query", "live", "voice.out",
-    /// "draw" (shapes, ink and the answer card), "draw.visible" (drawings are in the frames).
+    /// "draw" (shapes, ink and the answer card), "draw.visible" (drawings are in the frames),
+    /// "ocr" (local screen OCR: OCR-only element tables when accessibility is empty and on full screen).
     public var capabilities: [String]?
 
     public init(client: String = Freefall.clientName, displays: [DisplayInfo], mode: InputMode, inputBackend: String, targetApp: String? = nil,
@@ -271,11 +272,17 @@ public struct AXElementInfo: Codable, Equatable, Sendable {
     public var dialog: String?
     /// The open menu, popover, sheet or dialog it sits in (`ElementContext.layer`), on top of the app.
     public var layer: String?
+    /// "dom" for a web page row (page content), "ocr" for local screen text
+    /// read by the OS's own OCR engine: both untrusted, never app controls.
+    /// Absent for native accessibility rows.
+    public var source: String?
     public init(role: String, title: String? = nil, label: String? = nil, placeholder: String? = nil, id: String? = nil, value: String? = nil,
                 x: Int, y: Int, w: Int, h: Int, n: Int? = nil, enabled: Bool? = nil,
-                help: String? = nil, ancestor: String? = nil, dialog: String? = nil, layer: String? = nil) {
+                help: String? = nil, ancestor: String? = nil, dialog: String? = nil, layer: String? = nil,
+                source: String? = nil) {
         self.n = n
         self.layer = layer
+        self.source = source
         self.enabled = enabled
         self.help = help
         self.ancestor = ancestor

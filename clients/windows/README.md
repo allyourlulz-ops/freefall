@@ -101,6 +101,26 @@ elevated …`) or one whose level cannot be read (`protected_target: … could
 not be verified`) is refused before any posted message, `SendInput` or UIA
 action. Whole-screen Drive also checks the foreground window's process.
 
+**Local screen text (OCR)** is off by default (`ocr=0`; turn on **Read screen
+text on this PC (OCR)** in Set up… > Screen text and marks). When it is on,
+`session.create` lists `ocr` in `capabilities` (only when Windows has an OCR
+language for the user profile). Full-screen sessions send OCR-only element
+tables (`source: "ocr"`, `role: "text"`, the line as `title`, its box in frame
+pixels); in Private mode OCR is the fallback only when the accessibility table
+is empty. The engine is `Windows.Media.Ocr` on this PC; no image or text goes to
+a cloud OCR service. OCR rows are untrusted screen text, never app controls:
+`press #N` clicks the centre of the box, `type #N` and `focus #N` are refused
+(`bad_command`). Password fields are skipped: the bound app's fields in Private
+mode, the fields of the app owning each line's centre on full screen (frames
+only, never values). The brain prompt marks every row `[ocr]`.
+
+**Numbered Set-of-Mark marks** are off by default (`set_of_mark=0`; turn on
+**Numbered marks on the model's screenshot** in Set up… > Screen text and
+marks, or pass `--set-of-mark`). With it on, the table is read before the
+frame, each accessibility or OCR element's number is drawn on the copy of the
+screenshot sent to the model (never on the user's screen), and the table sent
+with it carries the same numbers.
+
 **Browser and Electron pages (DOM)** are off by default (`web_dom=0`; turn on
 **Read browser and Electron pages (DOM)** in Set up… > What is sent). In a
 Private session bound to a Chromium browser or Electron app, the client looks
@@ -518,8 +538,11 @@ the comma-separated `exclude` list of apps hidden from capture, the input
 Drive opt-in, `confirm=1` (the default; `0` denies without asking),
 `countdown` (1-10 s), `pointer_speed` (`slow`, `normal` or `fast`),
 `drawings=1` (let Freefall draw on screen; the default),
-`drawings_visible=1` (let the model see its drawings; the default) and
-`web_dom=0` (read the bound browser or Electron page's DOM; off by default).
+`drawings_visible=1` (let the model see its drawings; the default),
+`web_dom=0` (read the bound browser or Electron page's DOM; off by default),
+`ocr=0` (local screen OCR with Windows.Media.Ocr; off by default) and
+`set_of_mark=0` (numbered marks on the model's screenshot copy; off by
+default). The command line flags are `--ocr` and `--set-of-mark`.
 Unknown values are ignored. The tunnel token is never written there.
 
 API keys are never in `settings.ini`: each is one generic credential in the
@@ -636,6 +659,8 @@ $env:CARGO_TARGET_DIR = "C:\ft"
 | Capture, full screen | Windows.Graphics.Capture monitor item of the picked display, D3D11 staging readback, WIC JPEG; excluded apps' windows blacked out; empty frames (a minimized or mid-resize window) are skipped | `frame.rs` (crop, blacken, fit the longer edge to 1920), core `gate.rs` (changed rect, 1 s heartbeat) |
 | Capture, Private mode | one capture item per top-level window of the target, composited on black; no window or a failed window capture means no frame; `Frame.owner` is the target; the owner and start time are re-read before and after each read and sharing stops when the app exits, is replaced or is excluded | `frame.rs` (composite), `winlist.rs` (paint order, excluded bindings), core `privacy.rs`, `session.rs` |
 | Accessibility | `IUIAutomation`, `ElementFromHandleBuildCache` on the target's windows, one cache request (control view, subtree) | `uia.rs` (`to_ax`, rect mapping, re-locating an element) |
+| Local OCR (opt-in) | `Windows.Media.Ocr` (`OcrEngine.TryCreateFromUserProfileLanguages`, `RecognizeAsync`) on the frame decoded with `Windows.Graphics.Imaging` (`BitmapDecoder`, `SoftwareBitmap`); words' `BoundingRect` unioned per line and mapped to frame pixels; no cloud service | core `privacy.rs` (`ocr_elements`: untrusted `source: "ocr"` rows, reading order, cap, secure-field skip), `session.rs` (`read_table`, `secure_rects`, `run_ocr_element`); `win/ocr.rs` |
+| Set-of-Mark markers (opt-in) | Table read before the frame; pure core `markers.rs` draws numbered badges into the decoded BGRA copy; WIC/Windows imaging encodes the marked JPEG only for the brain, never the screen | core `markers.rs`, `session.rs` (`read_table` before send, `send_table_rows`); `win/ocr.rs` (`WinMarkers`) |
 | Browser/Electron DOM (opt-in) | Loopback DevTools HTTP (`/json/version`, `/json/list`) and WebSocket (`Runtime.evaluate`, `DOMSnapshot.captureSnapshot`, `Accessibility.getFullAXTree`, `Input.dispatchMouseEvent`, `DOM.focus`, `Input.insertText`); or `ElementFromHandleBuildCache` on the Chromium render widget to turn accessibility on; `GetExtendedTcpTable` to find the bound process's loopback listener | `win/dom.rs`, `win/ax.rs` (`uia_viewport`, `ask_chromium`, `act_dom`); core `dom.rs` (string table attributes, explicit viewport, password and shadow DOM) |
 | Secure fields | `IsPassword` cached; the value is never in the cache request and is read afterwards for plain fields only, never for a password field or under one; a password field is never acted on by element; the same cached frames (never values or subtrees) are reported to the drawing layer so nothing is drawn over one | `uia.rs` (`reads_value`, `plan_act`), `win/ax.rs` (`secure_fields`); core `draw.rs` (`secure_covers`) |
 | Act, background | `InvokePattern`, `TogglePattern`, `SelectionItemPattern`, `ExpandCollapsePattern`, `ValuePattern.SetValue`, `SetFocus`; raw lines as messages posted to the target's own windows (`WindowFromPoint` checked against the target; keys go to the target thread's focus window, or, when Windows reports none because the app is in the background, its caret window, active window, then topmost window). The pointer never moves. Shortcuts with modifiers need drive mode. | `uia.rs` (`plan_act`), `background.rs`, `winlist.rs` (`first_window`) |

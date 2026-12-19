@@ -1947,7 +1947,7 @@ impl<T: Transport> Client<T> {
             .ok_or("stale_target")?;
         let el = table.iter().find(|e| e.n == Some(n)).cloned().ok_or("stale_target")?;
         if el.source.as_deref() == Some("ocr") {
-            return self.run_ocr_element(c, line, n, &el, table_target);
+            return self.run_ocr_element(c, line, &el, table_target);
         }
         let target = self.binding().ok_or("no_target_app")?;
         // Re-read: the element must still be there with the same role, name and frame.
@@ -2019,7 +2019,6 @@ impl<T: Transport> Client<T> {
         &mut self,
         c: &WireCommand,
         line: &Line,
-        n: u32,
         el: &AxElement,
         table_target: Option<TargetBinding>,
     ) -> Result<Value, String> {
