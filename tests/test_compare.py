@@ -158,6 +158,7 @@ def test_compare_reports_all_metric_changes_for_fixtures_and_tasks(tmp_path, cap
     task["actions"][-1]["click"] = None
     task["actions"][-1]["false_action"] = False
     task["actions"][-1]["cost_usd"] = 0.02
+    task["outcomes"].append({"id": "out-extra", "seq": 1000, "action": "a-extra", "status": "ok"})
     base_path = _report_file(tmp_path / "base.json", baseline)
     cand_path = _report_file(tmp_path / "cand.json", candidate)
     assert cli.main(["eval", "compare", str(base_path), str(cand_path), "--threshold", "0.01", "--json"]) == 1
