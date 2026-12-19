@@ -758,8 +758,8 @@ public final class ClientSession {
     /// Reads the target app's accessibility table, or the local OCR table
     /// when OCR is on and the accessibility table is empty (Private mode) or
     /// on full screen. Runs off the main queue (never posts input).
-    func readElements(target: String?, bound: ProcessIdentity?, mapping: Mapping, jpeg: Data)
-        -> (entries: [ElementEntry<AXNode>], truncated: Bool)
+    func readElements(target: String?, bound: ProcessIdentity?, mapping: Mapping, jpeg: Data,
+                      secureAt: (CGPoint, pid_t?) -> [CGRect]) -> (entries: [ElementEntry<AXNode>], truncated: Bool)
     {
         var entries: [ElementEntry<AXNode>] = []
         var truncated = false
@@ -771,7 +771,7 @@ public final class ClientSession {
         if ocrOn, target == nil || entries.isEmpty {
             let lines = LocalOCR.recognize(jpeg: jpeg, width: mapping.shotW, height: mapping.shotH)
             let (rows, cut) = OCRTable.rows(lines, frame: [mapping.shotW, mapping.shotH], mapping: mapping) {
-                [weak self] centre in self?.ocrFields(at: centre, bound: bound?.pid) ?? []
+                centre in secureAt(centre, bound?.pid)
             }
             entries = rows.map { info in
                 ElementEntry(info: info, actionable: false,
@@ -797,7 +797,9 @@ public final class ClientSession {
         let jpeg = f.jpeg
         axWork.async { [weak self] in
             guard let self else { return }
-            let (entries, truncated) = self.readElements(target: target, bound: bound, mapping: mapping, jpeg: jpeg)
+            let (entries, truncated) = self.readElements(target: target, bound: bound, mapping: mapping, jpeg: jpeg) {
+                centre, pid in self.ocrFields(at: centre, bound: pid)
+            }
             let marks: [(Int, CGRect)] = entries.compactMap { e in
                 guard let n = e.info.n else { return nil }
                 return (n, CGRect(x: e.info.x, y: e.info.y, width: e.info.w, height: e.info.h))
@@ -833,8 +835,9 @@ public final class ClientSession {
         let jpeg = latestFrame?.jpeg ?? Data()
         axWork.async { [weak self] in
             let t0 = Date()
-            let (entries, truncated) = self?.readElements(target: target, bound: bound, mapping: mapping, jpeg: jpeg)
-                ?? ([], false)
+            let (entries, truncated) = self?.readElements(target: target, bound: bound, mapping: mapping, jpeg: jpeg) {
+                centre, pid in self?.ocrFields(at: centre, bound: pid) ?? []
+            } ?? ([], false)
             let ms = Date().timeIntervalSince(t0) * 1000
             DispatchQueue.main.async {
                 guard let self else { return }
