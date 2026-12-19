@@ -483,6 +483,10 @@ class Brain:
         # line may bring another forward (`_plan`); None = unknown.
         self._plan_app: str | None = None
         self._hold_points: dict[int, tuple[int, int] | None] = {}  # id(hold mouse line) -> where it presses
+        # Where a planned hold/release line was proposed to act (the pointer
+        # when it was planned): later lines of the same turn move the planned
+        # pointer, and re-checking the observation must use the same point.
+        self._obs_points: dict[int, tuple[int, int] | None] = {}
         self._held_at: tuple[int, int] | None = None  # where the held mouse button went down
         self._focus_moved_t = 0.0  # monotonic time the last focus-moving line ran
         self._releasing = False  # letting go of a held mouse button as a run ends: the stop checks let it through
@@ -986,9 +990,9 @@ class Brain:
         elif (
             v in ("hold", "release")
             and (a.get("key") == "mouse" or a.get("key") == "all")
-            and self._pointer_at is not None
+            and (pointer := self._obs_points.get(id(cmd), self._pointer_at)) is not None
         ):
-            out.append(self._hit_table(table, *self._pointer_at))
+            out.append(self._hit_table(table, *pointer))
         elif (
             (v == "press" and bool(set(a["keys"]) & FOCUS_KEYS))
             or (v == "hold" and a.get("key") in FOCUS_KEYS)
@@ -1344,6 +1348,8 @@ class Brain:
             self._planned_held.clear()
         elif v == "release":
             self._planned_held.discard(a["key"])
+        if v in ("hold", "release") and a.get("key") in ("mouse", "all"):
+            self._obs_points[id(cmd)] = self._pointer_at
         if moves_focus(cmd):
             self._client_stale = True
             if v in ("el_type", "type") and leaves_field_at(a["text"]) >= 0:
@@ -2192,6 +2198,7 @@ class Brain:
         # their time against the client's reports instead.
         self._client_stale = False
         self._planned_held = set(self.gate.held)
+        self._obs_points.clear()
         self._plan_app = await self.front_bundle()
         table = self.table
         request_t = self.clock.now()
