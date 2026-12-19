@@ -138,8 +138,7 @@ def compare_traces(baseline: list[dict] | dict, candidate: list[dict] | dict, *,
             if magnitude is not None and magnitude > threshold:
                 crossed = True
                 threshold_reasons.append(
-                    f"{scope} {metric}: {detail['delta']:+.6g} "
-                    f"(worse by {magnitude:.6g} > threshold {threshold:.6g})"
+                    f"{scope} {metric}: {detail['delta']:+.6g} (worse by {magnitude:.6g} > threshold {threshold:.6g})"
                 )
         return crossed
 
