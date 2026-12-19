@@ -1862,6 +1862,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="use the deterministic scripted Windows fixture (default), the real one on Windows, or auto",
     )
+    ev.add_argument(
+        "--threshold",
+        dest="threshold",
+        type=float,
+        default=None,
+        help="for eval compare: allowed regression magnitude before the exit status is non-zero (default 0)",
+    )
     esub = ev.add_subparsers(dest="eval_cmd")
     er = esub.add_parser("run", help="run the built-in deterministic fixtures (the default)")
     er.add_argument("--fixture", dest="fixture_run", default=None)
@@ -1893,6 +1900,7 @@ def build_parser() -> argparse.ArgumentParser:
     ec.add_argument("candidate", help="candidate evaluation report or trace JSON")
     ec.add_argument(
         "--threshold",
+        "--max-regression",
         dest="threshold_compare",
         type=float,
         default=None,
