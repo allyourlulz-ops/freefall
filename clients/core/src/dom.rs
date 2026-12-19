@@ -1097,6 +1097,7 @@ mod tests {
         json!({ "nodeId": id, "role": {"type": "role", "value": role}, "name": {"type": "computedString", "value": name}, "backendDOMNodeId": backend, "childIds": children })
     }
 
+    #[allow(clippy::type_complexity)]
     fn snapshot(nodes: &[(&str, i64, &[(&str, &str)], Option<[f64; 4]>)]) -> Value {
         let mut names = Vec::new();
         let mut types = Vec::new();

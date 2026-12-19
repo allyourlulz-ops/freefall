@@ -480,12 +480,15 @@ impl Ocr for FakeOcr {
     }
 }
 
+/// One `Markers::draw` call: JPEG length, width, height and the marks.
+pub type MarkerDraw = (usize, u32, u32, Vec<(u32, [i64; 4])>);
+
 /// A fake marker painter: every mark list drawn (image bytes, width, height,
 /// marks), available on request. The JPEG is returned unchanged.
 #[derive(Default)]
 pub struct FakeMarkers {
     pub available: Rc<RefCell<bool>>,
-    pub drawn: Rc<RefCell<Vec<(usize, u32, u32, Vec<(u32, [i64; 4])>)>>>,
+    pub drawn: Rc<RefCell<Vec<MarkerDraw>>>,
 }
 
 impl FakeMarkers {
@@ -559,7 +562,7 @@ pub struct FakeHandles {
     pub ocr_calls: Rc<RefCell<Vec<(usize, u32, u32)>>>,
     pub ocr_fail: Rc<RefCell<Option<String>>>,
     pub marker_available: Rc<RefCell<bool>>,
-    pub marker_drawn: Rc<RefCell<Vec<(usize, u32, u32, Vec<(u32, [i64; 4])>)>>>,
+    pub marker_drawn: Rc<RefCell<Vec<MarkerDraw>>>,
 }
 
 /// Fake backends. `target` makes the fake capture report frames from that

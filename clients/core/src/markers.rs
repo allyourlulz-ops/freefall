@@ -63,7 +63,7 @@ pub fn draw_bgra(data: &mut [u8], width: u32, height: u32, stride: usize, marks:
                     continue;
                 }
                 let (b, g, red) = if d > r - 1.5 { (20, 20, 20) } else { (20, 20, 220) };
-                put(data, stride, w, h, px, py, b, g, red);
+                put(data, stride, w, h, (px, py), [b, g, red]);
             }
         }
         for (i, digit) in digits.iter().enumerate() {
@@ -78,7 +78,7 @@ pub fn draw_bgra(data: &mut [u8], width: u32, height: u32, stride: usize, marks:
                         for sx in 0..scale {
                             let px = gx + (col as i64) * scale + sx;
                             let py = ty + (row as i64) * scale + sy;
-                            put(data, stride, w, h, px, py, 255, 255, 255);
+                            put(data, stride, w, h, (px, py), [255, 255, 255]);
                         }
                     }
                 }
@@ -87,7 +87,8 @@ pub fn draw_bgra(data: &mut [u8], width: u32, height: u32, stride: usize, marks:
     }
 }
 
-fn put(data: &mut [u8], stride: usize, w: i64, h: i64, x: i64, y: i64, b: u8, g: u8, r: u8) {
+#[allow(clippy::too_many_arguments)]
+fn put(data: &mut [u8], stride: usize, w: i64, h: i64, (x, y): (i64, i64), [b, g, r]: [u8; 3]) {
     if x < 0 || y < 0 || x >= w || y >= h {
         return;
     }
