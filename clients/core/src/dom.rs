@@ -727,11 +727,25 @@ fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> &'a str {
         .unwrap_or("")
 }
 
+fn snapshot_string(strings: &[Value], v: Option<&Value>) -> String {
+    match v {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n
+            .as_u64()
+            .and_then(|i| strings.get(i as usize))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        _ => String::new(),
+    }
+}
+
 fn parse_snapshot(snapshot: &Value) -> Option<HashMap<i64, SnapNode>> {
     let doc = snapshot.get("documents")?.as_array()?.first()?; // the main frame only
     let nodes = doc.get("nodes")?;
     let backend = nodes.get("backendNodeId")?.as_array()?;
     let attrs = nodes.get("attributes")?.as_array()?;
+    let strings = snapshot.get("strings").and_then(Value::as_array).map(|s| s.as_slice()).unwrap_or(&[]);
     let n = backend.len().min(attrs.len()).min(MAX_SNAP_NODES);
     let mut bounds: HashMap<usize, [f64; 4]> = HashMap::new();
     if let Some(layout) = doc.get("layout") {
@@ -762,13 +776,12 @@ fn parse_snapshot(snapshot: &Value) -> Option<HashMap<i64, SnapNode>> {
         let mut list = Vec::new();
         if let Some(items) = attrs[i].as_array() {
             for pair in items.chunks(2) {
-                let (Some(k), Some(v)) = (
-                    pair.first().and_then(Value::as_str),
-                    pair.get(1).and_then(Value::as_str),
-                ) else {
+                let k = snapshot_string(strings, pair.first());
+                let v = snapshot_string(strings, pair.get(1));
+                if k.is_empty() {
                     continue;
-                };
-                list.push((k.to_ascii_lowercase(), v.to_string()));
+                }
+                list.push((k.to_ascii_lowercase(), v));
             }
         }
         out.insert(
