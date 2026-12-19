@@ -10,18 +10,17 @@ from dataclasses import replace
 import pytest
 
 from freefall import cli
-from freefall.brain.prompt import build_context, system_prompt
 from freefall.config import Config
 from freefall.decide.fake import FakeDecider
 from freefall.providers.fake import FakeProvider
 from freefall.safety.audit import ActionAudit
 from freefall.safety.observation import Observation, changed_reason
-from freefall.safety.policy import ActionPolicy
+from freefall.safety.policy import ActionPolicy, PolicyError
 from freefall.server import Hub
 from freefall.server.session import Session
 
 from brain_host import as_brain_host
-from test_elements import FIELD, SEND, W, H, payload
+from test_elements import FIELD, payload
 from test_server import frame, send, until
 from ws_test_server import socket_dir, ws_connection
 
@@ -469,14 +468,14 @@ def test_policy_validation_and_rate_limits():
     # Window slides.
     assert p.check({"click"}, apps=("FixtureApp",), now=63).action == "allow"
 
-    with pytest.raises(Exception) as bad:
+    with pytest.raises(PolicyError) as bad:
         ActionPolicy.parse({"version": 1, "default": "allow", "apps": {"FixtureApp": {"allow": ["teleport"]}}})
     assert "unknown capability" in str(bad.value)
     bad_policy = ActionPolicy.fail_closed(str(bad.value))
     assert bad_policy.check({"click"}, apps=("FixtureApp",)).action == "deny"
-    with pytest.raises(Exception):
+    with pytest.raises(PolicyError):
         ActionPolicy.parse({"version": 1, "default": "allow", "extra": True})
-    with pytest.raises(Exception):
+    with pytest.raises(PolicyError):
         ActionPolicy.parse({"version": 1, "default": "maybe"})
 
 

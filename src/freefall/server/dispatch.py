@@ -19,7 +19,6 @@ from ..platforms import resolve_platform
 from ..act.keys import normalize_key
 from ..safety.gate import MODIFIER_KEYS, SafetyGate, Verdict, _unside
 from ..safety.observation import Observation, changed_reason, digest
-from ..safety.policy import ActionPolicy
 from ..tasks.routines import Recording
 
 
