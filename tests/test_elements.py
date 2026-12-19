@@ -467,6 +467,9 @@ def test_full_screen_ocr_tables_need_the_ocr_capability_and_ocr_rows(monkeypatch
             c = (await until(ws, "computer.commands"))["cmds"][0]
             assert c["line"] == "press #1" and c["element"] == dict(table="t1", n=1)
             await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])
+            end = (await until(ws, "computer.commands"))["cmds"][0]
+            assert end["line"] == 'done "clicked"'
+            await send(ws, "computer.command.results", results=[dict(cmd_id=end["cmd_id"], at=1, ok=True)])
             await until(ws, "task.updated", state="done")
             msgs = planner.calls[0]["messages"]
             assert "OCR elements" in msgs[0].content and "[ocr]" in msgs[0].content
