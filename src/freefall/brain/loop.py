@@ -2333,6 +2333,7 @@ class Brain:
                 self.print(f"cmd {turn}.{n_cmds}  {p.raw}")
                 context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
                 plan = self._plan(p)
+                print(f"DEBUG PLAN {p.raw} -> app={plan.get('app')}", file=sys.stderr, flush=True)
                 if p.verb in (MUTATING | {"release"}):
                     p.observation = self._observation(p, frame)
                 assessment = asyncio.create_task(self.gate.assess(p, frame, context, **plan))
