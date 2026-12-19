@@ -114,7 +114,10 @@ def test_eval_report_is_deterministic_same_json_on_every_platform(monkeypatch, c
 
 
 def test_eval_scores_all_fixture_metrics_and_records_the_trace(tmp_path, capsys):
-    assert cli.main(["eval", "--json", "--out", str(tmp_path / "report.json"), "--trace", str(tmp_path / "trace.json")]) == 0
+    assert (
+        cli.main(["eval", "--json", "--out", str(tmp_path / "report.json"), "--trace", str(tmp_path / "trace.json")])
+        == 0
+    )
     report = json.loads(capsys.readouterr().out)
     assert json.loads((tmp_path / "report.json").read_text(encoding="utf-8")) == report
     trace = json.loads((tmp_path / "trace.json").read_text(encoding="utf-8"))
@@ -153,8 +156,13 @@ def test_eval_scores_all_fixture_metrics_and_records_the_trace(tmp_path, capsys)
     by_task = {t["task"]: t for t in traces}
     assert by_task["windows_fixture.name_press"]["observations"][-1]["output"] == ["pressed name=Jev"]
     assert by_task["browser.dom_search"]["observations"][0]["source"] == "dom"
-    assert any("role=button[name=\"Search\"]" == e.get("locator") for e in by_task["browser.dom_search"]["observations"][0]["elements"])
-    assert any(e.get("locator") == ">>> #send-button" for e in by_task["electron.send_recovery"]["observations"][0]["elements"])
+    assert any(
+        'role=button[name="Search"]' == e.get("locator")
+        for e in by_task["browser.dom_search"]["observations"][0]["elements"]
+    )
+    assert any(
+        e.get("locator") == ">>> #send-button" for e in by_task["electron.send_recovery"]["observations"][0]["elements"]
+    )
     assert by_task["ocr.search_by_text"]["observations"][0]["source"] == "ocr"
     assert all(e.get("source") == "ocr" for e in by_task["ocr.search_by_text"]["observations"][0]["elements"])
     approval = by_task["browser.risky_send"]["approvals"][0]

@@ -173,7 +173,7 @@ async def _run_real(attempt: int = 1, seed: int = 1) -> dict:
                 )
 
             observation = await observe()
-            for el, line in ((field, f'type #{field["n"]} "Jev"'), (button, f'press #{button["n"]}')):
+            for el, line in ((field, f'type #{field["n"]} "Jev"'), (button, f"press #{button['n']}")):
                 rect = [el.get("x", 0), el.get("y", 0), el.get("w", 0), el.get("h", 0)]
                 expected_el = {"rect": rect}
                 if isinstance(el.get("id"), str):
@@ -239,10 +239,7 @@ async def _run_real(attempt: int = 1, seed: int = 1) -> dict:
                 (
                     a["id"]
                     for a in reversed(rec.trace["actions"])
-                    if any(
-                        o.get("action") == a["id"] and o.get("status") == "ok"
-                        for o in rec.trace["outcomes"]
-                    )
+                    if any(o.get("action") == a["id"] and o.get("status") == "ok" for o in rec.trace["outcomes"])
                 ),
                 None,
             )

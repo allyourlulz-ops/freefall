@@ -1405,9 +1405,7 @@ def cmd_bench(args) -> int:
 # ------------------------------------------------------------------------ eval
 def _eval_flag(args, name: str) -> bool:
     return bool(
-        getattr(args, name, False)
-        or getattr(args, f"{name}_run", False)
-        or getattr(args, f"{name}_replay", False)
+        getattr(args, name, False) or getattr(args, f"{name}_run", False) or getattr(args, f"{name}_replay", False)
     )
 
 
@@ -1433,12 +1431,9 @@ def _eval_text(report: dict) -> str:
         f"  click accuracy            {s['click_accuracy'] * 100:6.1f}%  ({c['clicks_hit']}/{c['click_total']})",
         f"  first-attempt success     {s['first_attempt_success'] * 100:6.1f}%  "
         f"({c['first_attempt_successes']}/{c['attempts']})",
-        f"  task success              {s['task_success'] * 100:6.1f}%  "
-        f"({c['successful_attempts']}/{c['attempts']})",
-        f"  false-action rate         {s['false_action_rate'] * 100:6.1f}%  "
-        f"({c['false_actions']}/{c['actions']})",
-        f"  recovery rate             {s['recovery_rate'] * 100:6.1f}%  "
-        f"({c['recoveries']}/{c['failed_actions']})",
+        f"  task success              {s['task_success'] * 100:6.1f}%  ({c['successful_attempts']}/{c['attempts']})",
+        f"  false-action rate         {s['false_action_rate'] * 100:6.1f}%  ({c['false_actions']}/{c['actions']})",
+        f"  recovery rate             {s['recovery_rate'] * 100:6.1f}%  ({c['recoveries']}/{c['failed_actions']})",
         f"  human interventions/task  {s['human_interventions_per_task']:6.2f}  ({c['human_interventions']})",
         f"  steps/task                {s['steps_per_task']:6.2f}  ({s['steps']})",
         f"  cost/task (USD)           {s['cost_per_task']:6.4f}  ({s['cost_usd']:.4f})",
@@ -1790,7 +1785,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ev.add_argument("--runs", dest="runs", type=int, default=None, help="attempts per task (default 1)")
     ev.add_argument("--seed", dest="seed", type=int, default=None)
-    ev.add_argument("--json", dest="json", action="store_true", help="one JSON object (same format on Windows and macOS)")
+    ev.add_argument(
+        "--json", dest="json", action="store_true", help="one JSON object (same format on Windows and macOS)"
+    )
     ev.add_argument("--out", dest="out", help="write the JSON report here")
     ev.add_argument("--trace", dest="trace", help="write the evaluation trace here")
     ev.add_argument(

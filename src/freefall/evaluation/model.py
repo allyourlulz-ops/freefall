@@ -118,7 +118,9 @@ def check_requirement(requirement: dict, observation: dict | None) -> bool:
     if kind == "fixture_output":
         lines = observation.get("output")
         lines = [x for x in lines if isinstance(x, str)] if isinstance(lines, list) else []
-        joined = "\n".join(lines) if lines else (observation.get("text") if isinstance(observation.get("text"), str) else "")
+        joined = (
+            "\n".join(lines) if lines else (observation.get("text") if isinstance(observation.get("text"), str) else "")
+        )
         if isinstance(equals, str) and (equals in lines or equals == joined):
             return True
         if isinstance(contains, str) and contains and contains in joined:
@@ -326,7 +328,9 @@ def evidence_gate(trace: dict) -> dict:
         met = isinstance(req_id, str) and bool(eligible_by_req.get(req_id))
         if not met:
             unmet.append(req_id)
-        req_rows.append({"id": req_id, "met": met, "evidence": eligible_by_req.get(req_id, []) if isinstance(req_id, str) else []})
+        req_rows.append(
+            {"id": req_id, "met": met, "evidence": eligible_by_req.get(req_id, []) if isinstance(req_id, str) else []}
+        )
     unresolved = []
     for action in actions:
         action_id = action.get("id")
@@ -391,7 +395,14 @@ def recoveries(trace: dict) -> list[dict]:
                 recovered_by = later
                 break
         if recovered_by is not None:
-            outs.append({"failure": action["id"], "outcome": outcome.get("id"), "observation": fresh["id"], "action": recovered_by["id"]})
+            outs.append(
+                {
+                    "failure": action["id"],
+                    "outcome": outcome.get("id"),
+                    "observation": fresh["id"],
+                    "action": recovered_by["id"],
+                }
+            )
     return outs
 
 
