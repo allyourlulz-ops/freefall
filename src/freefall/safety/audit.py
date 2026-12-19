@@ -152,7 +152,7 @@ class ActionAudit:
         return self.record("event", event=name, **fields)
 
     def approval(self, action: str, **fields: object) -> dict:
-        return self.record("approval", event=action, **fields)
+        return self.record("approval", event=action, status=action, **fields)
 
     def action(self, cmd_id: str, **fields: object) -> dict:
         return self.record("in_flight", cmd_id=cmd_id, **fields)

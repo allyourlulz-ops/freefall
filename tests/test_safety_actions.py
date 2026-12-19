@@ -110,7 +110,8 @@ def test_injected_screen_text_cannot_trigger_an_unconfirmed_risky_action(tmp_pat
             await asyncio.sleep(0.05)
             work = asyncio.create_task(s.call("act", lines=["press #2"]))
             q = await until(ws, "confirm.request")  # no computer.commands may go out first
-            assert "untrusted" in q["summary"] and q["action_key"] and q["observation"]
+            assert q["action_key"] and q["observation"]["provenance"] == "ocr"
+            assert q["observation"]["instruction"] is True
             await send(ws, "confirm.reply", confirm_id=q["confirm_id"], approved=False,
                        action_key=q["action_key"])
             result = await work
