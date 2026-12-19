@@ -255,23 +255,6 @@ class WireGate(SafetyGate):
 
     async def finalize(self, cmd, v):
         v = self.ordered_verdict(cmd, v)
-        if v.action == "confirm" and not self.live:
-            # Dry-run reports "would ask" without a prompt, as before.
-            pass
-        brained = self.brain
-        if v.action == "confirm" and self.live and brained is not None and getattr(cmd, "observation", None):
-            # The observation still has to hold right before asking.
-            why = changed_reason(cmd.observation, brained._observation(cmd, brained.ring.newest()))
-            if why:
-                v = Verdict(
-                    "deny",
-                    f"the observation changed before asking ({why})",
-                    v.risk,
-                    v.decision_ms,
-                    v.backend,
-                    v.fast,
-                    v.required,
-                )
         if v.action == "confirm" and self.live:
             ok = False
             if self.confirm is not None:
