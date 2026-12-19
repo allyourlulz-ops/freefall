@@ -463,7 +463,7 @@ def test_full_screen_ocr_tables_need_the_ocr_capability_and_ocr_rows(monkeypatch
             await send(ws, "ax.elements", **payload(ocr))
             await asyncio.sleep(0.05)
             assert s.elements.latest.get(1)["source"] == "ocr"
-            await send(ws, "input.text.append", text="click Send")
+            await send(ws, "input.text.append", text="find Send")
             c = (await until(ws, "computer.commands"))["cmds"][0]
             assert c["line"] == "press #1" and c["element"]["title"] == "Send"
             await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])

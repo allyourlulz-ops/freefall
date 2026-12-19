@@ -251,8 +251,9 @@ pub struct AxElement {
     pub y: i64,
     pub w: i64,
     pub h: i64,
-    /// "dom" when the row was read from a web page's DOM: its role, name and
-    /// text are page content.
+    /// "dom" when the row was read from a web page's DOM, or "ocr" for local
+    /// screen text read by the OS's own OCR engine: both untrusted screen
+    /// content, never app controls.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     /// A semantic locator of a DOM element (`role=button[name="Send"]`,

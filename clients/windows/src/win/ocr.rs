@@ -15,6 +15,10 @@
 //! at each element's box, drawn by the pure core routine into the decoded
 //! pixels and encoded again; the user's screen is never touched.
 
+use std::future::IntoFuture;
+use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
+use std::time::Duration;
+
 use freefall_client_core::backend::{Markers, Ocr};
 use freefall_client_core::markers as mark;
 use freefall_client_core::privacy::OcrLine;
@@ -23,13 +27,43 @@ use windows::Graphics::Imaging::{
 };
 use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream};
-use windows_future::Async;
 
 use super::jpeg::Jpeg;
 use crate::frame::Bgra;
 
 fn err(what: &str) -> impl Fn(windows::core::Error) -> String + '_ {
     move |e| format!("ocr: {what}: {e}")
+}
+
+fn noop_waker() -> Waker {
+    unsafe fn clone(_: *const ()) -> RawWaker {
+        RawWaker::new(std::ptr::null(), &VTABLE)
+    }
+    unsafe fn wake(_: *const ()) {}
+    unsafe fn wake_by_ref(_: *const ()) {}
+    unsafe fn drop(_: *const ()) {}
+    static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, wake, wake_by_ref, drop);
+    // SAFETY: the vtable's functions are no-ops on a null data pointer.
+    unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) }
+}
+
+/// Waits for one WinRT async call on this thread (OCR and image decoding
+/// run off the UI thread), polling its status without needing an executor.
+fn wait<T, F>(op: windows::core::Result<F>, what: &str) -> Result<T, String>
+where
+    F: IntoFuture<Output = windows::core::Result<T>>,
+{
+    let fut = op.map_err(|e| format!("ocr: {what}: {e}"))?;
+    let mut fut = Box::pin(fut.into_future());
+    let waker = noop_waker();
+    let mut cx = Context::from_waker(&waker);
+    loop {
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(Ok(v)) => return Ok(v),
+            Poll::Ready(Err(e)) => return Err(format!("ocr: {what}: {e}")),
+            Poll::Pending => std::thread::sleep(Duration::from_millis(1)),
+        }
+    }
 }
 
 /// Decodes the JPEG frame into a bitmap the OCR engine and the marker
@@ -39,20 +73,16 @@ fn bitmap(jpeg: &[u8]) -> Result<SoftwareBitmap, String> {
     let writer = DataWriter::new().map_err(err("writer"))?;
     writer.WriteBytes(jpeg).map_err(err("write"))?;
     let buffer = writer.DetachBuffer().map_err(err("buffer"))?;
-    stream.WriteAsync(&buffer).map_err(err("stream write"))?.join().map_err(err("stream write"))?;
+    wait(stream.WriteAsync(&buffer), "stream write")?;
     stream.Seek(0).map_err(err("seek"))?;
-    let decoder = BitmapDecoder::CreateAsync(&stream).map_err(err("decoder"))?.join().map_err(err("decoder"))?;
-    let bitmap = decoder
-        .GetSoftwareBitmapAsync()
-        .map_err(err("bitmap"))?
-        .join()
-        .map_err(err("bitmap"))?;
+    let decoder = wait(BitmapDecoder::CreateAsync(&stream), "decoder")?;
+    let bitmap = wait(decoder.GetSoftwareBitmapAsync(), "bitmap")?;
     let format = bitmap.BitmapPixelFormat().map_err(err("format"))?;
     let alpha = bitmap.BitmapAlphaMode().map_err(err("alpha"))?;
     if format == BitmapPixelFormat::Bgra8 && alpha == BitmapAlphaMode::Premultiplied {
         return Ok(bitmap);
     }
-    SoftwareBitmap::Convert(&bitmap, BitmapPixelFormat::Bgra8, BitmapAlphaMode::Premultiplied).map_err(err("convert"))
+    SoftwareBitmap::Convert(&bitmap, BitmapPixelFormat::Bgra8).map_err(err("convert"))
 }
 
 /// The decoded pixels as packed BGRA bytes, copied out of the bitmap.
@@ -111,11 +141,7 @@ impl Ocr for WinOcr {
         if bw <= 0.0 || bh <= 0.0 {
             return Ok(Vec::new());
         }
-        let result = engine
-            .RecognizeAsync(&bitmap)
-            .map_err(err("recognize"))?
-            .join()
-            .map_err(err("recognize"))?;
+        let result = wait(engine.RecognizeAsync(&bitmap), "recognize")?;
         let lines = result.Lines().map_err(err("lines"))?;
         let sx = width as f64 / bw;
         let sy = height as f64 / bh;

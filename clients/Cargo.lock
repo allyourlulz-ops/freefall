@@ -817,7 +817,6 @@ dependencies = [
  "serde",
  "serde_json",
  "windows",
- "windows-future",
  "wry",
 ]
 
