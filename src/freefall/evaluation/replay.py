@@ -75,8 +75,8 @@ def _check_observation(recorded: dict, fresh: dict, source: str, provenance: str
     recorded_digest = recorded.get("digest")
     if isinstance(recorded_digest, str) and recorded_digest and recorded_digest != want:
         raise ReplayError(
-            f"observation {recorded.get('id')!r} has a mismatched recorded digest "
-            f"(recorded {recorded_digest}, content {want})"
+            f"observation {recorded.get('id')!r} does not match its recorded content "
+            f"(recorded digest {recorded_digest}, content {want})"
         )
     if want != got or canonical(recorded.get("elements")) != canonical(content["elements"]):
         raise ReplayError(
