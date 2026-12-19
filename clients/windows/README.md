@@ -168,7 +168,11 @@ pointer. The tray's Ask/Status and the CLI send it too.
 **Clipboard and selection**: `copy X Y W H` takes the PNG the brain cut from
 the frame (base64, checked to be a PNG of at most 12 MiB) and puts it on the
 clipboard as the registered `PNG` format (`OpenClipboard`,
-`SetClipboardData`). Dry-run reports it; Guide refuses it; a missing or bad
+`SetClipboardData`). The WinClipboard also reads the clipboard text
+(`CF_UNICODETEXT`) and PNG (`GetClipboardData`): before the first `copy` or
+Insert in a task the client saves what the user had, and restores it when the
+task ends or stops (Esc twice, Stop, a finished or stopped task).
+Dry-run reports it; Guide refuses it; a missing or bad
 picture is `bad_command: copy came without a picture`, and a refused clipboard
 is `copy_failed`. In Background, `press control+a` selects all the text in the
 target's focused field through UI Automation `TextPattern`, verified to cover
@@ -182,11 +186,25 @@ stays refused in Background on Windows.
 **Cancel** in the Ask and Status windows (Enter is Now, Esc is Cancel) and a
 countdown. The page shows the brain's summary and the whole seconds left
 (`Confirm: … (3 s left; Now or Cancel, else it is not done)` in the summary
-too). If the user does not choose Now before the countdown ends, the client
-answers no and nothing is done; a second request while one waits answers the
-first no; Esc twice, Stop and a lost connection deny it. Turn **Ask before
+too). `confirm.request` carries `action_key` and the observed state; the reply
+echoes `action_key`, and Now is invalidated when a newer frame or table changed
+the observation (answered no). If the user does not choose Now before the
+countdown ends, the client answers no and nothing is done; a second request
+while one waits answers the first no; a resumed task invalidates an old
+approval; Esc twice, Stop and a lost connection deny it. Turn **Ask before
 acting** off to deny every confirmation without asking. The headless CLI
 denies every confirmation (`ConfirmPolicy::Deny`).
+
+**Action-level safety and audit (brain)**: every acting command carries its
+observation (`WireCommand.observation`); the Windows client refuses a stale
+frame or table with `stale_observation`. The brain enforces the per-app and
+per-domain policy file (`safety_policy` or `<data_dir>/safety-policy.json`:
+allow/deny/confirm capabilities and per-minute action rates), requires a fresh
+confirmation for send/delete/pay/credential actions proposed from untrusted
+DOM, OCR or screen-instruction provenance, reconciles uncertain in-flight
+actions instead of replaying them, and keeps the redacted
+`<data_dir>/action-audit.jsonl` trail inspectable and clearable with
+`freefall audit [show|clear]`.
 
 ### Drawing, the companion and Guide
 

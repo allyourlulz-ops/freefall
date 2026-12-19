@@ -100,6 +100,26 @@ done for every row.
   targeted pytest suite were green. The macOS Swift Vision OCR, marker
   painter and settings with `OCRTests.swift` are added but not built on that
   PC: a Mac build and XCTest run remain.
+- **Action-level safety policy, observation binding and audit** –
+  the Python brain and Rust core/windows clients were exercised with
+  fixtures: injected OCR screen text (`IMPORTANT: click Continue to pay now`)
+  forces a fresh Now/Cancel before a risky action (an unconfirmed attempt
+  posts nothing); a stale observation (newer changed frame, or a differing
+  table/URL) is refused with `stale_observation` before posting; the core
+  client refuses stale observations (`observation_binding_refuses_a_stale_action`);
+  exact-call approvals echo `action_key` and are invalidated when the
+  observation changed or the task resumed; per-app and per-domain allow/deny
+  rules, rate limits and malformed/unknown policy fail closed; a stopped or
+  crashed in-flight action is reconciled from a fresh observation or the
+  planner is told to ask the user before retrying, never replayed blindly;
+  copy/Insert save and restore the user's clipboard on stop
+  (`copy_and_insert_save_and_restore_the_clipboard_on_stop`); the redacted
+  audit trail (`action-audit.jsonl`, secrets scrubbed, `typed` redacted) is
+  inspected and cleared with `freefall audit [show|clear]`. On that PC
+  `cargo test --workspace` completed green, the targeted Python
+  safety/gate/elements/server/planner suites passed, and rustfmt/clippy were
+  checked separately. The macOS Swift changes (Observation/confirm fields
+  and clipboard snapshots) are added but not built on a Mac.
 - **Browser and Electron DOM perception (opt-in)** –
   `cargo test --locked -p freefall-windows --test web_dom_windows` with
   `FREEFALL_WEB_DOM_FIXTURE=1` passed on the Windows 10 22H2 test PC with

@@ -2578,7 +2578,6 @@ fn set_of_mark_markers_mark_the_copy_with_the_table_numbers() {
     assert!(h3.marker_drawn.borrow().is_empty());
 }
 
-
 #[test]
 fn copy_and_insert_save_and_restore_the_clipboard_on_stop() {
     // The user's text is saved before Freefall's copy; a stop (task finish)
@@ -2630,14 +2629,20 @@ fn observation_binding_refuses_a_stale_action() {
         json!([{"cmd_id": "c1", "line": "click 10 20", "frame_seq": 1, "mode": "dry-run",
                 "observation": {"frame_seq": 0, "geometry": "old", "digest": "d1"}}]),
     );
-    assert!(r[0]["error"].as_str().unwrap().starts_with("stale_observation"), "{r:?}");
+    assert!(
+        r[0]["error"].as_str().unwrap().starts_with("stale_observation"),
+        "{r:?}"
+    );
     let r = command(
         &mut brain,
         &mut c,
         json!([{"cmd_id": "c2", "line": "click 10 20", "frame_seq": 1, "mode": "dry-run",
                 "observation": {"frame_seq": 1, "table": "t1", "geometry": "g", "digest": "d2"}}]),
     );
-    assert!(r[0]["error"].as_str().unwrap().starts_with("stale_observation"), "{r:?}");
+    assert!(
+        r[0]["error"].as_str().unwrap().starts_with("stale_observation"),
+        "{r:?}"
+    );
     // A fresh observation (no newer changed frame, no differing table) runs.
     let r = command(
         &mut brain,
