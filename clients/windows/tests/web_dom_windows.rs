@@ -340,6 +340,30 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
         info.rect[2].round().max(1.0) as u32,
         info.rect[3].round().max(1.0) as u32,
     ];
+    let window_frame = freefall_client_core::dom::frame_rect(info.rect, region, frame);
+    eprintln!("web dom fixture: region {region:?} frame {frame:?} window frame {window_frame:?}");
+    for port in &ports {
+        let pages = freefall_client_core::dom::page_targets(*port, Duration::from_millis(500))
+            .unwrap_or_else(|e| panic!("page targets error: {e}"));
+        eprintln!("web dom fixture: pages {pages:?}");
+        let page = freefall_client_core::dom::bound_page(&pages, &probe::title(hwnd))
+            .unwrap_or_else(|| panic!("no bound page in {pages:?}"));
+        eprintln!("web dom fixture: bound page {page:?}");
+        let mut cdp = freefall_client_core::dom::Cdp::connect(*port, &page.ws_path, Duration::from_millis(500))
+            .unwrap_or_else(|e| panic!("connect error: {e}"));
+        let r = freefall_client_core::dom::read_page(
+            &mut cdp,
+            Duration::from_millis(800),
+            region,
+            frame,
+            window_frame,
+            target,
+        );
+        match &r {
+            Ok((n, v, vp)) => eprintln!("web dom fixture: direct read {} nodes, view {v:?}, vp {vp:?}", n.len()),
+            Err(e) => panic!("direct read error: {e}"),
+        }
+    }
 
     let mut ax = win::ax::WinAx::new(false, true).unwrap();
     let deadline = Instant::now() + Duration::from_secs(35);
