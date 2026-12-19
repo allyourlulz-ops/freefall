@@ -195,10 +195,18 @@ fn nodes(nodes: &[AxNode]) -> Vec<&AxNode> {
 }
 
 fn dom_node<'a>(nodes: &[&'a AxNode], role: &str, title: &str) -> Option<&'a AxNode> {
-    nodes
-        .iter()
-        .copied()
-        .find(|n| n.source == Some("dom") && n.role == role && n.title.as_deref() == Some(title))
+    nodes.iter().copied().find(|n| {
+        n.source == Some("dom")
+            && n.backend_id.is_some()
+            && n.role == role
+            && n.title.as_deref() == Some(title)
+    })
+}
+
+fn aria_node<'a>(nodes: &[&'a AxNode], role: &str, title: &str) -> Option<&'a AxNode> {
+    nodes.iter().copied().find(|n| {
+        n.source == Some("dom") && n.role == role && n.title.as_deref() == Some(title)
+    })
 }
 
 fn has_text(nodes: &[AxNode], text: &str) -> bool {
@@ -413,7 +421,7 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
     let deadline = Instant::now() + Duration::from_secs(12);
     let uia_send = loop {
         if let Ok(tree) = uia.tree(target, region, frame)
-            && let Some(button) = dom_node(&nodes(&tree), "button", "Send report")
+            && let Some(button) = aria_node(&nodes(&tree), "button", "Send report")
         {
             break button.clone();
         }
