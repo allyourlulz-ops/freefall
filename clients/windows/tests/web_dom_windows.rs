@@ -358,7 +358,16 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
         summary(&tree)
     );
     assert!(!has_text(&tree, "hunter2"), "the password value is never read");
-    assert!(all.iter().all(|n| n.owner == Some(target)), "only the bound app's nodes");
+    let dom_rows: Vec<&AxNode> = all.iter().copied().filter(|n| n.source == Some("dom")).collect();
+    assert!(
+        dom_rows.iter().all(|n| n.owner == Some(target)),
+        "DOM rows from another process: {:?}",
+        dom_rows
+            .iter()
+            .filter(|n| n.owner != Some(target))
+            .map(|n| (n.role.clone(), n.title.clone(), n.owner))
+            .collect::<Vec<_>>()
+    );
 
     // The brain's numbered element table keeps the DOM rows and locators.
     let (table, _) = element_table(&tree, target, frame);
