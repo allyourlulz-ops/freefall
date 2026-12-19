@@ -255,6 +255,14 @@ class WireGate(SafetyGate):
 
     async def finalize(self, cmd, v):
         v = self.ordered_verdict(cmd, v)
+        s = self.s
+        await s.emit(
+            "computer.safety.finished",
+            cmd_id=s.cmd_id,
+            outcome="block" if v.action == "deny" else v.action,
+            risk=v.risk,
+            reason=v.reason,
+        )
         if v.action == "confirm" and self.live:
             ok = False
             if self.confirm is not None:
@@ -287,14 +295,6 @@ class WireGate(SafetyGate):
                 else:
                     self.held.discard(cmd.args["key"])
             self.track_line(cmd)
-        s = self.s
-        await s.emit(
-            "computer.safety.finished",
-            cmd_id=s.cmd_id,
-            outcome="block" if v.action == "deny" else v.action,
-            risk=v.risk,
-            reason=v.reason,
-        )
         return v
 
 
