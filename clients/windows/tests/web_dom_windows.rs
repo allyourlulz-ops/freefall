@@ -446,6 +446,23 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
                 mapped.as_ref().map(|(n, v)| (n.len(), *v))
             );
         }
+        let mut probe_ax = win::ax::WinAx::new(false, true).unwrap();
+        let _ = probe_ax.tree(target, region, frame);
+        let mut uia_only = win::ax::WinAx::new(false, false).unwrap();
+        if let Ok(tree) = uia_only.tree(target, region, frame) {
+            for n in nodes(&tree) {
+                if n.role == "document"
+                    || n.role == "window"
+                    || n.title.as_deref() == Some("Send report")
+                    || n.title.as_deref() == Some("Search items")
+                {
+                    eprintln!(
+                        "web dom fixture: uia role {} title {:?} rect {:?} source {:?} backend {:?}",
+                        n.role, n.title, n.rect, n.source, n.backend_id
+                    );
+                }
+            }
+        }
         let r = freefall_client_core::dom::read_page(
             &mut cdp,
             Duration::from_millis(800),
