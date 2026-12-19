@@ -222,11 +222,7 @@ def main(argv: list[str] | None = None) -> int:
             plat, _, path = spec.partition("=")
             files[plat] = Path(path).read_bytes()
         priv = base64.b64decode(Path(a.key).read_bytes())
-        print(
-            write_release(
-                Path(a.dir), a.version, files, priv, team_id=a.team_id, publisher=a.publisher
-            )
-        )
+        print(write_release(Path(a.dir), a.version, files, priv, team_id=a.team_id, publisher=a.publisher))
         return 0
     log = Path(a.log) if a.log else None
     with FakeGitHub(Path(a.dir), log=log) as fake:
