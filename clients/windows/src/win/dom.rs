@@ -57,7 +57,7 @@ unsafe fn table<T>(family: u32, pick: impl Fn(&T) -> Option<u16>, ports: &mut Ve
     }
     // SAFETY: the table starts with its row count, then rows of T.
     unsafe {
-        let count = *(buf.as_ptr() as *const u32) as usize;
+        let count = *buf.as_ptr() as usize;
         let rows = (buf.as_ptr() as *const u8).add(4) as *const T;
         if count > 4096 {
             return;

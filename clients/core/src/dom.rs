@@ -246,7 +246,7 @@ pub fn http_get(port: u16, path: &str, timeout: Duration) -> Result<Value, Strin
 }
 
 /// Whether a loopback DevTools server answers on `port`: `/json/version`
-/// names a Chromium browser (Chrome, Edge, Chromium, Electron) and its
+/// names a Chromium browser (Chrome, Edge, Chromium, Electron, Vivaldi) and its
 /// protocol version.
 pub fn devtools_version(port: u16, timeout: Duration) -> Result<Value, String> {
     let v = http_get(port, "/json/version", timeout)?;
@@ -257,7 +257,7 @@ pub fn devtools_version(port: u16, timeout: Duration) -> Result<Value, String> {
         return Err("not a Chrome DevTools endpoint".into());
     }
     let lower = browser.to_ascii_lowercase();
-    let chromium = ["chrome", "chromium", "electron", "edg", "headlesschrome"]
+    let chromium = ["chrome", "chromium", "electron", "edg", "headlesschrome", "vivaldi"]
         .iter()
         .any(|n| lower.contains(n));
     if !chromium {
