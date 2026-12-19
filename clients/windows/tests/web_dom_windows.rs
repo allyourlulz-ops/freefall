@@ -25,7 +25,7 @@ use freefall_client_core::protocol::DisplayInfo;
 use freefall_windows::win::{self, probe};
 use freefall_windows::winlist;
 
-const PAGE: &str = r#"<!doctype html>
+const PAGE: &str = r##"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -65,7 +65,7 @@ document.getElementById('search').addEventListener('input', (e) => {
 </script>
 </body>
 </html>
-"#;
+"##;
 
 fn enabled() -> bool {
     if std::env::var("FREEFALL_WEB_DOM_FIXTURE").as_deref() != Ok("1") {
