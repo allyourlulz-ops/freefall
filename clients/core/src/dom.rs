@@ -993,6 +993,7 @@ pub fn nodes_from_cdp(
 /// [`nodes_from_cdp`] with the page viewport's rectangle in the frame when
 /// the OS accessibility tree gives it (the page's own `window.screenLeft` can
 /// be the outer window, including the browser's border and side panels).
+#[allow(clippy::too_many_arguments)]
 pub fn nodes_from_cdp_in(
     ax: &Value,
     snapshot: &Value,
