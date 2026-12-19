@@ -386,7 +386,9 @@ def recoveries(trace: dict) -> list[dict]:
     """Failures that were recovered: a later ok action proposed from a fresh
     observation recorded after the failed action's observation."""
     actions = [a for a in trace.get("actions", []) or [] if isinstance(a, dict) and isinstance(a.get("id"), str)]
-    observations = [o for o in trace.get("observations", []) or [] if isinstance(o, dict) and isinstance(o.get("id"), str)]
+    observations = [
+        o for o in trace.get("observations", []) or [] if isinstance(o, dict) and isinstance(o.get("id"), str)
+    ]
     obs_index = {o["id"]: i for i, o in enumerate(observations)}
     failures: list[tuple[int, dict, dict]] = []
     for i, action in enumerate(actions):

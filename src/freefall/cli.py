@@ -1544,7 +1544,10 @@ def cmd_eval(args) -> int:
                     except RealWindowsUnavailable as exc:
                         if windows_mode == "auto":
                             use_real = False
-                            print(f"note: real Windows fixture unavailable, using the scripted one ({exc})", file=sys.stderr)
+                            print(
+                                f"note: real Windows fixture unavailable, using the scripted one ({exc})",
+                                file=sys.stderr,
+                            )
                         else:
                             print(f"error: {exc}", file=sys.stderr)
                             return 2
