@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 import pytest
 
 from freefall.brain.prompt import build_context, system_prompt
-from freefall.commands import Command, LineParser, Rejected, describe_command, parse_line
+from freefall.commands import Command, LineParser, Rejected, describe_command, element_names, parse_line
 from freefall.config import Config
 from freefall.elements import ElementStore, ElementTable, parse_table
 from freefall.providers.fake import FakeProvider
