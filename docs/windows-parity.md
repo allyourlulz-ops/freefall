@@ -127,6 +127,24 @@ done for every row.
   ran to 100% with no failures. The macOS Swift changes (Observation/
   confirm fields and clipboard snapshots) are added but not built on a
   Mac.
+- **Deterministic evaluation harness** – `freefall eval --json` runs the
+  scripted Windows fixture model, browser DOM, Electron shadow-DOM and OCR
+  screens with no model, network or live input. It scores grounding and
+  click accuracy, first-attempt and task success, false-action and recovery
+  rates, human interventions, steps and cost per task, and records
+  observations, actions, approvals, outcomes, requirements and evidence in
+  a trace; the evidence gate rejects a success claim without eligible
+  evidence or with an unresolved action. Replay re-runs the scripted
+  fixtures and checks every observation digest without a model. The
+  optional OSWorld, ScreenSpot and Windows Agent Arena adapters are not
+  imported or required by the built-in run. The optional real Windows
+  fixture path (`--windows-fixture real`) runs the Win32 fixture app
+  through the headless client in a temporary data folder; it needs an
+  interactive desktop and was not completed on that test PC. On that PC
+  `pytest tests/test_eval.py` and the related CLI/bench/replay tests passed,
+  ruff check and format --check passed, repeated scripted runs produced
+  byte-identical JSON, and replay reproduced the run's scores. See
+  `docs/evaluation.md`.
 - **Browser and Electron DOM perception (opt-in)** –
   `cargo test --locked -p freefall-windows --test web_dom_windows` with
   `FREEFALL_WEB_DOM_FIXTURE=1` passed on the Windows 10 22H2 test PC with
