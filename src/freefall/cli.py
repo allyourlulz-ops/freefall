@@ -1,4 +1,4 @@
-"""freefall run | doctor | replay | bench | serve | mcp | update"""
+"""freefall run | doctor | replay | bench | eval | serve | mcp | update"""
 
 from __future__ import annotations
 
@@ -1402,6 +1402,170 @@ def cmd_bench(args) -> int:
     return 0
 
 
+# ------------------------------------------------------------------------ eval
+def _eval_flag(args, name: str) -> bool:
+    return bool(
+        getattr(args, name, False)
+        or getattr(args, f"{name}_run", False)
+        or getattr(args, f"{name}_replay", False)
+    )
+
+
+def _eval_value(args, name: str, default=None):
+    for key in (f"{name}_run", f"{name}_replay", name):
+        value = getattr(args, key, None)
+        if value is not None:
+            return value
+    return default
+
+
+def _eval_write(path: str, data) -> None:
+    p = Path(path).expanduser()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def _eval_text(report: dict) -> str:
+    s, c = report["scores"], report["counts"]
+    lines = [
+        f"Evaluation: {report['mode']}, seed {report['seed']}, {c['tasks']} tasks, {c['attempts']} attempts",
+        f"  grounding accuracy        {s['grounding_accuracy'] * 100:6.1f}%  ({c['grounded']}/{c['grounding_total']})",
+        f"  click accuracy            {s['click_accuracy'] * 100:6.1f}%  ({c['clicks_hit']}/{c['click_total']})",
+        f"  first-attempt success     {s['first_attempt_success'] * 100:6.1f}%  "
+        f"({c['first_attempt_successes']}/{c['attempts']})",
+        f"  task success              {s['task_success'] * 100:6.1f}%  "
+        f"({c['successful_attempts']}/{c['attempts']})",
+        f"  false-action rate         {s['false_action_rate'] * 100:6.1f}%  "
+        f"({c['false_actions']}/{c['actions']})",
+        f"  recovery rate             {s['recovery_rate'] * 100:6.1f}%  "
+        f"({c['recoveries']}/{c['failed_actions']})",
+        f"  human interventions/task  {s['human_interventions_per_task']:6.2f}  ({c['human_interventions']})",
+        f"  steps/task                {s['steps_per_task']:6.2f}  ({c['steps']})",
+        f"  cost/task (USD)           {s['cost_per_task']:6.4f}  ({s['cost_usd']:.4f})",
+        f"  evidence-gated completion {c['requirements_met']}/{c['requirements']} requirements, "
+        f"{c['evidence_eligible']}/{c['evidence']} eligible evidence, "
+        f"{c['unresolved_actions']} unresolved actions",
+    ]
+    for run in report.get("runs", []):
+        if not run.get("success") or not run.get("evidence_gate", {}).get("ok", True):
+            reasons = "; ".join(run.get("evidence_gate", {}).get("reasons", []))
+            lines.append(f"  {run.get('task')}: {'ok' if run.get('success') else 'not successful'} {reasons}".rstrip())
+    return "\n".join(lines)
+
+
+def cmd_eval(args) -> int:
+    """Deterministic evaluation harness: score grounding, task success and cost."""
+    from .evaluation.adapters import AdapterUnavailable, get_adapter
+    from .evaluation.fixtures import FIXTURE_NAMES, run_scripted_task, tasks_for
+    from .evaluation.replay import ReplayError, load_traces, replay_traces
+    from .evaluation.report import build_report
+
+    command = getattr(args, "eval_cmd", None) or "run"
+    json_out = _eval_flag(args, "json")
+    out_path = _eval_value(args, "out")
+    seed_value = _eval_value(args, "seed", 1)
+    seed = 1 if seed_value is None else int(seed_value)
+    try:
+        if command == "replay":
+            path = getattr(args, "trace_path", None)
+            if not path:
+                print("error: eval replay needs a trace file", file=sys.stderr)
+                return 2
+            try:
+                data = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                print(f"error: cannot read trace {path}: {exc}", file=sys.stderr)
+                return 1
+            try:
+                traces = load_traces(data)
+                if not traces:
+                    print("error: trace contains no runs", file=sys.stderr)
+                    return 1
+                report = replay_traces(traces, seed=seed)
+            except ReplayError as exc:
+                print(f"error: replay failed: {exc}", file=sys.stderr)
+                return 1
+        else:
+            adapter_name = _eval_value(args, "adapter")
+            if adapter_name:
+                try:
+                    adapter = get_adapter(adapter_name)
+                    traces = adapter.load(_eval_value(args, "adapter_path"))
+                    if not traces:
+                        print(f"error: adapter {adapter.name} returned no traces", file=sys.stderr)
+                        return 1
+                    report = build_report(
+                        traces,
+                        mode="adapter",
+                        seed=seed,
+                        fixtures=[adapter.name],
+                        replay_info={"adapter": adapter.name, "optional": True},
+                    )
+                except AdapterUnavailable as exc:
+                    print(f"error: {exc}", file=sys.stderr)
+                    return 2
+            else:
+                fixture = _eval_value(args, "fixture", "all") or "all"
+                parts = [p.strip() for p in str(fixture).split(",") if p.strip()]
+                allowed = {"all", "windows", "windows-fixture", *FIXTURE_NAMES}
+                bad = next((p for p in parts if p not in allowed), None)
+                if bad is not None or not parts:
+                    print(
+                        f"error: unknown fixture {bad or fixture!r} ({', '.join(('all', 'windows', *FIXTURE_NAMES))})",
+                        file=sys.stderr,
+                    )
+                    return 2
+                runs = int(_eval_value(args, "runs", 1) or 1)
+                if runs < 1:
+                    print("error: --runs needs a positive number", file=sys.stderr)
+                    return 2
+                tasks = tasks_for(fixture)
+                if not tasks:
+                    print(f"error: no tasks for fixture {fixture!r}", file=sys.stderr)
+                    return 2
+                windows_mode = (_eval_value(args, "windows_fixture", "scripted") or "scripted").lower()
+                use_real = False
+                if windows_mode in ("real", "auto") and any(t.fixture == "windows_fixture" for t in tasks):
+                    from .evaluation.windows_real import real_windows_available, real_windows_traces
+
+                    if real_windows_available():
+                        use_real = True
+                    elif windows_mode == "real":
+                        print(
+                            "error: the real Windows fixture needs freefall-fixture.exe and freefall-windows.exe; "
+                            "omit --windows-fixture real or build them first",
+                            file=sys.stderr,
+                        )
+                        return 2
+                real_windows = real_windows_traces(runs=runs, seed=seed) if use_real else []
+                traces = []
+                for attempt in range(1, runs + 1):
+                    for task in tasks:
+                        if use_real and task.name == "windows_fixture.name_press":
+                            traces.append(real_windows[attempt - 1])
+                        else:
+                            traces.append(run_scripted_task(task, attempt=attempt, seed=seed))
+                selected = list(dict.fromkeys(t.fixture for t in tasks))
+                report = build_report(traces, mode="scripted", seed=seed, fixtures=selected)
+                trace_path = _eval_value(args, "trace")
+                if trace_path:
+                    _eval_write(trace_path, {"version": 1, "mode": "scripted", "runs": traces})
+    except OSError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if out_path:
+        try:
+            _eval_write(out_path, report)
+        except OSError as exc:
+            print(f"error: cannot write {out_path}: {exc}", file=sys.stderr)
+            return 1
+    if json_out:
+        print(json.dumps(report, indent=1, sort_keys=True, ensure_ascii=False))
+    else:
+        print(_eval_text(report))
+    return 0
+
+
 # ---------------------------------------------------------------------- models
 def cmd_models(args) -> int:
     """Public model list of OpenRouter or Vercel AI Gateway, no key sent."""
@@ -1613,6 +1777,62 @@ def build_parser() -> argparse.ArgumentParser:
     lb.add_argument("--out-dir", help="logs and results.json (default: a temp dir)")
     lb.add_argument("--json", help="also copy results.json here")
     b.set_defaults(func=cmd_bench)
+    ev = sub.add_parser(
+        "eval",
+        help="deterministic evaluation harness: grounding, task success, false actions, recovery, steps and cost",
+    )
+    ev.add_argument(
+        "--fixture",
+        dest="fixture",
+        default="all",
+        help="all, windows, windows-fixture, browser, electron or ocr (comma list allowed)",
+    )
+    ev.add_argument("--runs", dest="runs", type=int, default=1, help="attempts per task (default 1)")
+    ev.add_argument("--seed", dest="seed", type=int, default=1)
+    ev.add_argument("--json", dest="json", action="store_true", help="one JSON object (same format on Windows and macOS)")
+    ev.add_argument("--out", dest="out", help="write the JSON report here")
+    ev.add_argument("--trace", dest="trace", help="write the evaluation trace here")
+    ev.add_argument(
+        "--adapter",
+        dest="adapter",
+        choices=["osworld", "screenspot", "windows-agent-arena", "windows_agent_arena"],
+        help="optional external adapter (not required for the built-in fixtures)",
+    )
+    ev.add_argument("--adapter-path", dest="adapter_path", help="recorded trace file for the optional adapter")
+    ev.add_argument(
+        "--windows-fixture",
+        dest="windows_fixture",
+        choices=["scripted", "real", "auto"],
+        default="scripted",
+        help="use the deterministic scripted Windows fixture (default), the real one on Windows, or auto",
+    )
+    esub = ev.add_subparsers(dest="eval_cmd")
+    er = esub.add_parser("run", help="run the built-in deterministic fixtures (the default)")
+    er.add_argument("--fixture", dest="fixture_run", default=None)
+    er.add_argument("--runs", dest="runs_run", type=int, default=None)
+    er.add_argument("--seed", dest="seed_run", type=int, default=None)
+    er.add_argument("--json", dest="json_run", action="store_true")
+    er.add_argument("--out", dest="out_run", default=None)
+    er.add_argument("--trace", dest="trace_run", default=None)
+    er.add_argument(
+        "--adapter",
+        dest="adapter_run",
+        choices=["osworld", "screenspot", "windows-agent-arena", "windows_agent_arena"],
+        default=None,
+    )
+    er.add_argument("--adapter-path", dest="adapter_path_run", default=None)
+    er.add_argument(
+        "--windows-fixture",
+        dest="windows_fixture_run",
+        choices=["scripted", "real", "auto"],
+        default=None,
+    )
+    ep = esub.add_parser("replay", help="replay a saved trace without a model")
+    ep.add_argument("trace_path", help="trace JSON written by `freefall eval --trace`")
+    ep.add_argument("--seed", dest="seed_replay", type=int, default=None)
+    ep.add_argument("--json", dest="json_replay", action="store_true")
+    ep.add_argument("--out", dest="out_replay", default=None)
+    ev.set_defaults(func=cmd_eval)
     serve = sub.add_parser("serve", help="listen for v1 app sessions")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8765)
