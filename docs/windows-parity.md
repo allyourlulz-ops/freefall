@@ -116,10 +116,16 @@ done for every row.
   (`copy_and_insert_save_and_restore_the_clipboard_on_stop`); the redacted
   audit trail (`action-audit.jsonl`, secrets scrubbed, `typed` redacted) is
   inspected and cleared with `freefall audit [show|clear]`. On that PC
-  `cargo test --workspace` completed green, the targeted Python
-  safety/gate/elements/server/planner suites passed, and rustfmt/clippy were
-  checked separately. The macOS Swift changes (Observation/confirm fields
-  and clipboard snapshots) are added but not built on a Mac.
+  `cargo test -p freefall-protocol -p freefall-client-core -p freefall-windows`
+  (353 tests), rustfmt and clippy with warnings denied passed after the
+  last Rust change. The Python safety/gate/elements/server/planner/guide
+  suites passed, and the full pytest suite (excluding the long
+  `test_gate_backtracking` timing sweep, not completed, and the
+  pre-existing `test_no_wait_for` source check, deselected because
+  `bench_live.py` from the 0.3.0 merge still calls `asyncio.wait_for`)
+  ran to 100% with no failures. The macOS Swift changes (Observation/
+  confirm fields and clipboard snapshots) are added but not built on a
+  Mac.
 - **Browser and Electron DOM perception (opt-in)** –
   `cargo test --locked -p freefall-windows --test web_dom_windows` with
   `FREEFALL_WEB_DOM_FIXTURE=1` passed on the Windows 10 22H2 test PC with
