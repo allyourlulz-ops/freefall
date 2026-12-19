@@ -81,6 +81,20 @@ with a clear error. A trace recorded against a real fixture is marked
 `replayable: false` and is re-scored from its exact recorded observations and
 actions without touching the desktop.
 
+## Compare
+
+`freefall eval compare baseline.json candidate.json` reads two saved evaluation
+reports or trace files (no model, network or live input) and prints the
+overall, per-fixture and per-task changes in grounding accuracy, click
+accuracy, first-attempt and task success, false-action rate, recovery rate,
+human interventions, steps and cost. It lists regressed tasks, newly failing
+tasks and newly recovered tasks. A metric regression larger than
+`--threshold` (default 0) makes the command exit non-zero; `--json` prints the
+same comparison as one JSON object and `--out` writes it to a file. A higher
+grounding, click, first-attempt, task or recovery score is an improvement;
+a higher false-action rate, human intervention count, step count or cost is a
+regression.
+
 ## Optional adapters
 
 OSWorld, ScreenSpot and Windows Agent Arena adapters live behind the optional

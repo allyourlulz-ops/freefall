@@ -1405,12 +1405,15 @@ def cmd_bench(args) -> int:
 # ------------------------------------------------------------------------ eval
 def _eval_flag(args, name: str) -> bool:
     return bool(
-        getattr(args, name, False) or getattr(args, f"{name}_run", False) or getattr(args, f"{name}_replay", False)
+        getattr(args, name, False)
+        or getattr(args, f"{name}_run", False)
+        or getattr(args, f"{name}_replay", False)
+        or getattr(args, f"{name}_compare", False)
     )
 
 
 def _eval_value(args, name: str, default=None):
-    for key in (f"{name}_run", f"{name}_replay", name):
+    for key in (f"{name}_run", f"{name}_replay", f"{name}_compare", name):
         value = getattr(args, key, None)
         if value is not None:
             return value
@@ -1451,6 +1454,7 @@ def _eval_text(report: dict) -> str:
 def cmd_eval(args) -> int:
     """Deterministic evaluation harness: score grounding, task success and cost."""
     from .evaluation.adapters import AdapterUnavailable, get_adapter
+    from .evaluation.compare import compare_files, format_compare
     from .evaluation.fixtures import FIXTURE_NAMES, run_scripted_task, tasks_for
     from .evaluation.replay import ReplayError, load_traces, replay_traces
     from .evaluation.report import build_report
@@ -1461,6 +1465,35 @@ def cmd_eval(args) -> int:
     seed_value = _eval_value(args, "seed")
     seed = 1 if seed_value is None else int(seed_value)
     try:
+        if command == "compare":
+            baseline_path = getattr(args, "baseline", None)
+            candidate_path = getattr(args, "candidate", None)
+            if not baseline_path or not candidate_path:
+                print("error: eval compare needs two saved reports or traces", file=sys.stderr)
+                return 2
+            threshold_value = getattr(args, "threshold_compare", None)
+            if threshold_value is None:
+                threshold_value = getattr(args, "threshold", None)
+            threshold = 0.0 if threshold_value is None else float(threshold_value)
+            if threshold < 0:
+                print("error: --threshold needs zero or a positive number", file=sys.stderr)
+                return 2
+            try:
+                report = compare_files(baseline_path, candidate_path, threshold=threshold)
+            except (OSError, ValueError) as exc:
+                print(f"error: cannot compare {baseline_path} and {candidate_path}: {exc}", file=sys.stderr)
+                return 1
+            if out_path:
+                try:
+                    _eval_write(out_path, report)
+                except OSError as exc:
+                    print(f"error: cannot write {out_path}: {exc}", file=sys.stderr)
+                    return 1
+            if json_out:
+                print(json.dumps(report, indent=1, sort_keys=True, ensure_ascii=False))
+            else:
+                print(format_compare(report))
+            return 1 if report["threshold_crossed"] else 0
         if command == "replay":
             path = getattr(args, "trace_path", None)
             if not path:
@@ -1855,6 +1888,18 @@ def build_parser() -> argparse.ArgumentParser:
     ep.add_argument("--seed", dest="seed_replay", type=int, default=None)
     ep.add_argument("--json", dest="json_replay", action="store_true")
     ep.add_argument("--out", dest="out_replay", default=None)
+    ec = esub.add_parser("compare", help="compare two saved evaluation reports or traces and flag regressions")
+    ec.add_argument("baseline", help="baseline evaluation report or trace JSON")
+    ec.add_argument("candidate", help="candidate evaluation report or trace JSON")
+    ec.add_argument(
+        "--threshold",
+        dest="threshold_compare",
+        type=float,
+        default=None,
+        help="allowed regression magnitude before the exit status is non-zero (default 0)",
+    )
+    ec.add_argument("--json", dest="json_compare", action="store_true")
+    ec.add_argument("--out", dest="out_compare", default=None)
     ev.set_defaults(func=cmd_eval)
     serve = sub.add_parser("serve", help="listen for v1 app sessions")
     serve.add_argument("--host", default="127.0.0.1")

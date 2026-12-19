@@ -16,6 +16,7 @@ from .adapters import (
     AdapterUnavailable,
     get_adapter,
 )
+from .compare import COMPARE_METRICS, compare_files, compare_traces, format_compare, load_saved_file
 from .fixtures import FIXTURE_NAMES, FIXTURES, TASKS, FixtureTask, find_task, run_scripted, run_scripted_task, tasks_for
 from .model import (
     METRIC_KEYS,
@@ -38,6 +39,7 @@ __all__ = [
     "ADAPTERS",
     "Adapter",
     "AdapterUnavailable",
+    "COMPARE_METRICS",
     "FIXTURE_NAMES",
     "FIXTURES",
     "FixtureTask",
@@ -55,11 +57,15 @@ __all__ = [
     "aggregate_scores",
     "build_report",
     "check_requirement",
+    "compare_files",
+    "compare_traces",
     "evidence_eligible",
     "evidence_gate",
     "finalize_trace",
     "find_task",
+    "format_compare",
     "get_adapter",
+    "load_saved_file",
     "load_traces",
     "real_windows_available",
     "real_windows_traces",

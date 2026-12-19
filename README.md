@@ -209,6 +209,7 @@ freefall replay runs/                                                  # timing 
 freefall eval --json                                                  # deterministic fixture scores and trace
 freefall eval --trace eval-trace.json                                 # record the evaluation trace
 freefall eval replay eval-trace.json --json                           # replay it without a model
+freefall eval compare before.json after.json --threshold 0.05          # flag per-fixture/task regressions
 ```
 
 ### Voice that stays on your Mac
