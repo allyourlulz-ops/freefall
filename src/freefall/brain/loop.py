@@ -1784,7 +1784,7 @@ class Brain:
         if assessment is None:
             context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
             plan = self._plan(cmd)
-            if cmd.observation is None and cmd.verb in (MUTATING | {"release"}):
+            if cmd.observation is None and cmd.verb in (MUTATING | {"release", "move"}):
                 cmd.observation = self._observation(cmd, frame)
             assessment = asyncio.ensure_future(self.gate.assess(cmd, frame, context, **plan))
         mouse = cmd.verb in ("hold", "release") and cmd.args.get("key") == "mouse"
@@ -1976,8 +1976,8 @@ class Brain:
             self._stop_on_refused(cmd, f"{cmd.verb} failed: {res.error}")
         elif cmd.verb in MUTATING:
             self._uncertain_actions.discard(self._action_signature(cmd))
-            if obs is not None and obs.frame_seq is not None:
-                self._accepted_obs_frame = obs.frame_seq
+        if res.error is None and obs is not None and obs.frame_seq is not None:
+            self._accepted_obs_frame = obs.frame_seq
         self._finish_timing(timing)
 
     def _stop_on_refused(self, cmd: Command, why: str) -> None:
@@ -2353,7 +2353,7 @@ class Brain:
                 self.print(f"cmd {turn}.{n_cmds}  {p.raw}")
                 context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
                 plan = self._plan(p)
-                if p.verb in (MUTATING | {"release"}):
+                if p.verb in (MUTATING | {"release", "move"}):
                     p.observation = self._observation(p, frame)
                 assessment = asyncio.create_task(self.gate.assess(p, frame, context, **plan))
                 assessments.append(assessment)
