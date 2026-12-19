@@ -2466,7 +2466,8 @@ fn full_screen_ocr_skips_text_over_a_password_field_of_the_app_under_it() {
     assert_eq!(els[0]["title"], json!("Type here"));
     assert_eq!(els[0]["source"], json!("ocr"));
     // Only the field frames were asked for, and only for the app owning the line.
-    assert_eq!(*h.ax_reads.borrow(), vec![APP]);
+    assert_eq!(*h.ax_reads.borrow(), Vec::<TargetBinding>::new(), "whole screen reads no AX tree");
+    assert_eq!(*h.secure_reads.borrow(), vec![APP], "the app under the text was asked for its fields");
     // Full-screen OCR rows are not bound to an app.
     let r = command(
         &mut brain,
@@ -2486,6 +2487,11 @@ fn set_of_mark_markers_mark_the_copy_with_the_table_numbers() {
     let mut cfg = ClientConfig::new("freefall-test/0.1");
     cfg.mode = Mode::DryRun;
     cfg.set_of_mark = true;
+    cfg.scope = CaptureScope::Private {
+        display: 1,
+        binding: APP,
+        name: "FixtureApp".into(),
+    };
     let mut brain = Brain(brain_end);
     brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
     let mut c = Client::new(cfg, client_end, backends);
@@ -2535,9 +2541,15 @@ fn set_of_mark_markers_mark_the_copy_with_the_table_numbers() {
     // Without the setting, no markers are drawn.
     let (client_end, brain_end) = mem_pair();
     let (backends, h3) = fakes::backends(Some(APP));
+    let mut cfg3 = ClientConfig::new("freefall-test/0.1");
+    cfg3.scope = CaptureScope::Private {
+        display: 1,
+        binding: APP,
+        name: "FixtureApp".into(),
+    };
     let mut brain3 = Brain(brain_end);
     brain3.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
-    let mut c3 = Client::new(ClientConfig::new("freefall-test/0.1"), client_end, backends);
+    let mut c3 = Client::new(cfg3, client_end, backends);
     c3.start(Duration::from_secs(1)).unwrap();
     brain3.expect("session.create");
     h3.tree.borrow_mut().push(button("Search", [600, 300, 80, 30], true));

@@ -1944,7 +1944,15 @@ impl<T: Transport> Client<T> {
             .rev()
             .find(|t| t.name == r.table)
             .map(|t| (t.elements.clone(), t.target))
-            .ok_or("stale_target")?;
+            .ok_or_else(|| {
+                // No table at all: a full-screen session without OCR has no
+                // target app to act on (as before element tables).
+                if self.binding().is_none() && !(self.cfg.ocr && self.b.ocr.available()) {
+                    "no_target_app".to_string()
+                } else {
+                    "stale_target".to_string()
+                }
+            })?;
         let el = table.iter().find(|e| e.n == Some(n)).cloned().ok_or("stale_target")?;
         if el.source.as_deref() == Some("ocr") {
             return self.run_ocr_element(c, line, &el, table_target);

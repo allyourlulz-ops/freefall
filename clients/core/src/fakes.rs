@@ -92,6 +92,8 @@ pub struct FakeAccessibility {
     pub replace_fail: Rc<RefCell<Option<String>>>,
     /// The password fields `secure_fields` reports (global points).
     pub secure: Rc<RefCell<Vec<[f64; 4]>>>,
+    /// Every target `secure_fields` was asked about.
+    pub secure_reads: Rc<RefCell<Vec<TargetBinding>>>,
 }
 
 impl Accessibility for FakeAccessibility {
@@ -122,7 +124,8 @@ impl Accessibility for FakeAccessibility {
         self.replaced.borrow_mut().push(text.to_string());
         Ok(())
     }
-    fn secure_fields(&mut self, _target: TargetBinding) -> Result<Vec<[f64; 4]>, String> {
+    fn secure_fields(&mut self, target: TargetBinding) -> Result<Vec<[f64; 4]>, String> {
+        self.secure_reads.borrow_mut().push(target);
         Ok(self.secure.borrow().clone())
     }
 }
@@ -535,6 +538,7 @@ pub struct FakeHandles {
     pub replaced: Rc<RefCell<Vec<String>>>,
     pub replace_fail: Rc<RefCell<Option<String>>>,
     pub secure: Rc<RefCell<Vec<[f64; 4]>>>,
+    pub secure_reads: Rc<RefCell<Vec<TargetBinding>>>,
     pub desktop_at: Rc<RefCell<Option<TargetBinding>>>,
     pub overlay_views: Rc<RefCell<Vec<OverlayView>>>,
     pub overlay_events: Rc<RefCell<Vec<OverlayEvent>>>,
@@ -610,6 +614,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         replaced: ax.replaced.clone(),
         replace_fail: ax.replace_fail.clone(),
         secure: ax.secure.clone(),
+        secure_reads: ax.secure_reads.clone(),
         desktop_at: desktop.at.clone(),
         overlay_views: overlay.views.clone(),
         overlay_events: overlay.events.clone(),
