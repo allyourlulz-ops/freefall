@@ -1155,10 +1155,21 @@ class Brain:
     def _observation_changed(self, cmd: Command, old: Observation | None) -> str | None:
         """Why the observation `cmd` was proposed from no longer holds, or
         None. A newer changed frame, the table, URL, app, focus, geometry or
-        occlusion changed: the line must be refused and replanned fresh."""
+        occlusion changed: the line must be refused and replanned fresh.
+        Heartbeat frames (same pixels, no change gate pass) do not count."""
         if old is None:
             return None
         frame = self.ring.newest()
+        if frame is not None and old.frame_seq is not None and frame.seq > old.frame_seq:
+            latest = getattr(self.ring, "latest", None)
+            frames = latest(1 << 16) if callable(latest) else [frame]
+            if not any(
+                f.seq > old.frame_seq and getattr(f, "changed", False)
+                for f in frames
+                if getattr(f, "seq", 0) > old.frame_seq
+            ):
+                new = self._observation(cmd, frame)
+                return changed_reason(replace(old, frame_seq=new.frame_seq), new)
         new = self._observation(cmd, frame)
         return changed_reason(old, new)
 
