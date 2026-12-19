@@ -280,7 +280,8 @@ class WireGate(SafetyGate):
             if self.confirm is not None:
                 try:
                     ok = await self.confirm(cmd, v)
-                except Exception:
+                except Exception as exc:
+                    print(f"DEBUG confirm exception {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
                     ok = False
             if ok:
                 v = Verdict(
