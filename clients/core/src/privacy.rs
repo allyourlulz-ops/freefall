@@ -727,7 +727,7 @@ mod tests {
         let lines = [
             line("  Search\tnow  ", [200, 120, 80, 20]),
             line("", [0, 0, 10, 10]),
-            line("Go", [20, 10, 20, 10]), // reading order on the top line
+            line("Go", [20, 10, 20, 10]),       // reading order on the top line
             line("hunter2", [104, 56, 90, 20]), // over a secure field
             line("Offscreen", [5000, 5000, 10, 10]),
             line("Close", [300, 120, 40, 20]),
@@ -737,7 +737,14 @@ mod tests {
         assert!(!truncated);
         let names: Vec<_> = rows
             .iter()
-            .map(|e| (e.n.unwrap(), e.role.as_str(), e.title.as_deref().unwrap(), e.source.as_deref()))
+            .map(|e| {
+                (
+                    e.n.unwrap(),
+                    e.role.as_str(),
+                    e.title.as_deref().unwrap(),
+                    e.source.as_deref(),
+                )
+            })
             .collect();
         assert_eq!(
             names,

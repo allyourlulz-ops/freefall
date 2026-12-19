@@ -398,13 +398,7 @@ pub trait Markers {
     fn available(&self) -> bool {
         false
     }
-    fn draw(
-        &mut self,
-        _jpeg: &[u8],
-        _width: u32,
-        _height: u32,
-        _marks: &[(u32, [i64; 4])],
-    ) -> Result<Vec<u8>, String> {
+    fn draw(&mut self, _jpeg: &[u8], _width: u32, _height: u32, _marks: &[(u32, [i64; 4])]) -> Result<Vec<u8>, String> {
         Ok(Vec::new())
     }
 }

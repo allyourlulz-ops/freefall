@@ -22,9 +22,7 @@ use std::time::Duration;
 use freefall_client_core::backend::{Markers, Ocr};
 use freefall_client_core::markers as mark;
 use freefall_client_core::privacy::OcrLine;
-use windows::Graphics::Imaging::{
-    BitmapAlphaMode, BitmapDecoder, BitmapPixelFormat, SoftwareBitmap,
-};
+use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapDecoder, BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream};
 
@@ -156,7 +154,11 @@ impl Ocr for WinOcr {
             let words = line.Words().map_err(err("words"))?;
             let (mut x1, mut y1, mut x2, mut y2) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
             for j in 0..words.Size().map_err(err("words"))? {
-                let r = words.GetAt(j).map_err(err("word"))?.BoundingRect().map_err(err("rect"))?;
+                let r = words
+                    .GetAt(j)
+                    .map_err(err("word"))?
+                    .BoundingRect()
+                    .map_err(err("rect"))?;
                 x1 = x1.min(r.X);
                 y1 = y1.min(r.Y);
                 x2 = x2.max(r.X + r.Width);
@@ -203,13 +205,7 @@ impl Markers for WinMarkers {
         true
     }
 
-    fn draw(
-        &mut self,
-        jpeg: &[u8],
-        _width: u32,
-        _height: u32,
-        marks: &[(u32, [i64; 4])],
-    ) -> Result<Vec<u8>, String> {
+    fn draw(&mut self, jpeg: &[u8], _width: u32, _height: u32, marks: &[(u32, [i64; 4])]) -> Result<Vec<u8>, String> {
         if marks.is_empty() {
             return Ok(jpeg.to_vec());
         }
@@ -234,13 +230,13 @@ mod tests {
     /// black font through GDI. Returns the BGRA image.
     fn canvas(width: i32, height: i32, text: &str) -> Bgra {
         use windows::Win32::Foundation::COLORREF;
+        use windows::Win32::Foundation::RECT;
         use windows::Win32::Graphics::Gdi::{
             ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLIP_DEFAULT_PRECIS, CreateCompatibleDC,
             CreateDIBSection, CreateFontW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_LEFT, DT_NOPREFIX, DT_TOP, DeleteDC,
             DeleteObject, DrawTextW, FF_DONTCARE, HGDIOBJ, OUT_DEFAULT_PRECIS, PatBlt, SelectObject, SetBkMode,
             SetTextColor, TRANSPARENT, WHITENESS,
         };
-        use windows::Win32::Foundation::RECT;
         use windows::core::w;
         // SAFETY: every GDI object is created here, used on this thread and
         // deleted before returning; the pixels are copied out while selected.
@@ -337,18 +333,21 @@ mod tests {
         // Markers: the copy is marked, every badge pixel lands on the box's
         // number, and the untouched frame still decodes.
         let mut painter = WinMarkers::new().unwrap();
-        let marks: Vec<(u32, [i64; 4])> = lines
-            .iter()
-            .enumerate()
-            .map(|(i, l)| (i as u32 + 1, l.rect))
-            .collect();
+        let marks: Vec<(u32, [i64; 4])> = lines.iter().enumerate().map(|(i, l)| (i as u32 + 1, l.rect)).collect();
         let marked = painter.draw(&jpeg, img.width, img.height, &marks).unwrap();
         assert_ne!(marked, jpeg, "the copy sent to the model is marked");
         let again = pixels(&bitmap(&marked).unwrap()).unwrap();
         let side = mark::badge_size(img.width, img.height);
-        let (bx, by) = (line.rect[0] as usize + side as usize / 2, line.rect[1] as usize + side as usize / 2);
+        let (bx, by) = (
+            line.rect[0] as usize + side as usize / 2,
+            line.rect[1] as usize + side as usize / 2,
+        );
         let i = by * img.width as usize * 4 + bx * 4;
-        assert!(again.data[i + 2] > 150, "red marker over the box: {:?}", &again.data[i..i + 4]);
+        assert!(
+            again.data[i + 2] > 150,
+            "red marker over the box: {:?}",
+            &again.data[i..i + 4]
+        );
         // No marks: the JPEG is returned untouched.
         let plain = painter.draw(&jpeg, img.width, img.height, &[]).unwrap();
         assert_eq!(plain, jpeg);

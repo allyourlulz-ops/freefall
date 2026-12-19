@@ -111,7 +111,13 @@ mod tests {
         let stride = w as usize * 4;
         let mut img = vec![0u8; stride * h as usize];
         // One mark at an ordinary box, one number past 99, one box past the edge.
-        draw_bgra(&mut img, w, h, stride, &[(12, [50, 40, 80, 20]), (123, [w as i64 - 4, h as i64 - 4, 10, 10])]);
+        draw_bgra(
+            &mut img,
+            w,
+            h,
+            stride,
+            &[(12, [50, 40, 80, 20]), (123, [w as i64 - 4, h as i64 - 4, 10, 10])],
+        );
         let at = |x: usize, y: usize| {
             let i = y * stride + x * 4;
             [img[i], img[i + 1], img[i + 2], img[i + 3]]

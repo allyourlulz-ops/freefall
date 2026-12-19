@@ -2300,7 +2300,11 @@ fn full_screen_ocr_sends_untrusted_text_rows_and_clicks_their_boxes() {
     ]);
     assert!(c.capture_once().unwrap());
     let media = brain.expect("media");
-    assert_eq!(media["len"], json!(fakes::FIXTURE_JPEG.len()), "the frame is the captured JPEG");
+    assert_eq!(
+        media["len"],
+        json!(fakes::FIXTURE_JPEG.len()),
+        "the frame is the captured JPEG"
+    );
     brain.expect("media.frame.meta");
     let table = brain.expect("ax.elements");
     assert_eq!(table["table"], json!("t1"));
@@ -2334,7 +2338,10 @@ fn full_screen_ocr_sends_untrusted_text_rows_and_clicks_their_boxes() {
         r[0]["observed"]["planned"],
         json!(["mouse_move 140.5 115.5", "mouse_down left", "mouse_up left"])
     );
-    assert!(r[1]["error"].as_str().unwrap().contains("OCR text is not a field"), "{r:?}");
+    assert!(
+        r[1]["error"].as_str().unwrap().contains("OCR text is not a field"),
+        "{r:?}"
+    );
     assert!(h.posted.borrow().is_empty(), "dry-run never posts");
 
     // With OCR off nothing is recognised and `ocr` is not advertised.
@@ -2408,7 +2415,10 @@ fn private_ocr_falls_back_only_when_accessibility_is_empty_and_skips_password_fi
     let (sx, sy) = (816.0 / 1280.0, 516.0 / 800.0);
     let (want_x, want_y) = (92.0 + 340.5 * sx, 92.0 + 110.5 * sy);
     let (x, y) = first.expect("a click moved to the OCR box");
-    assert!((x - want_x).abs() < 1e-6 && (y - want_y).abs() < 1e-6, "{x},{y} vs {want_x},{want_y}");
+    assert!(
+        (x - want_x).abs() < 1e-6 && (y - want_y).abs() < 1e-6,
+        "{x},{y} vs {want_x},{want_y}"
+    );
     assert!(posted[..3].iter().all(|(m, _)| *m == Mode::Background));
     assert!(h.acted.borrow().is_empty(), "OCR text is never sent to UI Automation");
 
@@ -2466,8 +2476,16 @@ fn full_screen_ocr_skips_text_over_a_password_field_of_the_app_under_it() {
     assert_eq!(els[0]["title"], json!("Type here"));
     assert_eq!(els[0]["source"], json!("ocr"));
     // Only the field frames were asked for, and only for the app owning the line.
-    assert_eq!(*h.ax_reads.borrow(), Vec::<TargetBinding>::new(), "whole screen reads no AX tree");
-    assert_eq!(*h.secure_reads.borrow(), vec![APP], "the app under the text was asked for its fields");
+    assert_eq!(
+        *h.ax_reads.borrow(),
+        Vec::<TargetBinding>::new(),
+        "whole screen reads no AX tree"
+    );
+    assert_eq!(
+        *h.secure_reads.borrow(),
+        vec![APP],
+        "the app under the text was asked for its fields"
+    );
     // Full-screen OCR rows are not bound to an app.
     let r = command(
         &mut brain,

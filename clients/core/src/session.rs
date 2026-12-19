@@ -1008,9 +1008,10 @@ impl<T: Transport> Client<T> {
                 slot.insert(fields.iter().map(|f| mapping.frame_rect(*f)).collect());
             }
             let fields = &seen[&binding];
-            if fields.iter().any(|f| {
-                r[0] < f[0] + f[2] && f[0] < r[0] + r[2] && r[1] < f[1] + f[3] && f[1] < r[1] + r[3]
-            }) {
+            if fields
+                .iter()
+                .any(|f| r[0] < f[0] + f[2] && f[0] < r[0] + r[2] && r[1] < f[1] + f[3] && f[1] < r[1] + r[3])
+            {
                 out.extend(fields.iter().copied());
             }
         }
@@ -1230,11 +1231,7 @@ impl<T: Transport> Client<T> {
                     (None, _) if self.cfg.ocr && self.b.ocr.available() => {
                         match self.tables.back().filter(|t| t.target.is_none()) {
                             Some(table) => {
-                                let frame = self
-                                    .frames
-                                    .iter()
-                                    .find(|(s, _)| *s == table.seq)
-                                    .map(|(_, m)| m.frame);
+                                let frame = self.frames.iter().find(|(s, _)| *s == table.seq).map(|(_, m)| m.frame);
                                 (table.elements.clone(), frame, None)
                             }
                             None => (Vec::new(), None, None),

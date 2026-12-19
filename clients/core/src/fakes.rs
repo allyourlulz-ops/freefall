@@ -501,14 +501,10 @@ impl Markers for FakeMarkers {
     fn available(&self) -> bool {
         *self.available.borrow()
     }
-    fn draw(
-        &mut self,
-        jpeg: &[u8],
-        width: u32,
-        height: u32,
-        marks: &[(u32, [i64; 4])],
-    ) -> Result<Vec<u8>, String> {
-        self.drawn.borrow_mut().push((jpeg.len(), width, height, marks.to_vec()));
+    fn draw(&mut self, jpeg: &[u8], width: u32, height: u32, marks: &[(u32, [i64; 4])]) -> Result<Vec<u8>, String> {
+        self.drawn
+            .borrow_mut()
+            .push((jpeg.len(), width, height, marks.to_vec()));
         Ok(jpeg.to_vec())
     }
 }
