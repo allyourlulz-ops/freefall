@@ -1515,7 +1515,8 @@ def cmd_eval(args) -> int:
                         file=sys.stderr,
                     )
                     return 2
-                runs = int(_eval_value(args, "runs", 1) or 1)
+                runs_value = _eval_value(args, "runs")
+                runs = 1 if runs_value is None else int(runs_value)
                 if runs < 1:
                     print("error: --runs needs a positive number", file=sys.stderr)
                     return 2

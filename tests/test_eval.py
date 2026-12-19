@@ -130,7 +130,7 @@ def test_eval_scores_all_fixture_metrics_and_records_the_trace(tmp_path, capsys)
     assert report["human_interventions"] == 1 and report["human_interventions_per_task"] == 0.142857
     assert report["steps"] == 15 and report["steps_per_task"] == 2.142857
     assert report["cost_per_task"] == 0.000857 and report["cost_usd"] == 0.006
-    tasks = [t["name"] for t in tasks_for()]
+    tasks = [t.name for t in tasks_for()]
     assert tasks == [
         "windows_fixture.name_press",
         "windows_fixture.read_only",

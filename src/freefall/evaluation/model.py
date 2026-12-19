@@ -100,7 +100,7 @@ def check_requirement(requirement: dict, observation: dict | None) -> bool:
             text = value if isinstance(value, str) else ""
             if isinstance(equals, str) and text == equals:
                 return True
-            if isinstance(contains, str) and contains in text:
+            if isinstance(contains, str) and contains and contains in text:
                 return True
         return False
     if kind == "element_exists":
@@ -112,7 +112,7 @@ def check_requirement(requirement: dict, observation: dict | None) -> bool:
         joined = "\n".join(t for t in texts if t)
         if isinstance(equals, str) and any(equals == t for t in texts if t):
             return True
-        if isinstance(contains, str) and contains in joined:
+        if isinstance(contains, str) and contains and contains in joined:
             return True
         return False
     if kind == "fixture_output":
@@ -121,14 +121,14 @@ def check_requirement(requirement: dict, observation: dict | None) -> bool:
         joined = "\n".join(lines) if lines else (observation.get("text") if isinstance(observation.get("text"), str) else "")
         if isinstance(equals, str) and (equals in lines or equals == joined):
             return True
-        if isinstance(contains, str) and contains in joined:
+        if isinstance(contains, str) and contains and contains in joined:
             return True
         return False
     if kind == "url":
         url = observation.get("url") if isinstance(observation.get("url"), str) else ""
         if isinstance(equals, str) and url == equals:
             return True
-        if isinstance(contains, str) and contains in url:
+        if isinstance(contains, str) and contains and contains in url:
             return True
         return False
     return False
