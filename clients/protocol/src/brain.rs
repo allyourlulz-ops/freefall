@@ -139,6 +139,8 @@ pub struct TaskAction {
 pub struct ConfirmReply {
     pub confirm_id: String,
     pub approved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_key: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
@@ -181,6 +183,9 @@ pub struct ClientState {
     pub frames_held: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frames_held_since: Option<f64>,
+    /// The target app's current page URL when it is a web page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

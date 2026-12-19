@@ -103,6 +103,9 @@ pub struct PendingConfirm {
     pub countdown_s: f64,
     /// Session time it arrived.
     pub at: f64,
+    /// Exact action and observed state the Now/Cancel approval is bound to.
+    pub action_key: Option<String>,
+    pub observation: Option<Observation>,
 }
 
 impl PendingConfirm {
@@ -112,7 +115,7 @@ impl PendingConfirm {
 }
 
 /// What `client.state` last sent: the same state is not sent again.
-type StateKey = (Vec<String>, Option<String>, i64, i64, Option<bool>);
+type StateKey = (Vec<String>, Option<String>, i64, i64, Option<bool>, Option<String>);
 
 /// `start` with an owner token, when the brain did not prove it holds it.
 pub const NOT_OURS: &str = "brain not verified: the program at the brain's address did not prove it is the brain \
@@ -269,6 +272,14 @@ pub struct Client<T: Transport> {
     pub live_transcripts: Vec<LiveTranscript>,
     /// Local Windows diagnostics, kept separate from the session log and wire results.
     refusals: Vec<InputRefusal>,
+    /// The user's clipboard saved before Freefall's first `copy` or Insert
+    /// in this task; restored on task end or stop.
+    clipboard_saved: Option<clipboard::SavedClipboard>,
+    /// Newest frame seq whose pixels changed: observation binding refuses a
+    /// command proposed before a changed frame arrived.
+    last_changed_seq: u32,
+    /// Commands executing now (for diagnostics and reconciliation).
+    inflight: Vec<String>,
 }
 
 impl<T: Transport> Client<T> {
@@ -320,6 +331,9 @@ impl<T: Transport> Client<T> {
             live_frame_at: None,
             live_transcripts: Vec::new(),
             refusals: Vec::new(),
+            clipboard_saved: None,
+            last_changed_seq: 0,
+            inflight: Vec::new(),
         }
     }
 
@@ -863,6 +877,9 @@ impl<T: Transport> Client<T> {
         };
         self.seq += 1;
         let seq = self.seq;
+        if !changed.is_empty() {
+            self.last_changed_seq = seq;
+        }
         let size = [frame.width, frame.height];
         let target = self.binding();
         // Local screen OCR: only when the user turned it on and the OS engine
@@ -1180,6 +1197,7 @@ impl<T: Transport> Client<T> {
                         &ConfirmReply {
                             confirm_id: r.confirm_id.clone(),
                             approved,
+                            action_key: r.action_key.clone(),
                         },
                     )?;
                 } else {
@@ -1196,6 +1214,8 @@ impl<T: Transport> Client<T> {
                         summary: r.summary.clone(),
                         countdown_s,
                         at: self.now(),
+                        action_key: r.action_key.clone(),
+                        observation: r.observation.clone(),
                     });
                     self.companion.state = CompanionState::Confirm;
                     self.companion.label = r.summary.clone();
@@ -1259,6 +1279,7 @@ impl<T: Transport> Client<T> {
                 if matches!(t.state.as_str(), "done" | "stopped") {
                     self.pending = None;
                     self.insert_pending = false;
+                    self.restore_clipboard();
                     self.companion.state = if t.state == "done" {
                         CompanionState::Done
                     } else {
@@ -1270,6 +1291,10 @@ impl<T: Transport> Client<T> {
                         "Stopped".into()
                     };
                 } else if t.state == "active" {
+                    // A resumed or new task invalidates an old approval.
+                    if self.pending.is_some() {
+                        self.answer_confirm(false)?;
+                    }
                     self.companion.state = CompanionState::Working;
                     self.companion.label = if t.title.is_empty() {
                         "Working".into()
@@ -1363,8 +1388,45 @@ impl<T: Transport> Client<T> {
         self.send(ev::COMMAND_RESULTS, &CommandResults { results })
     }
 
+    fn observation_stale(&self, obs: &Observation) -> Option<&'static str> {
+        if let Some(seq) = obs.frame_seq
+            && self.last_changed_seq > seq
+        {
+            return Some("frame");
+        }
+        if let Some(table) = &obs.table {
+            let current = self.tables.back().map(|t| t.name.as_str());
+            if current != Some(table.as_str()) {
+                return Some("table");
+            }
+        }
+        None
+    }
+
+    fn save_clipboard(&mut self) {
+        if self.clipboard_saved.is_none() {
+            self.clipboard_saved = clipboard::save(self.b.clipboard.as_mut());
+        }
+    }
+
+    fn restore_clipboard(&mut self) {
+        let Some(saved) = self.clipboard_saved.take() else {
+            return;
+        };
+        if let Err(e) = clipboard::restore(self.b.clipboard.as_mut(), saved) {
+            self.log.push(format!("clipboard restore failed: {e}"));
+        }
+    }
+
+    /// Commands executing now (diagnostics and reconciliation).
+    pub fn inflight(&self) -> &[String] {
+        &self.inflight
+    }
+
     fn execute(&mut self, c: &WireCommand) -> CommandResult {
+        self.inflight.push(c.cmd_id.clone());
         let outcome = self.run(c);
+        self.inflight.retain(|id| id != &c.cmd_id);
         let at = self.now();
         match outcome {
             Ok(observed) => CommandResult {
@@ -1389,12 +1451,20 @@ impl<T: Transport> Client<T> {
             return Err("bad_command: stopped by the user".into());
         }
         let line = lines::parse(&c.line).map_err(|e| format!("bad_command: {e}"))?;
+        if let Some(obs) = &c.observation
+            && let Some(why) = self.observation_stale(obs)
+        {
+            return Err(format!(
+                "stale_observation: the {why} changed since this action was proposed"
+            ));
+        }
         // An Insert's `type` line, checked before any backend is picked.
         if self.insert_pending && matches!(line, Line::Type { .. }) {
             self.insert_pending = false;
             if let Some(refusal) = self.insert_refusal() {
                 return Err(refusal);
             }
+            self.save_clipboard();
         }
         // Drawings and Guide's pointer only land on the overlay: they never
         // post input, in every mode (Guide included).
@@ -1497,9 +1567,12 @@ impl<T: Transport> Client<T> {
 
     /// Let go of every key and button the agent holds (drive mode), as a stop
     /// does: a held mouse button goes back to where it went down first.
+    /// Also restores the user's clipboard if a copy or Insert replaced it.
     /// Returns the names released; a failure is logged, never fatal.
     pub fn release_input(&mut self) -> Vec<String> {
-        self.release(true)
+        let released = self.release(true);
+        self.restore_clipboard();
+        released
     }
 
     fn release(&mut self, back: bool) -> Vec<String> {
@@ -1577,6 +1650,7 @@ impl<T: Transport> Client<T> {
         if self.cfg.mode == Mode::DryRun {
             return Ok(json!({ "via": "dry-run", "copied": "picture" }));
         }
+        self.save_clipboard();
         if let Err(e) = self.b.clipboard.write_png(&png) {
             self.log.push(format!("copy failed: {e}"));
             return Err("copy_failed".into());
@@ -2147,11 +2221,18 @@ impl<T: Transport> Client<T> {
         frontmost: Option<TargetBinding>,
     ) -> Result<(), String> {
         let front = privacy::frontmost_for_wire(frontmost, &self.cfg.scope, &|b| self.b.desktop.app_name(b));
+        let url = self
+            .cfg
+            .scope
+            .binding()
+            .or(frontmost)
+            .and_then(|b| self.b.ax.page_url(b));
         let state = ClientState {
             held,
             frontmost_app: front,
             pointer,
             drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
+            url,
         };
         self.send(ev::CLIENT_STATE, &state)
     }
@@ -2168,17 +2249,31 @@ impl<T: Transport> Client<T> {
     }
 
     /// Answer the pending confirmation: `Now` approves it, `Cancel` denies it.
-    /// Returns whether one was waiting; the reply goes to the brain either way.
+    /// The approval is bound to the exact action and observed state: when a
+    /// newer changed frame or table no longer matches, it is invalidated
+    /// (answered no) and the echoed action key is returned. Returns whether
+    /// one was waiting; the reply goes to the brain either way.
     pub fn answer_confirm(&mut self, approved: bool) -> Result<bool, String> {
         let Some(p) = self.pending.take() else {
             return Ok(false);
         };
+        let mut approved = approved;
+        if approved
+            && let Some(obs) = &p.observation
+            && let Some(why) = self.observation_stale(obs)
+        {
+            approved = false;
+            self.log.push(format!(
+                "confirm invalidated: the {why} changed since the action was proposed"
+            ));
+        }
         self.log.push(format!("confirm {:?}: {}", approved, p.summary));
         self.send(
             ev::CONFIRM_REPLY,
             &ConfirmReply {
                 confirm_id: p.confirm_id,
                 approved,
+                action_key: p.action_key,
             },
         )?;
         Ok(true)
@@ -2211,12 +2306,19 @@ impl<T: Transport> Client<T> {
             self.b.desktop.app_name(b)
         });
         let consent = (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent);
+        let url = self
+            .cfg
+            .scope
+            .binding()
+            .or_else(|| self.b.desktop.frontmost())
+            .and_then(|b| self.b.ax.page_url(b));
         let key: StateKey = (
             held.clone(),
             front.clone(),
             (pointer[0] / 50.0).round() as i64,
             (pointer[1] / 50.0).round() as i64,
             consent,
+            url.clone(),
         );
         if self.last_state.as_ref() == Some(&key) {
             return Ok(false);
@@ -2230,6 +2332,7 @@ impl<T: Transport> Client<T> {
                 y: pointer[1].round(),
             },
             drive_consent: consent,
+            url,
         };
         self.send(ev::CLIENT_STATE, &state)?;
         Ok(true)

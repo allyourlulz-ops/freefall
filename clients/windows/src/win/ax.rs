@@ -724,4 +724,12 @@ impl Accessibility for WinAx {
         }
         Ok(out)
     }
+
+    fn page_url(&self, target: TargetBinding) -> Option<String> {
+        self.dom
+            .as_ref()
+            .filter(|d| d.target == target)
+            .map(|d| d.page_url.clone())
+            .filter(|u| !u.trim().is_empty())
+    }
 }

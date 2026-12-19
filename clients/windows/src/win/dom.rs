@@ -122,6 +122,8 @@ pub struct WebDom {
     pub port: u16,
     pub page_id: String,
     pub page_title: String,
+    /// The page's current URL (observation binding and per-domain policy).
+    pub page_url: String,
     /// The bound top-level window (the page's active tab's window).
     pub hwnd: isize,
     conn: Cdp,
@@ -190,6 +192,7 @@ impl WebDom {
                     port,
                     page_id: page.id.clone(),
                     page_title: page.title.clone(),
+                    page_url: page.url.clone(),
                     hwnd: *hwnd,
                     conn,
                     rows: Vec::new(),

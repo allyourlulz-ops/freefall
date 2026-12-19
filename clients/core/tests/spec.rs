@@ -150,6 +150,7 @@ fn client_payloads_fit_the_spec() {
         &ConfirmReply {
             confirm_id: "c".into(),
             approved: false,
+            action_key: None,
         },
     );
     keys_fit(
@@ -286,6 +287,7 @@ fn client_payloads_fit_the_spec() {
             frontmost_app: None,
             pointer: Point { x: 1.0, y: 2.0 },
             drive_consent: Some(false),
+            url: None,
         },
     );
     let me = TargetBinding { pid: 1, start_time: 2 };

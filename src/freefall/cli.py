@@ -973,6 +973,10 @@ async def _run_async(args, cfg: Config) -> int:
     )
     capturer.start()
 
+    from .safety.audit import ActionAudit
+    from .server.session import load_policy
+
+    audit = ActionAudit.for_data_dir(cfg.data_dir)
     gate = SafetyGate(
         decider,
         threshold=cfg.risk_threshold,
@@ -982,6 +986,8 @@ async def _run_async(args, cfg: Config) -> int:
         live=live,
         confirmations=cfg.confirmations and not getattr(args, "no_confirm", False),
         fast_path=cfg.risk_fast_path,
+        policy=load_policy(cfg),
+        audit=audit,
     )
     tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
     from .act.ax import element_chain
@@ -997,6 +1003,8 @@ async def _run_async(args, cfg: Config) -> int:
         telemetry=tele,
         tasks=tasks,
         killswitch=killswitch,
+        audit=audit,
+        session_id=getattr(tele, "session_id", None),
         printer=out,
         cursor=cursor_position,
         ax_chain=None if sys.platform == "win32" else element_chain,
@@ -1653,6 +1661,14 @@ def build_parser() -> argparse.ArgumentParser:
     nr.add_argument("app")
     nsub.add_parser("clear", help="forget all notes for all apps")
     notes.set_defaults(func=cmd_notes)
+    audit = sub.add_parser("audit", help="inspect or clear the redacted local action audit trail")
+    audit.add_argument("--config", help="TOML config path")
+    audit.add_argument("--json", action="store_true", help="one JSON object (Freefall.app reads it)")
+    audit.add_argument("--limit", type=int, default=100, help="show at most this many recent entries")
+    asub = audit.add_subparsers(dest="audit_cmd")
+    asub.add_parser("show", help="show recent entries (the default)")
+    asub.add_parser("clear", help="delete every audit entry")
+    audit.set_defaults(func=cmd_audit)
     st = sub.add_parser("setup", help="models, deciders, keys and sharing: what the setup pages show")
     st.add_argument(
         "--provider",
@@ -1682,6 +1698,53 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--json", action="store_true", help="one JSON object (Freefall on Windows reads it)")
     st.set_defaults(func=cmd_setup)
     return p
+
+
+def cmd_audit(args) -> int:
+    """Inspect or clear the redacted local action audit trail."""
+    from .safety.audit import ActionAudit
+
+    try:
+        cfg = _config_from_args(args)
+    except ConfigError as exc:
+        if getattr(args, "json", False):
+            print(json.dumps({"ok": False, "error": str(exc), "entries": [], "path": None}))
+            return 2
+        raise
+    audit = ActionAudit.for_data_dir(cfg.data_dir)
+    command = getattr(args, "audit_cmd", None) or "show"
+    if command == "clear":
+        cleared = audit.clear()
+        if getattr(args, "json", False):
+            print(json.dumps({"ok": True, "cleared": cleared, "entries": [], "path": str(audit.path) if audit.path else None}))
+        else:
+            print(f"cleared {cleared} audit entries")
+        return 0
+    entries = audit.entries(getattr(args, "limit", 100))
+    if getattr(args, "json", False):
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "entries": entries,
+                    "path": str(audit.path) if audit.path else None,
+                    "persistent": audit.persistent,
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+    if not entries:
+        print("no action audit entries yet")
+        return 0
+    for e in entries:
+        kind = e.get("kind", "")
+        name = e.get("event") or e.get("status") or e.get("action") or ""
+        line = e.get("line") or e.get("summary") or e.get("task") or ""
+        print(f"{kind} {name} {e.get('cmd_id', '')} {line}".strip())
+    if audit.path is not None:
+        print(f"({len(entries)} entries; stored in {audit.path})")
+    return 0
 
 
 def _running_apps() -> list[tuple[str, str]]:

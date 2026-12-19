@@ -6,11 +6,11 @@
 use std::time::Duration;
 
 use freefall_client_core::backend::Clipboard;
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{HANDLE, HGLOBAL};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
-use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::core::w;
 
 /// CF_UNICODETEXT (winuser.h / winbase.h).
@@ -57,16 +57,89 @@ fn put(format: u32, bytes: &[u8]) -> Result<(), String> {
     }
 }
 
-fn write_png(png: &[u8]) -> Result<(), String> {
-    if png.is_empty() {
-        return Err("clipboard: no picture".into());
-    }
+fn png_format() -> Result<u32, String> {
     // SAFETY: a constant format name.
     let format = unsafe { RegisterClipboardFormatW(w!("PNG")) };
     if format == 0 {
         return Err("clipboard: no PNG format".into());
     }
-    put(format, png)
+    Ok(format)
+}
+
+fn write_png(png: &[u8]) -> Result<(), String> {
+    if png.is_empty() {
+        return Err("clipboard: no picture".into());
+    }
+    put(png_format()?, png)
+}
+
+/// Bytes of the clipboard's `format`, or None when it holds no such format.
+fn get(format: u32) -> Result<Option<Vec<u8>>, String> {
+    let mut opened = false;
+    for _ in 0..10 {
+        // SAFETY: OpenClipboard on no window; CloseClipboard is paired below.
+        if unsafe { OpenClipboard(None) }.is_ok() {
+            opened = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if !opened {
+        return Err("clipboard: could not open the clipboard".into());
+    }
+    // SAFETY: the clipboard is closed on every path; the returned copy is
+    // made before the handle is released.
+    unsafe {
+        let r = (|| -> Result<Option<Vec<u8>>, String> {
+            let h = match GetClipboardData(format) {
+                Ok(h) if !h.0.is_null() => h,
+                _ => return Ok(None),
+            };
+            let hg = HGLOBAL(h.0);
+            let size = GlobalSize(hg);
+            if size == 0 {
+                return Ok(None);
+            }
+            let p = GlobalLock(hg);
+            if p.is_null() {
+                return Ok(None);
+            }
+            let bytes = std::slice::from_raw_parts(p as *const u8, size).to_vec();
+            let _ = GlobalUnlock(hg);
+            Ok(Some(bytes))
+        })();
+        let _ = CloseClipboard();
+        r
+    }
+}
+
+fn read_text() -> Result<Option<String>, String> {
+    let Some(bytes) = get(CF_UNICODETEXT)? else {
+        return Ok(None);
+    };
+    if bytes.len() < 2 {
+        return Ok(None);
+    }
+    let wide: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .take_while(|u| *u != 0)
+        .collect();
+    if wide.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(String::from_utf16_lossy(&wide)))
+}
+
+fn read_png() -> Result<Option<Vec<u8>>, String> {
+    let format = match png_format() {
+        Ok(f) => f,
+        Err(_) => return Ok(None),
+    };
+    let Some(bytes) = get(format)? else {
+        return Ok(None);
+    };
+    Ok((!bytes.is_empty()).then_some(bytes))
 }
 
 fn write_text(text: &str) -> Result<(), String> {
@@ -93,5 +166,11 @@ impl Clipboard for WinClipboard {
     }
     fn write_text(&mut self, text: &str) -> Result<(), String> {
         write_text(text)
+    }
+    fn read_text(&mut self) -> Result<Option<String>, String> {
+        read_text()
+    }
+    fn read_png(&mut self) -> Result<Option<Vec<u8>>, String> {
+        read_png()
     }
 }

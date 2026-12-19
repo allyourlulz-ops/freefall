@@ -318,7 +318,8 @@ public final class ClientSession {
         overlay?.model.onStop = { [weak self] in self?.userStop() }
         overlay?.model.onLog = { [weak self] line in self?.events.log(line) }
         overlay?.model.onConfirm = { [weak self] id, ok in
-            self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: ok))
+            let key = self?.confirmKeys.removeValue(forKey: id)
+            self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: ok, actionKey: key))
         }
         overlay?.drawing.store.onEvent = { [weak self] e in
             guard let self, !self.stopped else { return }
@@ -736,10 +737,34 @@ public final class ClientSession {
         events.frame(f)
     }
 
+    // MARK: - Clipboard save and restore
+
+    func saveClipboard() {
+        guard savedClipboard == nil else { return }
+        let pb = NSPasteboard.general
+        var saved: [NSPasteboard.PasteboardType: Data] = [:]
+        for type in pb.types ?? [] {
+            if let d = pb.data(forType: type) { saved[type] = d }
+        }
+        if !saved.isEmpty { savedClipboard = saved }
+    }
+
+    func restoreClipboard() {
+        guard let saved = savedClipboard else { return }
+        savedClipboard = nil
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        for (type, data) in saved { pb.setData(data, forType: type) }
+    }
+
     // MARK: element tables (ax.elements)
 
     var tables = ElementTableStore<AXNode>()
     var lastTable: (id: String, entries: [ElementEntry<AXNode>], size: [Int])?
+    /// The user's clipboard before Freefall's first copy or Insert in a task.
+    var savedClipboard: [NSPasteboard.PasteboardType: Data]?
+    /// Exact action keys of confirmations waiting for Now/Cancel.
+    var confirmKeys: [String: String] = [:]
     var readingElements = false
     var pendingElements: (seq: UInt32, mapping: Mapping)?
     /// The newest frame's JPEG, kept only for local OCR (never sent anywhere
@@ -1040,6 +1065,10 @@ public final class ClientSession {
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
+                if t.state == "done" || t.state == "stopped" {
+                    confirmKeys.removeAll()
+                    restoreClipboard()
+                }
                 events.task(t)
             }
         case EventType.axQuery:
@@ -1112,13 +1141,15 @@ public final class ClientSession {
     }
 
     func confirm(_ r: ConfirmRequest) {
+        if let key = r.action_key { confirmKeys[r.confirm_id] = key }
         if let o = overlay {
             o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
                                    countdown: Self.confirmWait(requested: r.countdown_s, limit: confirmCountdown))
         } else {
+            let key = confirmKeys.removeValue(forKey: r.confirm_id)
             let ok = config.autoConfirm ?? false
             events.log("confirmation \(ok ? "approved" : "denied") by --confirm policy")
-            send(EventType.confirmReply, ConfirmReply(confirmID: r.confirm_id, approved: ok))
+            send(EventType.confirmReply, ConfirmReply(confirmID: r.confirm_id, approved: ok, actionKey: key))
         }
     }
 
@@ -1304,6 +1335,14 @@ public final class ClientSession {
         let cmd = queue.removeFirst()
         inFlight = cmd
         busy = true
+        if let obs = cmd.observation {
+            let staleFrame = obs.frame_seq.map { bound in (latestFrame?.seq ?? bound) > bound } ?? false
+            let staleTable = obs.table.map { bound in lastTable?.id != bound } ?? false
+            if staleFrame || staleTable {
+                finish(cmd, ExecOutcome(ok: false, error: "stale_observation", via: "none"))
+                return
+            }
+        }
         // An Insert's `type` line, checked before any backend is picked.
         if insertPending, case .type? = CommandParser.parse(cmd.line)?.command {
             insertPending = false
@@ -1312,6 +1351,7 @@ public final class ClientSession {
                 finish(cmd, ExecOutcome(ok: false, error: refusal, via: "none"))
                 return
             }
+            saveClipboard()
         }
         guard let backend = backend(for: cmd) else {
             finish(cmd, ExecOutcome(ok: false, error: "mode_unavailable", via: "none"))
@@ -1333,6 +1373,7 @@ public final class ClientSession {
         if case .copyRegion = command {
             // No screen point to act on, so no stale check: the picture is the
             // frame region the model chose, cut by the brain.
+            saveClipboard()
             finish(cmd, backend.copyPicture(cmd.image.flatMap { Data(base64Encoded: $0.png) }))
             return
         }
@@ -1488,6 +1529,8 @@ public final class ClientSession {
         let ids = ([inFlight] + queue.map { Optional($0) }).compactMap { $0?.cmd_id }
         queue.removeAll()
         insertPending = false
+        confirmKeys.removeAll()
+        restoreClipboard()
         if scope == .escape {
             voice.flush()
             escapePressed()

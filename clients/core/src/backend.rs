@@ -94,6 +94,10 @@ pub trait Accessibility {
     fn secure_fields(&mut self, _target: TargetBinding) -> Result<Vec<[f64; 4]>, String> {
         Ok(Vec::new())
     }
+    /// The bound page's current URL when the app exposes one (web DOM).
+    fn page_url(&self, _target: TargetBinding) -> Option<String> {
+        None
+    }
 }
 
 pub trait Input {
@@ -269,6 +273,14 @@ pub trait Clipboard {
     fn write_png(&mut self, png: &[u8]) -> Result<(), String>;
     /// Put plain text on the clipboard, replacing what was there.
     fn write_text(&mut self, text: &str) -> Result<(), String>;
+    /// The clipboard's current plain text, when it can be read.
+    fn read_text(&mut self) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    /// The clipboard's current picture bytes, when it can be read.
+    fn read_png(&mut self) -> Result<Option<Vec<u8>>, String> {
+        Ok(None)
+    }
 }
 
 /// A client without a desktop (the Linux preview): no app or folder opens and

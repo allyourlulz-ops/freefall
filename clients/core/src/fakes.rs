@@ -265,12 +265,16 @@ impl Desktop for FakeDesktop {
     }
 }
 
-/// A fake clipboard: what was written, and a switch to refuse writes.
+/// A fake clipboard: what was written, a switch to refuse writes, and its
+/// current contents (for save/restore around copy and Insert).
 #[derive(Default)]
 pub struct FakeClipboard {
     pub written: Rc<RefCell<Vec<Vec<u8>>>>,
     pub texts: Rc<RefCell<Vec<String>>>,
     pub fail: Rc<RefCell<bool>>,
+    /// What the clipboard holds now: text or picture.
+    pub current_text: Rc<RefCell<Option<String>>>,
+    pub current_png: Rc<RefCell<Option<Vec<u8>>>>,
 }
 
 impl Clipboard for FakeClipboard {
@@ -279,6 +283,8 @@ impl Clipboard for FakeClipboard {
             return Err("clipboard: refused".into());
         }
         self.written.borrow_mut().push(png.to_vec());
+        *self.current_png.borrow_mut() = Some(png.to_vec());
+        *self.current_text.borrow_mut() = None;
         Ok(())
     }
     fn write_text(&mut self, text: &str) -> Result<(), String> {
@@ -286,7 +292,21 @@ impl Clipboard for FakeClipboard {
             return Err("clipboard: refused".into());
         }
         self.texts.borrow_mut().push(text.to_string());
+        *self.current_text.borrow_mut() = Some(text.to_string());
+        *self.current_png.borrow_mut() = None;
         Ok(())
+    }
+    fn read_text(&mut self) -> Result<Option<String>, String> {
+        if *self.fail.borrow() {
+            return Err("clipboard: refused".into());
+        }
+        Ok(self.current_text.borrow().clone())
+    }
+    fn read_png(&mut self) -> Result<Option<Vec<u8>>, String> {
+        if *self.fail.borrow() {
+            return Err("clipboard: refused".into());
+        }
+        Ok(self.current_png.borrow().clone())
     }
 }
 
@@ -533,6 +553,8 @@ pub struct FakeHandles {
     pub clipboard: Rc<RefCell<Vec<Vec<u8>>>>,
     pub clipboard_texts: Rc<RefCell<Vec<String>>>,
     pub clipboard_fail: Rc<RefCell<bool>>,
+    pub clipboard_text: Rc<RefCell<Option<String>>>,
+    pub clipboard_png: Rc<RefCell<Option<Vec<u8>>>>,
     pub select_all: Rc<RefCell<bool>>,
     pub replaced: Rc<RefCell<Vec<String>>>,
     pub replace_fail: Rc<RefCell<Option<String>>>,
@@ -609,6 +631,8 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         clipboard: clipboard.written.clone(),
         clipboard_texts: clipboard.texts.clone(),
         clipboard_fail: clipboard.fail.clone(),
+        clipboard_text: clipboard.current_text.clone(),
+        clipboard_png: clipboard.current_png.clone(),
         select_all: ax.select_all.clone(),
         replaced: ax.replaced.clone(),
         replace_fail: ax.replace_fail.clone(),

@@ -269,6 +269,9 @@ pub struct InputNack {
 pub struct ConfirmReply {
     pub confirm_id: String,
     pub approved: bool,
+    /// Echoes the exact action key the approval was for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_key: Option<String>,
 }
 
 /// Type an answer into the focused field: one `type` line through the
@@ -315,8 +318,11 @@ pub struct ClientState {
     /// The target's name when it is frontmost, else null: never another app's name.
     pub frontmost_app: Option<String>,
     pub pointer: Point,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drive_consent: Option<bool>,
+    /// The target app's current page URL (observation binding and per-domain safety policy).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -437,6 +443,29 @@ pub struct CommandImage {
     pub height: Option<i64>,
 }
 
+/// The observation state an action was proposed from (protocol Observation).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct Observation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_seq: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geometry: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occlusion: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct WireCommand {
     pub cmd_id: String,
@@ -458,6 +487,10 @@ pub struct WireCommand {
     /// `copy X Y W H`: the region of `frame_seq`, cut by the brain.
     #[serde(default)]
     pub image: Option<CommandImage>,
+    /// The observation this line was proposed from; refused as
+    /// `stale_observation` when a newer changed frame or table no longer matches it.
+    #[serde(default)]
+    pub observation: Option<Observation>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -474,6 +507,12 @@ pub struct ConfirmRequest {
     pub cmd_id: Option<String>,
     pub summary: String,
     pub countdown_s: f64,
+    /// Binds Now/Cancel to this exact action, arguments and observed state.
+    #[serde(default)]
+    pub action_key: Option<String>,
+    /// The observed state the action was proposed from.
+    #[serde(default)]
+    pub observation: Option<Observation>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

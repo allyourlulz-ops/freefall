@@ -2,7 +2,39 @@
 //! the frame, decoded and checked before the client puts it on the clipboard.
 //! Pure: the OS clipboard is behind `backend::Clipboard`.
 
+use crate::backend::Clipboard;
 use crate::protocol::CommandImage;
+
+/// The user's clipboard before Freefall's `copy` or Insert touched it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SavedClipboard {
+    Text(String),
+    Png(Vec<u8>),
+}
+
+/// Save the clipboard when it holds text or an image; None when it is empty
+/// or unreadable (then nothing is restored over whatever the user copies next).
+pub fn save(clip: &mut dyn Clipboard) -> Option<SavedClipboard> {
+    if let Ok(Some(text)) = clip.read_text()
+        && !text.is_empty()
+    {
+        return Some(SavedClipboard::Text(text));
+    }
+    if let Ok(Some(png)) = clip.read_png()
+        && !png.is_empty()
+    {
+        return Some(SavedClipboard::Png(png));
+    }
+    None
+}
+
+/// Restore a saved clipboard.
+pub fn restore(clip: &mut dyn Clipboard, saved: SavedClipboard) -> Result<(), String> {
+    match saved {
+        SavedClipboard::Text(text) => clip.write_text(&text),
+        SavedClipboard::Png(png) => clip.write_png(&png),
+    }
+}
 
 /// Largest picture accepted for the clipboard: a full 1280 px frame as PNG is
 /// well under this.

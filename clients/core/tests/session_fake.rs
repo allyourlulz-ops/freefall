@@ -2577,3 +2577,112 @@ fn set_of_mark_markers_mark_the_copy_with_the_table_numbers() {
     brain3.expect("ax.elements");
     assert!(h3.marker_drawn.borrow().is_empty());
 }
+
+
+#[test]
+fn copy_and_insert_save_and_restore_the_clipboard_on_stop() {
+    // The user's text is saved before Freefall's copy; a stop (task finish)
+    // restores it (never leaves the model's picture on the user's clipboard).
+    let (mut c, mut brain, h) = session(Mode::Background, false);
+    *h.clipboard_text.borrow_mut() = Some("user clipboard".into());
+    let png = "iVBORw0KGgo=".to_string();
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "c1", "line": "copy 10 20 30 40", "frame_seq": 1, "mode": "background",
+                "image": {"png": png}}]),
+    );
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    assert!(h.clipboard_text.borrow().is_none(), "the picture replaced it");
+    c.finish_task("t1").unwrap();
+    assert_eq!(brain.expect("task.finish"), json!({"task_id": "t1"}));
+    assert_eq!(*h.clipboard_text.borrow(), Some("user clipboard".to_string()));
+    assert!(h.texts.borrow().iter().any(|t| t == "user clipboard"));
+    // Insert snapshots too: a later change while the type line runs is
+    // restored on stop.
+    *h.clipboard_text.borrow_mut() = Some("original".into());
+    assert!(c.insert_answer("Hello").unwrap());
+    assert_eq!(brain.expect("answer.insert"), json!({"text": "Hello"}));
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "c2", "line": "type \"Hello\"", "frame_seq": 1, "mode": "background"}]),
+    );
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    *h.clipboard_text.borrow_mut() = Some("changed meanwhile".into());
+    c.finish_task("t1").unwrap();
+    assert_eq!(*h.clipboard_text.borrow(), Some("original".to_string()));
+}
+
+#[test]
+fn observation_binding_refuses_a_stale_action() {
+    let (mut c, mut brain, h) = session(Mode::Background, false);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "c1", "line": "click 10 20", "frame_seq": 1, "mode": "background",
+                "observation": {"frame_seq": 0, "geometry": "old", "digest": "d1"}}]),
+    );
+    assert!(r[0]["error"].as_str().unwrap().starts_with("stale_observation"), "{r:?}");
+    assert!(h.posted.borrow().is_empty(), "nothing was posted");
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "c2", "line": "click 10 20", "frame_seq": 1, "mode": "background",
+                "observation": {"frame_seq": 1, "table": "t1", "geometry": "g", "digest": "d2"}}]),
+    );
+    assert!(r[0]["error"].as_str().unwrap().starts_with("stale_observation"), "{r:?}");
+    assert!(h.posted.borrow().is_empty());
+    // A fresh observation (no newer changed frame, no differing table) runs.
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "c3", "line": "click 10 20", "frame_seq": 1, "mode": "background",
+                "observation": {"frame_seq": 1, "geometry": "g", "digest": "d3"}}]),
+    );
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+}
+
+#[test]
+fn confirm_approval_echoes_the_action_key_and_is_invalidated_when_stale() {
+    let (client_end, brain_end) = mem_pair();
+    let (backends, h) = fakes::backends(None);
+    let mut cfg = ClientConfig::new("freefall-test/0.1");
+    cfg.mode = Mode::Background;
+    cfg.confirm = ConfirmPolicy::Ask;
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    let mut c = Client::new(cfg, client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    brain.expect("session.create");
+    brain.say(
+        "confirm.request",
+        json!({"confirm_id": "k1", "cmd_id": "c1", "summary": "press return (send)", "countdown_s": 10,
+               "action_key": "key1", "observation": {"frame_seq": 1, "table": "t1"}}),
+    );
+    c.pump(T).unwrap();
+    let p = c.pending_confirm().unwrap().clone();
+    assert_eq!(p.action_key.as_deref(), Some("key1"));
+    assert!(c.answer_confirm(true).unwrap());
+    assert_eq!(
+        brain.expect("confirm.reply"),
+        json!({"confirm_id": "k1", "approved": true, "action_key": "key1"})
+    );
+    // The table bound in the observation no longer matches: Now is invalidated.
+    brain.say(
+        "confirm.request",
+        json!({"confirm_id": "k2", "cmd_id": "c2", "summary": "press return (send)", "countdown_s": 10,
+               "action_key": "key2", "observation": {"frame_seq": 1, "table": "t2"}}),
+    );
+    c.pump(T).unwrap();
+    assert!(c.answer_confirm(true).unwrap());
+    assert_eq!(
+        brain.expect("confirm.reply"),
+        json!({"confirm_id": "k2", "approved": false, "action_key": "key2"})
+    );
+    assert!(c.log.iter().any(|l| l.contains("confirm invalidated")));
+    assert!(h.posted.borrow().is_empty());
+}

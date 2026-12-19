@@ -422,12 +422,39 @@ public struct DrawEvent: Codable, Equatable, Sendable {
     }
 }
 
+public struct Observation: Codable, Equatable, Sendable {
+    public var frame_seq: Int?
+    public var table: String?
+    public var url: String?
+    public var focus: String?
+    public var geometry: String?
+    public var occlusion: String?
+    public var provenance: String?
+    public var instruction: Bool?
+    public var digest: String?
+    public init(frameSeq: Int? = nil, table: String? = nil, url: String? = nil, focus: String? = nil,
+                geometry: String? = nil, occlusion: String? = nil, provenance: String? = nil,
+                instruction: Bool? = nil, digest: String? = nil) {
+        self.frame_seq = frameSeq
+        self.table = table
+        self.url = url
+        self.focus = focus
+        self.geometry = geometry
+        self.occlusion = occlusion
+        self.provenance = provenance
+        self.instruction = instruction
+        self.digest = digest
+    }
+}
+
 public struct ConfirmReply: Codable, Equatable, Sendable {
     public var confirm_id: String
     public var approved: Bool
-    public init(confirmID: String, approved: Bool) {
+    public var action_key: String?
+    public init(confirmID: String, approved: Bool, actionKey: String? = nil) {
         self.confirm_id = confirmID
         self.approved = approved
+        self.action_key = actionKey
     }
 }
 
@@ -457,6 +484,8 @@ public struct ClientState: Codable, Equatable, Sendable {
     /// or no Accessibility access): the reason, and since when (session clock).
     public var frames_held: String? = nil
     public var frames_held_since: Double? = nil
+    /// The target app's current page URL when it is a web page.
+    public var url: String? = nil
     public init(held: [String], frontmostApp: String?, pointerX: Double, pointerY: Double, axFocus: (role: String, title: String)? = nil,
                 focusContext: String? = nil, focusAfterCmd: String? = nil) {
         self.held = held
@@ -572,14 +601,16 @@ public struct WireCommand: Codable, Equatable, Sendable {
     /// refuse with `ax_focus_failed` rather than click or type at the
     /// element's centre when AX focus fails.
     public var ax_only: Bool?
+    public var observation: Observation?
     public init(cmdID: String, line: String, frameSeq: UInt32? = nil, mode: String? = nil, element: ElementRef? = nil,
-                axOnly: Bool? = nil) {
+                axOnly: Bool? = nil, observation: Observation? = nil) {
         self.cmd_id = cmdID
         self.line = line
         self.frame_seq = frameSeq
         self.mode = mode
         self.element = element
         self.ax_only = axOnly
+        self.observation = observation
     }
 }
 
@@ -613,11 +644,16 @@ public struct ConfirmRequest: Codable, Equatable, Sendable {
     public var cmd_id: String?
     public var summary: String
     public var countdown_s: Double
-    public init(confirmID: String, cmdID: String?, summary: String, countdown: Double) {
+    public var action_key: String?
+    public var observation: Observation?
+    public init(confirmID: String, cmdID: String?, summary: String, countdown: Double,
+                actionKey: String? = nil, observation: Observation? = nil) {
         self.confirm_id = confirmID
         self.cmd_id = cmdID
         self.summary = summary
         self.countdown_s = countdown
+        self.action_key = actionKey
+        self.observation = observation
     }
 }
 
