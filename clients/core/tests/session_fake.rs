@@ -2597,7 +2597,7 @@ fn copy_and_insert_save_and_restore_the_clipboard_on_stop() {
     c.finish_task("t1").unwrap();
     assert_eq!(brain.expect("task.finish"), json!({"task_id": "t1"}));
     assert_eq!(*h.clipboard_text.borrow(), Some("user clipboard".to_string()));
-    assert!(h.texts.borrow().iter().any(|t| t == "user clipboard"));
+    assert!(h.clipboard_texts.borrow().iter().any(|t| t == "user clipboard"));
     // Insert snapshots too: a later change while the type line runs is
     // restored on stop.
     *h.clipboard_text.borrow_mut() = Some("original".into());
