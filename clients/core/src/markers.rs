@@ -122,9 +122,9 @@ mod tests {
         assert!(corner[2] > 150 && corner[3] == 255, "red badge drawn: {corner:?}");
         // An untouched pixel stays transparent black.
         assert_eq!(at(5, 100), [0, 0, 0, 0]);
-        // Clamped badge is fully inside the image.
-        let far = at(w as usize - 2, h as usize - 2);
-        assert!(far[3] == 255, "clamped badge reaches the corner: {far:?}");
+        // Clamped badge is fully inside the image: its centre carries the badge.
+        let far = at(w as usize - side as usize / 2, h as usize - side as usize / 2);
+        assert!(far[3] == 255, "clamped badge sits at the corner: {far:?}");
         // No marks, no change.
         let mut plain = vec![7u8; stride * h as usize];
         let before = plain.clone();

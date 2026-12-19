@@ -458,10 +458,12 @@ mod tests {
             for (a, b) in back.iter().zip(rect.iter()) {
                 assert!((a - *b as f64).abs() < 1e-6, "{scale}: {back:?}");
             }
-            // The box centre maps to the same global point either way.
+            // The box centre maps to the centre pixel either way: `to_global`
+            // adds the half-pixel centre shift, within one pixel's width.
             let (gx, gy) = m.to_global(rect[0] + rect[2] / 2, rect[1] + rect[3] / 2).unwrap();
-            assert!((gx - (g[0] + g[2] / 2.0)).abs() < 1e-6);
-            assert!((gy - (g[1] + g[3] / 2.0)).abs() < 1e-6);
+            let half = (1.0 / scale).max(0.5);
+            assert!((gx - (g[0] + g[2] / 2.0)).abs() <= half);
+            assert!((gy - (g[1] + g[3] / 2.0)).abs() <= half);
         }
     }
 }
