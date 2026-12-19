@@ -26,7 +26,7 @@ final class LocalOCRTests: XCTestCase {
             NSAttributedString.Key(rawValue: kCTForegroundColorAttributeName as String):
                 CGColor(gray: 0, alpha: 1),
         ])
-        let line = CTLineCreateWithAttributedString(text)
+        let line = CTLineCreateWithAttributedString(text as CFAttributedString)
         ctx.textPosition = CGPoint(x: 40, y: CGFloat(height) / 2 - 40)
         CTLineDraw(line, ctx)
         NSGraphicsContext.restoreGraphicsState()
@@ -64,12 +64,12 @@ final class LocalOCRTests: XCTestCase {
         // click: planned events, nothing posted.
         let snapshot = OCRTable.snapshot(row, mapping: mapping)
         let executor = Executor(mode: .dryRun)
-        let outcome = executor.executeOcrElement(.pressElement(row.n ?? 1), snapshot: snapshot, mapping: mapping)
+        let outcome = executor.executeOcrElement(.pressElement(n: row.n ?? 1), snapshot: snapshot, mapping: mapping)
         XCTAssertTrue(outcome.ok, "\(outcome.error ?? "")")
         XCTAssertEqual(outcome.via, "dry-run")
         XCTAssertFalse(outcome.planned.isEmpty)
         // type #N and focus #N are refused: OCR text is not a field.
-        for command in [Command.typeElement(1, "hi"), .focusElement(1)] {
+        for command in [Command.typeElement(n: 1, text: "hi"), .focusElement(n: 1)] {
             let refused = executor.executeOcrElement(command, snapshot: snapshot, mapping: mapping)
             XCTAssertFalse(refused.ok)
             XCTAssertTrue((refused.error ?? "").contains("OCR text is not a field"))

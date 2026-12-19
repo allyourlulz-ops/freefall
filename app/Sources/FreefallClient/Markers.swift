@@ -37,7 +37,7 @@ public enum Markers {
                 NSAttributedString.Key(rawValue: kCTForegroundColorAttributeName as String):
                     CGColor(red: 1, green: 1, blue: 1, alpha: 1),
             ])
-            let line = CTLineCreateWithAttributedString(text)
+            let line = CTLineCreateWithAttributedString(text as CFAttributedString)
             var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
             let tw = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
             ctx.textPosition = CGPoint(x: cx - tw / 2, y: cy - (ascent - descent) / 2)
@@ -45,7 +45,7 @@ public enum Markers {
         }
         guard let out = ctx.makeImage() else { return nil }
         let data = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(data as CFMutableData, "public.jpeg" as CFString, 1, nil)
+        guard let dest = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil)
         else { return nil }
         CGImageDestinationAddImage(dest, out, [kCGImageDestinationLossyCompressionQuality: 0.7] as CFDictionary)
         guard CGImageDestinationFinalize(dest) else { return nil }
