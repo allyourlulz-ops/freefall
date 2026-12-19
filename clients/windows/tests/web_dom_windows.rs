@@ -352,6 +352,63 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
         eprintln!("web dom fixture: bound page {page:?}");
         let mut cdp = freefall_client_core::dom::Cdp::connect(*port, &page.ws_path, Duration::from_millis(500))
             .unwrap_or_else(|e| panic!("connect error: {e}"));
+        let _ = cdp.call("Accessibility.enable", serde_json::json!({}), Duration::from_millis(800));
+        let _ = cdp.call("DOM.enable", serde_json::json!({}), Duration::from_millis(800));
+        let eval = cdp
+            .call(
+                "Runtime.evaluate",
+                serde_json::json!({
+                    "expression": freefall_client_core::dom::VIEWPORT_JS,
+                    "returnByValue": true,
+                    "awaitPromise": false
+                }),
+                Duration::from_millis(800),
+            )
+            .unwrap_or_else(|e| panic!("viewport evaluation error: {e}"));
+        let vp_value = eval
+            .get("result")
+            .and_then(|r| r.get("value"))
+            .unwrap_or(&serde_json::Value::Null);
+        let vp = freefall_client_core::dom::Viewport::parse(vp_value);
+        eprintln!(
+            "web dom fixture: vp raw {vp_value} parsed {vp:?} rect {:?}",
+            vp.and_then(|v| v.frame_rect(region, frame))
+        );
+        let snap = cdp
+            .call(
+                "DOMSnapshot.captureSnapshot",
+                serde_json::json!({"computedStyles": [], "includePaintOrder": false, "includeDOMRects": true}),
+                Duration::from_millis(800),
+            )
+            .unwrap_or_else(|e| panic!("DOM snapshot error: {e}"));
+        eprintln!(
+            "web dom fixture: snapshot keys {:?} documents {}",
+            snap.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()),
+            snap.get("documents").and_then(|v| v.as_array()).map_or(0, Vec::len)
+        );
+        let ax = cdp
+            .call("Accessibility.getFullAXTree", serde_json::json!({}), Duration::from_millis(800))
+            .unwrap_or_else(|e| panic!("AX tree error: {e}"));
+        eprintln!(
+            "web dom fixture: ax keys {:?} nodes {}",
+            ax.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()),
+            ax.get("nodes").and_then(|v| v.as_array()).map_or(0, Vec::len)
+        );
+        if let Some(vp) = vp {
+            let mapped = freefall_client_core::dom::nodes_from_cdp(
+                &ax,
+                &snap,
+                &vp,
+                region,
+                frame,
+                window_frame,
+                target,
+            );
+            eprintln!(
+                "web dom fixture: mapped {:?}",
+                mapped.as_ref().map(|(n, v)| (n.len(), *v))
+            );
+        }
         let r = freefall_client_core::dom::read_page(
             &mut cdp,
             Duration::from_millis(800),
