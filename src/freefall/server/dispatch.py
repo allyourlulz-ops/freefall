@@ -3,6 +3,7 @@
 import base64
 import math
 import os
+import sys
 import uuid
 from contextlib import suppress
 from io import BytesIO
@@ -261,7 +262,9 @@ class WireGate(SafetyGate):
         brained = self.brain
         if v.action == "confirm" and self.live and brained is not None and getattr(cmd, "observation", None):
             # The observation still has to hold right before asking.
-            why = changed_reason(cmd.observation, brained._observation(cmd, brained.ring.newest()))
+            current = brained._observation(cmd, brained.ring.newest())
+            why = changed_reason(cmd.observation, current)
+            print(f"DEBUG why={why} old={cmd.observation} new={current}", file=sys.stderr, flush=True)
             if why:
                 v = Verdict(
                     "deny",
