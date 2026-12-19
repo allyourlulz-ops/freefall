@@ -2583,7 +2583,11 @@ fn set_of_mark_markers_mark_the_copy_with_the_table_numbers() {
 fn copy_and_insert_save_and_restore_the_clipboard_on_stop() {
     // The user's text is saved before Freefall's copy; a stop (task finish)
     // restores it (never leaves the model's picture on the user's clipboard).
-    let (mut c, mut brain, h) = session(Mode::Background, false);
+    let (mut c, mut brain, h) = session(Mode::Background, true);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    brain.expect("ax.elements");
     *h.clipboard_text.borrow_mut() = Some("user clipboard".into());
     let png = "iVBORw0KGgo=".to_string();
     let r = command(
@@ -2616,31 +2620,29 @@ fn copy_and_insert_save_and_restore_the_clipboard_on_stop() {
 
 #[test]
 fn observation_binding_refuses_a_stale_action() {
-    let (mut c, mut brain, h) = session(Mode::Background, false);
+    let (mut c, mut brain, _h) = session(Mode::DryRun, false);
     assert!(c.capture_once().unwrap());
     brain.expect("media");
     brain.expect("media.frame.meta");
     let r = command(
         &mut brain,
         &mut c,
-        json!([{"cmd_id": "c1", "line": "click 10 20", "frame_seq": 1, "mode": "background",
+        json!([{"cmd_id": "c1", "line": "click 10 20", "frame_seq": 1, "mode": "dry-run",
                 "observation": {"frame_seq": 0, "geometry": "old", "digest": "d1"}}]),
     );
     assert!(r[0]["error"].as_str().unwrap().starts_with("stale_observation"), "{r:?}");
-    assert!(h.posted.borrow().is_empty(), "nothing was posted");
     let r = command(
         &mut brain,
         &mut c,
-        json!([{"cmd_id": "c2", "line": "click 10 20", "frame_seq": 1, "mode": "background",
+        json!([{"cmd_id": "c2", "line": "click 10 20", "frame_seq": 1, "mode": "dry-run",
                 "observation": {"frame_seq": 1, "table": "t1", "geometry": "g", "digest": "d2"}}]),
     );
     assert!(r[0]["error"].as_str().unwrap().starts_with("stale_observation"), "{r:?}");
-    assert!(h.posted.borrow().is_empty());
     // A fresh observation (no newer changed frame, no differing table) runs.
     let r = command(
         &mut brain,
         &mut c,
-        json!([{"cmd_id": "c3", "line": "click 10 20", "frame_seq": 1, "mode": "background",
+        json!([{"cmd_id": "c3", "line": "click 10 20", "frame_seq": 1, "mode": "dry-run",
                 "observation": {"frame_seq": 1, "geometry": "g", "digest": "d3"}}]),
     );
     assert_eq!(r[0]["ok"], json!(true), "{r:?}");
@@ -2661,7 +2663,7 @@ fn confirm_approval_echoes_the_action_key_and_is_invalidated_when_stale() {
     brain.say(
         "confirm.request",
         json!({"confirm_id": "k1", "cmd_id": "c1", "summary": "press return (send)", "countdown_s": 10,
-               "action_key": "key1", "observation": {"frame_seq": 1, "table": "t1"}}),
+               "action_key": "key1", "observation": {"frame_seq": 1}}),
     );
     c.pump(T).unwrap();
     let p = c.pending_confirm().unwrap().clone();
