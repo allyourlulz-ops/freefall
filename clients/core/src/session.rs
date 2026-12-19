@@ -278,6 +278,10 @@ pub struct Client<T: Transport> {
     /// Newest frame seq whose pixels changed: observation binding refuses a
     /// command proposed before a changed frame arrived.
     last_changed_seq: u32,
+    /// The observation frame of the last accepted command in this batch: a
+    /// later command of the same batch may see frames its own earlier action
+    /// produced without being stale.
+    accepted_obs_frame: Option<u32>,
     /// Commands executing now (for diagnostics and reconciliation).
     inflight: Vec<String>,
 }
@@ -333,6 +337,7 @@ impl<T: Transport> Client<T> {
             refusals: Vec::new(),
             clipboard_saved: None,
             last_changed_seq: 0,
+            accepted_obs_frame: None,
             inflight: Vec::new(),
         }
     }
@@ -1391,6 +1396,7 @@ impl<T: Transport> Client<T> {
     fn observation_stale(&self, obs: &Observation) -> Option<&'static str> {
         if let Some(seq) = obs.frame_seq
             && self.last_changed_seq > seq
+            && self.accepted_obs_frame != Some(seq)
         {
             return Some("frame");
         }
@@ -1427,6 +1433,11 @@ impl<T: Transport> Client<T> {
         self.inflight.push(c.cmd_id.clone());
         let outcome = self.run(c);
         self.inflight.retain(|id| id != &c.cmd_id);
+        if outcome.is_ok()
+            && let Some(seq) = c.observation.as_ref().and_then(|o| o.frame_seq)
+        {
+            self.accepted_obs_frame = Some(seq);
+        }
         let at = self.now();
         match outcome {
             Ok(observed) => CommandResult {

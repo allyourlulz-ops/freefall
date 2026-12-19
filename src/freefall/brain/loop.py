@@ -499,6 +499,7 @@ class Brain:
         self.run_id = uuid.uuid4().hex[:12]
         self._uncertain_actions: set[str] = set()
         self._reconciled = False
+        self._accepted_obs_frame: int | None = None
         self.clock = clock
         self.telemetry = telemetry
         self.tasks = tasks or TaskStore()
@@ -1161,6 +1162,11 @@ class Brain:
             return None
         frame = self.ring.newest()
         if frame is not None and old.frame_seq is not None and frame.seq > old.frame_seq:
+            if old.frame_seq == self._accepted_obs_frame:
+                # Same turn, after our own earlier action changed the screen:
+                # the frame moving is expected, the other state still binds.
+                new = self._observation(cmd, frame)
+                return changed_reason(replace(old, frame_seq=new.frame_seq), new)
             latest = getattr(self.ring, "latest", None)
             frames = latest(1 << 16) if callable(latest) else [frame]
             if not any(
@@ -1970,6 +1976,8 @@ class Brain:
             self._stop_on_refused(cmd, f"{cmd.verb} failed: {res.error}")
         elif cmd.verb in MUTATING:
             self._uncertain_actions.discard(self._action_signature(cmd))
+            if obs is not None and obs.frame_seq is not None:
+                self._accepted_obs_frame = obs.frame_seq
         self._finish_timing(timing)
 
     def _stop_on_refused(self, cmd: Command, why: str) -> None:
