@@ -938,8 +938,12 @@ class Brain:
 
     def _client_url(self) -> str | None:
         """The page URL the client last reported for the target app, if any."""
+        s = getattr(self.executor, "s", None)
+        state = getattr(s, "state", None)
+        if not isinstance(state, dict):
+            return None
         for key in ("url", "page_url"):
-            v = self.executor.s.state.get(key) if hasattr(self.executor, "s") else None
+            v = state.get(key)
             if isinstance(v, str):
                 v = v.strip()
                 if v and len(v) <= 512 and v.isprintable():
@@ -1115,7 +1119,9 @@ class Brain:
             provenance = "user"
         executor_s = getattr(self.executor, "s", None)
         target_app = getattr(executor_s, "target_app", None)
-        state = getattr(executor_s, "state", {}) or {}
+        state = getattr(executor_s, "state", None)
+        if not isinstance(state, dict):
+            state = {}
         apps = app_candidates(
             self.notes_app(),
             target_app if isinstance(target_app, str) else None,
