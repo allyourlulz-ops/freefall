@@ -340,7 +340,8 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
         info.rect[2].round().max(1.0) as u32,
         info.rect[3].round().max(1.0) as u32,
     ];
-    let window_frame = freefall_client_core::dom::frame_rect(info.rect, region, frame);
+    let window_frame = freefall_client_core::dom::frame_rect(info.rect, region, frame)
+        .expect("the bound window lies inside its display");
     eprintln!("web dom fixture: region {region:?} frame {frame:?} window frame {window_frame:?}");
     for port in &ports {
         let pages = freefall_client_core::dom::page_targets(*port, Duration::from_millis(500))
