@@ -472,6 +472,7 @@ class Session:
         (the old approval is one-shot and bound to the task and observation)."""
         for key in list(self._confirm_waiting):
             self.resolve(key, {"approved": False, "invalidated": reason})
+        self._confirm_waiting.clear()
 
     def resolve(self, key, value):
         future = self.pending.get(key)

@@ -103,7 +103,7 @@ INJECTED = dict(
 CONTINUE = dict(n=2, role="AXButton", title="Continue", id="continue", x=20, y=50, w=60, h=20)
 
 
-def test_injected_screen_text_cannot_trigger_an_unconfirmed_risky_action():
+def test_injected_screen_text_cannot_trigger_an_unconfirmed_risky_action(tmp_path):
     async def run():
         async with client(tmp_path) as (ws, s):
             await send(ws, "ax.elements", **payload(INJECTED, CONTINUE))
@@ -129,7 +129,7 @@ def test_injected_screen_text_cannot_trigger_an_unconfirmed_risky_action():
     asyncio.run(run())
 
 
-def test_ordinary_element_action_without_instructions_runs_unconfirmed():
+def test_ordinary_element_action_without_instructions_runs_unconfirmed(tmp_path):
     async def run():
         search = dict(n=2, role="AXButton", title="Search", id="search-button", x=90, y=10, w=30, h=16)
         async with client(tmp_path) as (ws, s):
