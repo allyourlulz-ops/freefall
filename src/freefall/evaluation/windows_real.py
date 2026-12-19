@@ -121,7 +121,12 @@ async def _run_real(attempt: int = 1, seed: int = 1) -> dict:
     proc = None
     fh = None
     s = None
-    with tempfile.TemporaryDirectory(prefix="freefall-eval-") as td:
+    import os
+
+    run_dir = os.environ.get("FREEFALL_EVAL_RUN_DIR")
+    td = run_dir if run_dir else tempfile.mkdtemp(prefix="freefall-eval-")
+    Path(td).mkdir(parents=True, exist_ok=True)
+    if True:
         cfg = Config(provider="fake", decider="local", stt="fake", data_dir=td)
         bench = Bench(cfg, freefall=client, fixture=fixture, out_dir=Path(td))
         try:
