@@ -877,9 +877,7 @@ impl<T: Transport> Client<T> {
         };
         self.seq += 1;
         let seq = self.seq;
-        if !changed.is_empty() {
-            self.last_changed_seq = seq;
-        }
+        self.last_changed_seq = seq;
         let size = [frame.width, frame.height];
         let target = self.binding();
         // Local screen OCR: only when the user turned it on and the OS engine
