@@ -329,6 +329,7 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
     // DOM roles, names, ARIA text, shadow DOM and semantic locators.
     let all = nodes(&tree);
     let send = dom_node(&all, "button", "Send report").expect("the send button");
+    eprintln!("web dom fixture: send {send:?}");
     assert_eq!(send.label.as_deref(), Some("Sends the report to the team"));
     assert_eq!(send.locator.as_deref(), Some(r#"role=button[name="Send report"]"#));
     assert!(send.backend_id.is_some(), "a DevTools row carries its backend node");
