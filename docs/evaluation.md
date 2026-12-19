@@ -20,8 +20,9 @@ freefall eval --fixture windows --windows-fixture real --json # the real Windows
   (its value is never exposed) and Press me button, whose press prints
   `pressed name=<TEXT>` exactly like `freefall-fixture.exe`. `--windows-fixture real`
   runs the same task against the real fixture through the headless Windows
-  client in a temporary data folder; `auto` uses it when the binaries exist
-  and falls back to the scripted surface otherwise.
+  client in a temporary data folder (it needs an interactive desktop); `auto`
+  uses it when the binaries exist and falls back to the scripted surface
+  otherwise.
 - **browser** – a scripted Chromium page with DOM rows, semantic locators and
   a risky Send report button that records a human approval.
 - **electron** – a scripted Electron app whose Send button is a shadow-DOM

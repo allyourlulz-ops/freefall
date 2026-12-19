@@ -136,9 +136,9 @@ done for every row.
   a trace; the evidence gate rejects a success claim without eligible
   evidence or with an unresolved action. Replay re-runs the scripted
   fixtures and checks every observation digest without a model. The
-  optional OSWorld, ScreenSpot and Windows Agent Arena adapters are not
-  imported or required by the built-in run. The optional real Windows
-  fixture path (`--windows-fixture real`) runs the Win32 fixture app
+  optional OSWorld, ScreenSpot and Windows Agent Arena adapters need no
+  external package and are not required by the built-in run. The optional
+  real fixture path (`--windows-fixture real`) runs the Win32 fixture app
   through the headless client in a temporary data folder; it needs an
   interactive desktop and was not completed on that test PC. On that PC
   `pytest tests/test_eval.py` and the related CLI/bench/replay tests passed,
