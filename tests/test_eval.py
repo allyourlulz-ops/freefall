@@ -343,6 +343,62 @@ def test_scores_grounding_clicks_false_actions_recoveries_steps_and_cost():
     assert result["first_attempt_success"] is False  # the refused action needed recovery
 
 
+def test_uncertain_outcomes_and_a_false_claim_gate_success():
+    rec = TraceRecorder("task", "browser")
+    obs = _obs(rec, [_box(1, "AXButton", "ok", "OK")])
+    action = rec.add_action(
+        "press #1",
+        observation=obs["id"],
+        expected={"id": "ok", "rect": [10, 10, 40, 20]},
+        element=obs["elements"][0],
+        click={"x": 30, "y": 20},
+    )
+    rec.add_outcome(action["id"], "uncertain")
+    rec.add_requirement({"id": "req", "kind": "element_exists", "element_id": "ok"})
+    rec.add_evidence("req", obs["id"])
+    rec.claim_success(True)
+    trace = rec.trace_out()
+    gate = evidence_gate(trace)
+    assert gate["ok"] is False and gate["unresolved_actions"] == [action["id"]]
+    assert score_trace(trace)["success"] is False
+
+    done = _done_trace()
+    assert evidence_gate(done)["ok"] is True
+    done["success_claim"] = False
+    result = score_trace(done)
+    assert result["success"] is False and result["first_attempt_success"] is False
+    assert result["counts"]["claim_rejected"] == 0
+
+
+def test_recovery_needs_a_fresh_observation_and_an_ok_retry():
+    rec = TraceRecorder("task", "browser")
+    obs = _obs(rec, [_box(1, "AXButton", "ok", "OK")])
+    failed = rec.add_action(
+        "press #1",
+        observation=obs["id"],
+        expected={"id": "ok", "rect": [10, 10, 40, 20]},
+        element=obs["elements"][0],
+        click={"x": 30, "y": 20},
+    )
+    rec.add_outcome(failed["id"], "refused", error="stale_observation")
+    retry = rec.add_action(
+        "press #1",
+        observation=obs["id"],  # the same old observation, not a fresh one
+        expected={"id": "ok", "rect": [10, 10, 40, 20]},
+        element=obs["elements"][0],
+        click={"x": 30, "y": 20},
+    )
+    rec.add_outcome(retry["id"], "ok")
+    after = _obs(rec, [_box(1, "AXButton", "ok", "OK")])
+    rec.add_requirement({"id": "req", "kind": "element_exists", "element_id": "ok"})
+    rec.add_evidence("req", after["id"], action=retry["id"])
+    rec.claim_success(True)
+    result = score_trace(rec.trace_out())
+    assert result["success"] is True
+    assert result["counts"]["failed_actions"] == 1 and result["counts"]["recoveries"] == 0
+    assert result["recovery_rate"] == 0.0 and result["first_attempt_success"] is False
+
+
 def test_requirement_kinds_fail_closed():
     obs = {
         "url": "https://example.test/results",
