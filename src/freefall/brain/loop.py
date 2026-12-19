@@ -1929,6 +1929,7 @@ class Brain:
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
         status = "ok" if res.error is None else f"error: {res.error}"
+        print(f"DEBUG RESULT {cmd.raw} -> {status} verdict={verdict.action}", file=sys.stderr, flush=True)
         if self.cfg.dry_run and res.events:
             status = "ok, simulated"
         if verdict.action == "confirm":
@@ -3015,6 +3016,7 @@ class Brain:
             if self._after_repeat(changes0, result):
                 break
         result.turns = turn
+        print(f"DEBUG RUN DONE status={result.status} summary={result.summary} error={result.error}", file=sys.stderr, flush=True)
         # Clocks still waiting for a screen change are not worth waiting for.
         for w in self._watchers:
             w.cancel()
