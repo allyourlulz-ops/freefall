@@ -502,7 +502,6 @@ RECOVERY_HINTS = {
     "and ask the user to switch to Drive mode.",
     "stale_observation": "the screen or target state changed before it ran. Look at the fresh screenshot "
     "and plan from the new observation; nothing was posted for that line.",
-    "stale_target": "the screen changed before it ran. Look at the fresh screenshot and plan from there.",
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
