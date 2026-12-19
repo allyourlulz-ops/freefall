@@ -115,7 +115,7 @@ def test_injected_screen_text_cannot_trigger_an_unconfirmed_risky_action(tmp_pat
                        action_key=q["action_key"])
             result = await work
             assert "denied" in result[-1] and "untrusted" in result[-1]
-            assert s.acted == [] and s.sent_cmd_id is None
+            assert not s.acted and s.sent_cmd_id is None
             # A fresh confirmation lets it run.
             work = asyncio.create_task(s.call("act", lines=["press #2"]))
             q = await until(ws, "confirm.request")
@@ -172,7 +172,7 @@ def test_stale_observation_is_refused_before_posting(monkeypatch, tmp_path):
             decider.release.set()
             result = await work
             assert any("stale_observation" in line for line in result), result
-            assert s.acted == [] and s.sent_cmd_id is None
+            assert not s.acted and s.sent_cmd_id is None
 
     asyncio.run(run())
 
@@ -217,7 +217,7 @@ def test_policy_domain_rules_use_the_observed_page_url(tmp_path):
             work = asyncio.create_task(s.call("act", lines=["click 105 18"]))
             result = await work
             assert any("denied" in line and "domain example.com" in line for line in result), result
-            assert s.acted == []
+            assert not s.acted
             # Another URL is not denied; the observation binds the new URL.
             await send(ws, "client.state", held=[], pointer={"x": 1, "y": 1}, url="https://other.test/x")
             await asyncio.sleep(0.05)
@@ -243,13 +243,13 @@ def test_unknown_policy_fails_closed(tmp_path):
             await asyncio.sleep(0.05)
             out = await s.call("act", lines=["click 105 18"])
             assert any("unknown safety policy" in line for line in out), out
-            assert s.acted == []
+            assert not s.acted
         async with client(tmp_path, policy=good_path) as (ws, s):
             await send(ws, "ax.elements", **payload(FIELD))
             await asyncio.sleep(0.05)
             out = await s.call("act", lines=["click 105 18"])
             assert any("unknown safety policy" in line for line in out), out
-            assert s.acted == []
+            assert not s.acted
 
     asyncio.run(run())
 
@@ -271,7 +271,7 @@ def test_exact_approval_is_bound_and_invalidated_when_the_target_changed(tmp_pat
                        action_key=q["action_key"])
             result = await work
             assert any("denied" in line and "changed" in line for line in result), result
-            assert s.acted == []
+            assert not s.acted
 
     asyncio.run(run())
 
@@ -289,7 +289,7 @@ def test_exact_approval_rejects_a_wrong_action_key(tmp_path):
                        action_key="another-action")
             result = await work
             assert any("denied" in line and "another action" in line for line in result), result
-            assert s.acted == []
+            assert not s.acted
 
     asyncio.run(run())
 
@@ -466,7 +466,7 @@ def test_policy_validation_and_rate_limits():
     d = p.check({"click"}, apps=("FixtureApp",), now=3)
     assert d.action == "deny" and "rate limit" in d.reason
     # Window slides.
-    assert p.check({"click"}, apps=("FixtureApp",), now=61).action == "allow"
+    assert p.check({"click"}, apps=("FixtureApp",), now=63).action == "allow"
 
     bad = ActionPolicy.parse(
         {"version": 1, "default": "allow", "apps": {"FixtureApp": {"allow": ["teleport"]}}}

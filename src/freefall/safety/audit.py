@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -27,6 +28,16 @@ MAX_ENTRIES = 4000
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_TEXT = 400
 _SAFE_KEYS = frozenset({"ts", "kind", "cmd_id", "session", "task", "status"})
+# Secret assignments inside typed text or a line (password=hunter2, token: x).
+_SECRET_ASSIGN = re.compile(
+    r"(?i)\b(password|passwd|passcode|pass|secret|token|api[ _-]?key|api|card(?: number)?|cvv|cvc|pin|otp|"
+    r"credential|credentials|seed|mnemonic)\b(\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|\S+)"
+)
+
+
+def _scrub(text: str) -> str:
+    text = _SECRET_ASSIGN.sub(lambda m: f"{m.group(1)}{m.group(2)}[redacted]", text)
+    return " ".join(redact(text).split())[:MAX_TEXT]
 
 
 def _clean(value: object, key: str = "") -> object:
@@ -35,8 +46,7 @@ def _clean(value: object, key: str = "") -> object:
     if isinstance(value, str):
         if key == "typed":
             return "[redacted]"
-        text = " ".join(redact(value).split())[:MAX_TEXT]
-        return text
+        return _scrub(value)
     if isinstance(value, bool) or value is None or isinstance(value, (int, float)):
         return value
     if isinstance(value, dict):
