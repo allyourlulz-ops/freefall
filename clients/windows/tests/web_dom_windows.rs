@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use freefall_client_core::backend::{Accessibility, AxAction};
-use freefall_client_core::privacy::{AxNode, TargetBinding, WindowInfo, element_table};
+use freefall_client_core::privacy::{AxNode, WindowInfo, element_table};
 use freefall_client_core::protocol::DisplayInfo;
 use freefall_windows::win::{self, probe};
 use freefall_windows::winlist;
@@ -198,7 +198,7 @@ fn dom_node<'a>(nodes: &[&'a AxNode], role: &str, title: &str) -> Option<&'a AxN
     nodes
         .iter()
         .copied()
-        .find(|n| n.source.as_deref() == Some("dom") && n.role == role && n.title.as_deref() == Some(title))
+        .find(|n| n.source == Some("dom") && n.role == role && n.title.as_deref() == Some(title))
 }
 
 fn has_text(nodes: &[AxNode], text: &str) -> bool {
@@ -213,7 +213,7 @@ fn has_text(nodes: &[AxNode], text: &str) -> bool {
 fn summary(nodes: &[AxNode]) -> Vec<String> {
     nodes
         .iter()
-        .filter(|n| n.source.as_deref() == Some("dom"))
+        .filter(|n| n.source == Some("dom"))
         .take(60)
         .map(|n| format!("{} {:?} backend={:?}", n.role, n.title, n.backend_id))
         .collect()
@@ -237,7 +237,7 @@ fn wait_window(token: &str, timeout: Duration) -> (isize, WindowInfo) {
             "no Chromium window titled {wanted:?} appeared; windows: {:?}",
             probe::windows()
                 .into_iter()
-                .filter(|(h, w)| w.on_screen)
+                .filter(|(_, w)| w.on_screen)
                 .take(12)
                 .map(|(h, _)| probe::title(h))
                 .collect::<Vec<_>>()
@@ -419,7 +419,7 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
         assert!(Instant::now() < deadline, "UI Automation never saw the page's button");
         std::thread::sleep(Duration::from_millis(250));
     };
-    assert_eq!(uia_send.source.as_deref(), Some("dom"));
+    assert_eq!(uia_send.source, Some("dom"));
     assert_eq!(uia_send.locator.as_deref(), Some(r#"role=button[name="Send report"]"#));
     for (uia_rect, dom_rect) in uia_send.rect.iter().zip(send.rect) {
         assert!(
