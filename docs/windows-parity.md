@@ -93,7 +93,7 @@ done for every row.
   `clients/windows/tests/web_dom_windows.rs`. On that PC the core tests
   (90 unit, 10 brain, 51 session, 4 spec), protocol (3 unit, 5 spec),
   Windows library (170), clippy with warnings denied, rustfmt, the UI
-  typecheck and pytest (all passed) were green.
+  typecheck and pytest (357 passed, 8 skipped) were green.
 - **Built-in updates, what the proof did:** with no update key shipped the
   Check for Updates prompt only points at the releases page; the daily
   check made no request in 36 s while off, then asked GitHub once (no
