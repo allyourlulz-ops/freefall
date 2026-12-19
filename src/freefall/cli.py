@@ -1716,7 +1716,11 @@ def cmd_audit(args) -> int:
     if command == "clear":
         cleared = audit.clear()
         if getattr(args, "json", False):
-            print(json.dumps({"ok": True, "cleared": cleared, "entries": [], "path": str(audit.path) if audit.path else None}))
+            print(
+                json.dumps(
+                    {"ok": True, "cleared": cleared, "entries": [], "path": str(audit.path) if audit.path else None}
+                )
+            )
         else:
             print(f"cleared {cleared} audit entries")
         return 0

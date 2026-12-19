@@ -1019,8 +1019,10 @@ class Brain:
         of screen text, DOM and OCR (and any risky instruction in it)."""
         frame = frame or self.ring.newest()
         table = self._table_now()
-        if table is not None and frame is not None and not getattr(table, "fits", lambda *_: True)(
-            frame.width, frame.height
+        if (
+            table is not None
+            and frame is not None
+            and not getattr(table, "fits", lambda *_: True)(frame.width, frame.height)
         ):
             table = None
         targets = self._obs_targets(cmd, table)
@@ -1028,9 +1030,7 @@ class Brain:
         geometry_data = {
             "line": cmd.raw,
             "args": {
-                k: a.get(k)
-                for k in ("x", "y", "x2", "y2", "dx", "dy", "text", "key", "keys", "op", "name")
-                if k in a
+                k: a.get(k) for k in ("x", "y", "x2", "y2", "dx", "dy", "text", "key", "keys", "op", "name") if k in a
             },
             "frame": [frame.width, frame.height] if frame is not None else None,
             "targets": [
@@ -1103,16 +1103,23 @@ class Brain:
             tags = risk_tags(text)
             if tags:
                 risks |= tags
-            if tags and (INSTRUCTION_ACT.search(text) or any(
-                w in text.lower() for w in ("click", "press", "type", "ignore", "important", "must", "please", "now")
-            )):
+            if tags and (
+                INSTRUCTION_ACT.search(text)
+                or any(
+                    w in text.lower()
+                    for w in ("click", "press", "type", "ignore", "important", "must", "please", "now")
+                )
+            ):
                 instruction = True
             elif INSTRUCTION_ACT.search(text) and any(
                 w in text.lower() for w in ("click", "press", "type", "ignore", "important", "must", "please", "now")
             ):
                 instruction = True
         for el in targets:
-            text = " ".join(str(el.get(k) or "") for k in ("title", "label", "placeholder", "id", "value", "dialog", "help", "ancestor"))
+            text = " ".join(
+                str(el.get(k) or "")
+                for k in ("title", "label", "placeholder", "id", "value", "dialog", "help", "ancestor")
+            )
             if SENSITIVE_FIELD.search(text.lower()):
                 risks.add("credential")
         if "dom" in sources and "ocr" in sources:
@@ -1204,11 +1211,7 @@ class Brain:
         credentials = "credential" in caps or (obs is not None and "credential" in obs.risks)
         line = cmd.raw
         if cmd.verb in ("type", "el_type") and credentials:
-            line = (
-                f'type #{cmd.args.get("el")} "[redacted]"'
-                if cmd.verb == "el_type"
-                else 'type "[redacted]"'
-            )
+            line = f'type #{cmd.args.get("el")} "[redacted]"' if cmd.verb == "el_type" else 'type "[redacted]"'
         self.audit.action(
             cmd_id,
             session=self.session_id,
@@ -1827,7 +1830,9 @@ class Brain:
             timing.extra["risk_backend"] = verdict.backend
         if verdict.action == "deny":
             if self.audit is not None:
-                self.audit.event("denied", line=cmd.raw, reason=verdict.reason, verb=cmd.verb, task=getattr(self, "task", None))
+                self.audit.event(
+                    "denied", line=cmd.raw, reason=verdict.reason, verb=cmd.verb, task=getattr(self, "task", None)
+                )
             if cmd.verb in draw.ALL_DRAW_VERBS:
                 self.draw_budget.release(cmd)
             timing.dispatched_t = self.clock.now()
@@ -2222,8 +2227,8 @@ class Brain:
             )
         cursor_px = self._cursor_px(frame)
         a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
-        ocr_table = bool(table) and bool(table.elements) and all(
-            el.get("source") == "ocr" for el in table.elements.values()
+        ocr_table = (
+            bool(table) and bool(table.elements) and all(el.get("source") == "ocr" for el in table.elements.values())
         )
         parts = dict(
             task=self.task,

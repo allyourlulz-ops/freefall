@@ -297,8 +297,6 @@ class WireGate(SafetyGate):
         return v
 
 
-
-
 class DryRunOnly(ValueError):
     """A scripted (fake:) planner asked to act outside dry-run."""
 

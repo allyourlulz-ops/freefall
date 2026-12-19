@@ -316,9 +316,7 @@ class ActionPolicy:
         except Exception as exc:
             return cls.fail_closed(f"safety policy cannot be read: {type(exc).__name__}: {exc}", str(p))
 
-    def _rule_decision(
-        self, rule: Rule, caps: frozenset[str], label: str
-    ) -> PolicyDecision | None:
+    def _rule_decision(self, rule: Rule, caps: frozenset[str], label: str) -> PolicyDecision | None:
         hit = caps & rule.deny
         if hit:
             return PolicyDecision("deny", f"{label} denies {', '.join(sorted(hit))}", label)
@@ -374,34 +372,26 @@ class ActionPolicy:
                 used = sum(1 for t, _c, scopes in self._events if t >= cutoff and scope in scopes)
                 if used >= rule.per_minute:
                     show = scope.replace(":", " ", 1)
-                    return PolicyDecision(
-                        "deny", f"rate limit: {show} allows {rule.per_minute} per minute", "rate"
-                    )
+                    return PolicyDecision("deny", f"rate limit: {show} allows {rule.per_minute} per minute", "rate")
             for cap, n in rule.per_action.items():
                 if cap in caps:
-                    used = sum(
-                        1 for t, c, scopes in self._events if t >= cutoff and cap in c and scope in scopes
-                    )
+                    used = sum(1 for t, c, scopes in self._events if t >= cutoff and cap in c and scope in scopes)
                     if used >= n:
                         show = scope.replace(":", " ", 1)
-                        return PolicyDecision(
-                            "deny", f"rate limit: {show} allows {n} {cap} per minute", "rate"
-                        )
+                        return PolicyDecision("deny", f"rate limit: {show} allows {n} {cap} per minute", "rate")
         if self.per_minute is not None:
             used = sum(1 for t, *_ in self._events if t >= cutoff)
             if used >= self.per_minute:
-                return PolicyDecision(
-                    "deny", f"rate limit: allows {self.per_minute} actions per minute", "rate"
-                )
+                return PolicyDecision("deny", f"rate limit: allows {self.per_minute} actions per minute", "rate")
         for cap, n in self.per_action.items():
             if cap in caps:
                 used = sum(1 for t, c, *_ in self._events if t >= cutoff and cap in c)
                 if used >= n:
                     return PolicyDecision("deny", f"rate limit: allows {n} {cap} per minute", "rate")
         # Record the attempt with the scopes it counted against.
-        scopes = frozenset(
-            [f"app:{app_hit[0]}"] if app_hit else []
-        ) | frozenset([f"domain:{dom_hit[0]}"] if dom_hit else [])
+        scopes = frozenset([f"app:{app_hit[0]}"] if app_hit else []) | frozenset(
+            [f"domain:{dom_hit[0]}"] if dom_hit else []
+        )
         self._events.append((now, caps, scopes))
         if decisions:
             return decisions[0]

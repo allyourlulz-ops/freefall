@@ -2447,9 +2447,7 @@ class SafetyGate:
         if v.action == "allow" and v.fast and (self.held_keys() or self.mouse_held()):
             # The fast path was granted with nothing held. A key or button
             # the line into a chord the decider never saw: fail closed.
-            v = replace(
-                v, action="confirm", reason="a key or mouse button is held (fast path withdrawn)", risk=None
-            )
+            v = replace(v, action="confirm", reason="a key or mouse button is held (fast path withdrawn)", risk=None)
         if v.action == "confirm" and not self.confirmations:
             if v.required:
                 return v

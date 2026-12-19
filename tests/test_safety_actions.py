@@ -111,16 +111,14 @@ def test_injected_screen_text_cannot_trigger_an_unconfirmed_risky_action(tmp_pat
             q = await until(ws, "confirm.request")  # no computer.commands may go out first
             assert q["action_key"] and q["observation"]["provenance"] == "ocr"
             assert q["observation"]["instruction"] is True
-            await send(ws, "confirm.reply", confirm_id=q["confirm_id"], approved=False,
-                       action_key=q["action_key"])
+            await send(ws, "confirm.reply", confirm_id=q["confirm_id"], approved=False, action_key=q["action_key"])
             result = await work
             assert "denied" in result[-1] and "untrusted" in result[-1]
             assert not s.acted and s.sent_cmd_id is None
             # A fresh confirmation lets it run.
             work = asyncio.create_task(s.call("act", lines=["press #2"]))
             q = await until(ws, "confirm.request")
-            await send(ws, "confirm.reply", confirm_id=q["confirm_id"], approved=True,
-                       action_key=q["action_key"])
+            await send(ws, "confirm.reply", confirm_id=q["confirm_id"], approved=True, action_key=q["action_key"])
             c = await next_commands(ws)
             assert c["line"] == "press #2" and c["observation"]["provenance"] == "ocr"
             await ack(ws, c)
@@ -205,9 +203,7 @@ def test_policy_per_app_deny_and_rate_limit(tmp_path):
 
 
 def test_policy_domain_rules_use_the_observed_page_url(tmp_path):
-    path = write_policy(
-        tmp_path, {"version": 1, "default": "allow", "domains": {"example.com": {"deny": ["click"]}}}
-    )
+    path = write_policy(tmp_path, {"version": 1, "default": "allow", "domains": {"example.com": {"deny": ["click"]}}})
 
     async def run():
         async with client(tmp_path, policy=path) as (ws, s):
@@ -267,8 +263,7 @@ def test_exact_approval_is_bound_and_invalidated_when_the_target_changed(tmp_pat
             # The observed URL changes before Now is answered.
             await send(ws, "client.state", held=[], pointer={"x": 1, "y": 1}, url="https://changed.test/x")
             await asyncio.sleep(0.05)
-            await send(ws, "confirm.reply", confirm_id=q["confirm_id"], approved=True,
-                       action_key=q["action_key"])
+            await send(ws, "confirm.reply", confirm_id=q["confirm_id"], approved=True, action_key=q["action_key"])
             result = await work
             assert any("denied" in line and "changed" in line for line in result), result
             assert not s.acted
@@ -285,8 +280,7 @@ def test_exact_approval_rejects_a_wrong_action_key(tmp_path):
             await asyncio.sleep(0.05)
             work = asyncio.create_task(s.call("act", lines=["click 105 18"]))
             q = await until(ws, "confirm.request")
-            await send(ws, "confirm.reply", confirm_id=q["confirm_id"], approved=True,
-                       action_key="another-action")
+            await send(ws, "confirm.reply", confirm_id=q["confirm_id"], approved=True, action_key="another-action")
             result = await work
             assert any("denied" in line and "another action" in line for line in result), result
             assert not s.acted
@@ -306,8 +300,7 @@ def test_exact_approval_is_one_shot(tmp_path):
                 work = asyncio.create_task(s.call("act", lines=["click 105 18"]))
                 q = await until(ws, "confirm.request")
                 asks.append(q["confirm_id"])
-                await send(ws, "confirm.reply", confirm_id=q["confirm_id"], approved=True,
-                           action_key=q["action_key"])
+                await send(ws, "confirm.reply", confirm_id=q["confirm_id"], approved=True, action_key=q["action_key"])
                 c = await next_commands(ws)
                 await ack(ws, c)
                 assert "ok" in (await work)[-1]
@@ -365,8 +358,13 @@ def test_uncertain_action_is_reconciled_and_asks_before_retrying(monkeypatch, tm
                         return
                     events.append(ev)
                     if ev["type"] == "confirm.request":
-                        await send(ws, "confirm.reply", confirm_id=ev["data"]["confirm_id"],
-                                   approved=False, action_key=ev["data"].get("action_key"))
+                        await send(
+                            ws,
+                            "confirm.reply",
+                            confirm_id=ev["data"]["confirm_id"],
+                            approved=False,
+                            action_key=ev["data"].get("action_key"),
+                        )
 
             r = asyncio.create_task(reader())
             await s.start("check")
