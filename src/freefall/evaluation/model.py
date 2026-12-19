@@ -26,8 +26,21 @@ TRACE_VERSION = 1
 
 # Outcomes that resolve an action. Anything else (a missing outcome, pending,
 # unknown, in_flight or uncertain) is unresolved and gates completion.
+OK_STATUSES = frozenset({"ok", "applied", "success", "succeeded"})
 FAILED_STATUSES = frozenset(
-    {"refused", "denied", "failed", "error", "stale", "stale_observation", "bad_command", "timeout"}
+    {
+        "refused",
+        "denied",
+        "failed",
+        "error",
+        "stale",
+        "stale_observation",
+        "bad_command",
+        "timeout",
+        "cancelled",
+        "aborted",
+        "not_applied",
+    }
 )
 UNRESOLVED_STATUSES = frozenset({"", "pending", "unknown", "in_flight", "uncertain"})
 
@@ -137,10 +150,12 @@ def check_requirement(requirement: dict, observation: dict | None) -> bool:
 
 
 def _rect(value: object) -> tuple[float, float, float, float] | None:
-    """(x, y, w, h) from [x, y, w, h] or an element's x/y/w/h."""
+    """(x, y, w, h) from [x, y, w, h], bbox or an element's x/y/w/h."""
     if isinstance(value, dict):
         if "rect" in value:
             return _rect(value["rect"])
+        if "bbox" in value:
+            return _rect(value["bbox"])
         if all(k in value for k in ("x", "y", "w", "h")):
             try:
                 return (float(value["x"]), float(value["y"]), float(value["w"]), float(value["h"]))
@@ -166,13 +181,17 @@ def _contains(inner: tuple[float, float, float, float], outer: tuple[float, floa
 
 
 def _element_matches_expected(element: dict, expected: dict, rect: tuple[float, float, float, float] | None) -> bool:
-    if isinstance(expected.get("id"), str) and element.get("id") == expected["id"]:
+    want_id = expected.get("id", expected.get("element_id"))
+    want_role = expected.get("role", expected.get("element_role"))
+    want_name = expected.get("name", expected.get("element_name"))
+    want_locator = expected.get("locator", expected.get("element_locator"))
+    if isinstance(want_id, str) and element.get("id") == want_id:
         return True
     sel = {
-        "element_id": expected.get("id"),
-        "element_role": expected.get("role"),
-        "element_name": expected.get("name"),
-        "element_locator": expected.get("locator"),
+        "element_id": want_id,
+        "element_role": want_role,
+        "element_name": want_name,
+        "element_locator": want_locator,
     }
     if any(v is not None for v in sel.values()) and _selector_matches(element, sel):
         return True
@@ -194,7 +213,7 @@ def action_grounded(action: dict) -> bool | None:
     expected = action.get("expected")
     if not isinstance(expected, dict) or not expected:
         return None
-    rect = _rect(expected.get("rect"))
+    rect = _rect(expected.get("rect") if "rect" in expected else expected.get("bbox"))
     point = action.get("point")
     if isinstance(point, (list, tuple)) and len(point) == 2:
         try:
@@ -227,6 +246,10 @@ def _last_outcome_status(outcome: dict | None) -> str:
         return ""
     status = outcome.get("status")
     return status if isinstance(status, str) else ""
+
+
+def _is_ok(status: str) -> bool:
+    return status in OK_STATUSES
 
 
 def _index(records: object) -> dict[str, dict]:
@@ -287,11 +310,17 @@ def evidence_eligible(trace: dict, evidence: dict) -> tuple[bool, str | None]:
         status = _last_outcome_status(outcome)
         if status in UNRESOLVED_STATUSES or not status:
             return False, f"action {action_id!r} has an unresolved outcome"
-        if status != "ok":
+        if not _is_ok(status):
             return False, f"action {action_id!r} did not succeed ({status})"
         out_seq = _seq(outcome)
         if obs_seq is not None and out_seq is not None and obs_seq <= out_seq:
             return False, "the evidence observation predates the action outcome"
+        proposed_from = action.get("observation")
+        if isinstance(proposed_from, str):
+            observations = trace.get("observations", []) or []
+            ids = [o.get("id") for o in observations if isinstance(o, dict)]
+            if proposed_from in ids and obs_id in ids and ids.index(obs_id) <= ids.index(proposed_from):
+                return False, "the evidence observation predates the action outcome"
     return True, None
 
 
@@ -355,43 +384,38 @@ def evidence_gate(trace: dict) -> dict:
 
 def recoveries(trace: dict) -> list[dict]:
     """Failures that were recovered: a later ok action proposed from a fresh
-    observation recorded after the failed outcome."""
-    actions = sorted(
-        (a for a in trace.get("actions", []) or [] if isinstance(a, dict) and isinstance(a.get("id"), str)),
-        key=lambda a: _seq(a) or 0,
-    )
-    observations = sorted(
-        (o for o in trace.get("observations", []) or [] if isinstance(o, dict) and isinstance(o.get("id"), str)),
-        key=lambda o: _seq(o) or 0,
-    )
-    failures: list[tuple[dict, dict]] = []
-    for action in actions:
+    observation recorded after the failed action's observation."""
+    actions = [a for a in trace.get("actions", []) or [] if isinstance(a, dict) and isinstance(a.get("id"), str)]
+    observations = [o for o in trace.get("observations", []) or [] if isinstance(o, dict) and isinstance(o.get("id"), str)]
+    obs_index = {o["id"]: i for i, o in enumerate(observations)}
+    failures: list[tuple[int, dict, dict]] = []
+    for i, action in enumerate(actions):
         outcome = _action_outcome(trace, action["id"])
         status = _last_outcome_status(outcome)
         if outcome is not None and status in FAILED_STATUSES:
-            failures.append((action, outcome))
+            failures.append((i, action, outcome))
     outs: list[dict] = []
-    for action, outcome in failures:
-        fail_seq = max(filter(None, (_seq(action), _seq(outcome))), default=0)
-        fresh = next(
-            (
-                o
-                for o in observations
-                if (_seq(o) or 0) > fail_seq and o.get("eligible") is not False and isinstance(_seq(o), int)
-            ),
-            None,
-        )
+    for i, action, outcome in failures:
+        failed_obs = action.get("observation")
+        failed_at = obs_index.get(failed_obs) if isinstance(failed_obs, str) else None
+        fresh = None
+        for j, obs in enumerate(observations):
+            if obs.get("eligible") is False:
+                continue
+            if failed_at is not None and j <= failed_at:
+                continue
+            if failed_at is None and obs.get("id") == failed_obs:
+                continue
+            fresh = obs
+            break
         if fresh is None:
             continue
-        fresh_seq = _seq(fresh) or 0
         recovered_by = None
-        for later in actions:
-            if (_seq(later) or 0) <= fresh_seq:
-                continue
+        for later in actions[i + 1 :]:
             if later.get("observation") != fresh.get("id"):
                 continue
             outcome_later = _action_outcome(trace, later["id"])
-            if _last_outcome_status(outcome_later) == "ok":
+            if _is_ok(_last_outcome_status(outcome_later)):
                 recovered_by = later
                 break
         if recovered_by is not None:
@@ -709,9 +733,9 @@ def score_trace(trace: dict) -> dict:
             grounding_total += 1
             if action_grounded(action) is True:
                 grounded += 1
-            rect = _rect(expected.get("rect"))
+            rect = _rect(expected.get("rect") if "rect" in expected else expected.get("bbox"))
             click = action.get("click")
-            if status == "ok" and rect is not None and isinstance(click, dict):
+            if _is_ok(status) and rect is not None and isinstance(click, dict):
                 click_total += 1
                 try:
                     if _inside(float(click["x"]), float(click["y"]), rect):
@@ -719,20 +743,30 @@ def score_trace(trace: dict) -> dict:
                 except (KeyError, TypeError, ValueError):
                     pass
     recoveries_list = recoveries(trace)
-    success = bool(trace.get("success_claim", True)) and gate["ok"]
+    if "success_claim" in trace:
+        claims = bool(trace["success_claim"])
+    elif "claim" in trace:
+        claims = bool(trace["claim"])
+    elif "success" in trace:
+        claims = bool(trace["success"])
+    else:
+        claims = True
+    success = claims and gate["ok"]
     human = len([a for a in approvals if a.get("human", True)]) + len(
         [i for i in interventions if i.get("human", True)]
     )
     if not cost and isinstance(trace.get("cost_usd"), (int, float)):
         cost = float(trace["cost_usd"])
-    claims = bool(trace.get("success_claim", True))
+    first = bool(success and failed_actions == 0)
     return {
         "task": trace.get("task"),
         "fixture": trace.get("fixture"),
         "attempt": trace.get("attempt", 1),
         "success": success,
+        "task_success": success,
         "success_claim": claims,
-        "first_attempt_success": bool(success and failed_actions == 0),
+        "first_attempt": first,
+        "first_attempt_success": first,
         "evidence_gate": gate,
         "grounding_accuracy": round(grounded / grounding_total, 6) if grounding_total else 0.0,
         "click_accuracy": round(clicks_hit / click_total, 6) if click_total else 0.0,

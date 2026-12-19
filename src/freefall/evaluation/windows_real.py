@@ -14,8 +14,11 @@ observations and actions without touching the desktop.
 from __future__ import annotations
 
 import asyncio
+import os
+import shutil
 import sys
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 
 from .model import TraceRecorder, check_requirement
@@ -121,18 +124,24 @@ async def _run_real(attempt: int = 1, seed: int = 1) -> dict:
     proc = None
     fh = None
     s = None
-    import os
-
     run_dir = os.environ.get("FREEFALL_EVAL_RUN_DIR")
-    td = run_dir if run_dir else tempfile.mkdtemp(prefix="freefall-eval-")
-    Path(td).mkdir(parents=True, exist_ok=True)
-    if True:
+    if run_dir:
+        Path(run_dir).mkdir(parents=True, exist_ok=True)
+    cm = nullcontext(run_dir) if run_dir else tempfile.TemporaryDirectory(prefix="freefall-eval-")
+    with cm as td:
         cfg = Config(provider="fake", decider="local", stt="fake", data_dir=td)
         bench = Bench(cfg, freefall=client, fixture=fixture, out_dir=Path(td))
         try:
             await bench.fixture_up()
             await bench.start_brain()
-            proc, s, fh = await bench.client_up(Path(td) / "client.log", "headless", timeout_s=20.0)
+            try:
+                proc, s, fh = await bench.client_up(Path(td) / "client.log", "headless", timeout_s=20.0)
+            except Exception as exc:
+                log = Path(td) / "client.log"
+                detail = ""
+                if log.is_file():
+                    detail = " ".join(log.read_text(encoding="utf-8", errors="replace").split())[-400:]
+                raise RealWindowsUnavailable(f"{exc}; client log: {detail}" if detail else str(exc)) from exc
             els: list[dict] = []
             async with asyncio.timeout(10):
                 while not els:
@@ -282,6 +291,8 @@ async def _run_real(attempt: int = 1, seed: int = 1) -> dict:
                     fh.close()
                 except Exception:
                     pass
+    if not run_dir:
+        shutil.rmtree(td, ignore_errors=True)
 
 
 def real_windows_traces(*, runs: int = 1, seed: int = 1) -> list[dict]:

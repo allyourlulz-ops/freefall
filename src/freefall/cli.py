@@ -1522,7 +1522,11 @@ def cmd_eval(args) -> int:
                 windows_mode = (_eval_value(args, "windows_fixture", "scripted") or "scripted").lower()
                 use_real = False
                 if windows_mode in ("real", "auto") and any(t.fixture == "windows_fixture" for t in tasks):
-                    from .evaluation.windows_real import real_windows_available, real_windows_traces
+                    from .evaluation.windows_real import (
+                        RealWindowsUnavailable,
+                        real_windows_available,
+                        real_windows_traces,
+                    )
 
                     if real_windows_available():
                         use_real = True
@@ -1533,7 +1537,24 @@ def cmd_eval(args) -> int:
                             file=sys.stderr,
                         )
                         return 2
-                real_windows = real_windows_traces(runs=runs, seed=seed) if use_real else []
+                real_windows = []
+                if use_real:
+                    try:
+                        real_windows = real_windows_traces(runs=runs, seed=seed)
+                    except RealWindowsUnavailable as exc:
+                        if windows_mode == "auto":
+                            use_real = False
+                            print(f"note: real Windows fixture unavailable, using the scripted one ({exc})", file=sys.stderr)
+                        else:
+                            print(f"error: {exc}", file=sys.stderr)
+                            return 2
+                    except Exception as exc:
+                        if windows_mode == "auto":
+                            use_real = False
+                            print(f"note: real Windows fixture failed, using the scripted one ({exc})", file=sys.stderr)
+                        else:
+                            print(f"error: real Windows fixture failed: {exc}", file=sys.stderr)
+                            return 1
                 traces = []
                 for attempt in range(1, runs + 1):
                     for task in tasks:
@@ -1775,6 +1796,7 @@ def build_parser() -> argparse.ArgumentParser:
     b.set_defaults(func=cmd_bench)
     ev = sub.add_parser(
         "eval",
+        aliases=["evaluate"],
         help="deterministic evaluation harness: grounding, task success, false actions, recovery, steps and cost",
     )
     ev.add_argument(
