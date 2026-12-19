@@ -24,8 +24,6 @@ use freefall_client_core::privacy::{AxNode, WindowInfo, element_table};
 use freefall_client_core::protocol::DisplayInfo;
 use freefall_windows::win::{self, probe};
 use freefall_windows::winlist;
-use windows::Win32::Foundation::RECT;
-use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 
 const PAGE: &str = r##"<!doctype html>
 <html lang="en">
@@ -315,46 +313,7 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
     let (hwnd, info) = wait_window(&token, Duration::from_secs(30));
     let target = info.owner;
     proc.pid = Some(target.pid);
-    eprintln!(
-        "web dom fixture: window {hwnd} rect {:?} pid {} title {:?}",
-        info.rect,
-        target.pid,
-        probe::title(hwnd)
-    );
-    for child in probe::child_windows(hwnd) {
-        let class = probe::class_name(probe::hwnd(child));
-        let mut r = RECT::default();
-        // SAFETY: a plain read of a child window's rectangle.
-        unsafe {
-            let _ = GetWindowRect(probe::hwnd(child), &mut r);
-        }
-        eprintln!(
-            "web dom fixture: child {child} class {class:?} rect [{},{},{},{}]",
-            r.left,
-            r.top,
-            r.right - r.left,
-            r.bottom - r.top
-        );
-    }
-    let ports = win::dom::loopback_listeners(target.pid);
-    eprintln!("web dom fixture: target listeners {ports:?}");
-    for port in &ports {
-        eprintln!(
-            "web dom fixture: port {port} version {:?}",
-            freefall_client_core::dom::devtools_version(*port, Duration::from_millis(400))
-        );
-    }
-    for (h, w) in probe::windows().into_iter().filter(|(_, w)| w.on_screen).take(40) {
-        let class = probe::class_name(probe::hwnd(h));
-        if winlist::is_chromium_class(&class) {
-            eprintln!(
-                "web dom fixture: chromium window {h} pid {} title {:?} listeners {:?}",
-                w.owner.pid,
-                probe::title(h),
-                win::dom::loopback_listeners(w.owner.pid)
-            );
-        }
-    }
+    eprintln!("web dom fixture: window {hwnd} pid {} title {:?}", target.pid, probe::title(hwnd));
     let displays = win::capture::display_list();
     let display = display_for(info.rect, &displays);
     let region = [display.origin[0], display.origin[1], display.width_pt, display.height_pt];
@@ -362,120 +321,6 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
         info.rect[2].round().max(1.0) as u32,
         info.rect[3].round().max(1.0) as u32,
     ];
-    let window_frame = freefall_client_core::dom::frame_rect(info.rect, region, frame)
-        .expect("the bound window lies inside its display");
-    eprintln!("web dom fixture: region {region:?} frame {frame:?} window frame {window_frame:?}");
-    for port in &ports {
-        let pages = freefall_client_core::dom::page_targets(*port, Duration::from_millis(500))
-            .unwrap_or_else(|e| panic!("page targets error: {e}"));
-        eprintln!("web dom fixture: pages {pages:?}");
-        let page = freefall_client_core::dom::bound_page(&pages, &probe::title(hwnd))
-            .unwrap_or_else(|| panic!("no bound page in {pages:?}"));
-        eprintln!("web dom fixture: bound page {page:?}");
-        let mut cdp = freefall_client_core::dom::Cdp::connect(*port, &page.ws_path, Duration::from_millis(500))
-            .unwrap_or_else(|e| panic!("connect error: {e}"));
-        let _ = cdp.call("Accessibility.enable", serde_json::json!({}), Duration::from_millis(800));
-        let _ = cdp.call("DOM.enable", serde_json::json!({}), Duration::from_millis(800));
-        let eval = cdp
-            .call(
-                "Runtime.evaluate",
-                serde_json::json!({
-                    "expression": freefall_client_core::dom::VIEWPORT_JS,
-                    "returnByValue": true,
-                    "awaitPromise": false
-                }),
-                Duration::from_millis(800),
-            )
-            .unwrap_or_else(|e| panic!("viewport evaluation error: {e}"));
-        let vp_value = eval
-            .get("result")
-            .and_then(|r| r.get("value"))
-            .unwrap_or(&serde_json::Value::Null);
-        let vp = freefall_client_core::dom::Viewport::parse(vp_value);
-        eprintln!(
-            "web dom fixture: vp raw {vp_value} parsed {vp:?} rect {:?}",
-            vp.and_then(|v| v.frame_rect(region, frame))
-        );
-        let metrics = cdp
-            .call(
-                "Runtime.evaluate",
-                serde_json::json!({
-                    "expression": "({screenX:window.screenX,screenY:window.screenY,outerWidth:window.outerWidth,outerHeight:window.outerHeight,screenLeft:window.screenLeft,screenTop:window.screenTop,innerWidth:window.innerWidth,innerHeight:window.innerHeight,devicePixelRatio:window.devicePixelRatio})",
-                    "returnByValue": true,
-                    "awaitPromise": false
-                }),
-                Duration::from_millis(800),
-            )
-            .unwrap_or_else(|e| panic!("metrics evaluation error: {e}"));
-        eprintln!(
-            "web dom fixture: page metrics {}",
-            metrics.get("result").and_then(|r| r.get("value")).unwrap_or(&serde_json::Value::Null)
-        );
-        let snap = cdp
-            .call(
-                "DOMSnapshot.captureSnapshot",
-                serde_json::json!({"computedStyles": [], "includePaintOrder": false, "includeDOMRects": true}),
-                Duration::from_millis(800),
-            )
-            .unwrap_or_else(|e| panic!("DOM snapshot error: {e}"));
-        eprintln!(
-            "web dom fixture: snapshot keys {:?} documents {}",
-            snap.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()),
-            snap.get("documents").and_then(|v| v.as_array()).map_or(0, Vec::len)
-        );
-        let ax = cdp
-            .call("Accessibility.getFullAXTree", serde_json::json!({}), Duration::from_millis(800))
-            .unwrap_or_else(|e| panic!("AX tree error: {e}"));
-        eprintln!(
-            "web dom fixture: ax keys {:?} nodes {}",
-            ax.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()),
-            ax.get("nodes").and_then(|v| v.as_array()).map_or(0, Vec::len)
-        );
-        if let Some(vp) = vp {
-            let mapped = freefall_client_core::dom::nodes_from_cdp(
-                &ax,
-                &snap,
-                &vp,
-                region,
-                frame,
-                window_frame,
-                target,
-            );
-            eprintln!(
-                "web dom fixture: mapped {:?}",
-                mapped.as_ref().map(|(n, v)| (n.len(), *v))
-            );
-        }
-        let mut probe_ax = win::ax::WinAx::new(false, true).unwrap();
-        let _ = probe_ax.tree(target, region, frame);
-        let mut uia_only = win::ax::WinAx::new(false, false).unwrap();
-        if let Ok(tree) = uia_only.tree(target, region, frame) {
-            for n in nodes(&tree) {
-                if n.role == "document"
-                    || n.role == "window"
-                    || n.title.as_deref() == Some("Send report")
-                    || n.title.as_deref() == Some("Search items")
-                {
-                    eprintln!(
-                        "web dom fixture: uia role {} title {:?} rect {:?} source {:?} backend {:?}",
-                        n.role, n.title, n.rect, n.source, n.backend_id
-                    );
-                }
-            }
-        }
-        let r = freefall_client_core::dom::read_page(
-            &mut cdp,
-            Duration::from_millis(800),
-            region,
-            frame,
-            window_frame,
-            target,
-        );
-        match &r {
-            Ok((n, v, vp)) => eprintln!("web dom fixture: direct read {} nodes, view {v:?}, vp {vp:?}", n.len()),
-            Err(e) => panic!("direct read error: {e}"),
-        }
-    }
 
     let mut ax = win::ax::WinAx::new(false, true).unwrap();
     let deadline = Instant::now() + Duration::from_secs(35);
