@@ -79,8 +79,27 @@ done for every row.
   tray commands, plus the tray, history, shortcuts, settings and speech),
   clippy with warnings denied, rustfmt, the UI typecheck and pytest (152
   passed) as recorded in `clients/windows/README.md`.
-- **Local screen OCR and Set-of-Mark markers (opt-in)** – pending the Windows PC
-  and mixed-DPI / synthetic canvas proof described in `clients/windows/README.md`.
+- **Local screen OCR and Set-of-Mark markers (opt-in)** –
+  `cargo test --locked -p freefall-windows --lib win::ocr -- --nocapture`
+  passed on the Windows 10 22H2 test PC with the profile's Windows.Media.Ocr
+  language (no skip): it OCR'd `Send` from a GDI synthetic 1280x800 canvas
+  encoded as JPEG, mapped the box at 150% mixed DPI (1280x800 px of
+  853.33x533.33 pt) to global points and back, drew the numbered badge on the
+  decoded copy, verified the red marker and re-encoded JPEG, and returned the
+  JPEG untouched with no marks. The core session tests with the fake OCR
+  engine proved full-screen OCR-only tables (`source: "ocr"`, `role: "text"`,
+  untrusted), Private-mode fallback only when the accessibility table is
+  empty, password-field skipping by the bound target and by the app under
+  each line, pressing/clicking an OCR box centre (Background pid-events click
+  and dry-run planned), refusing `type`/`focus` on OCR text, and markers
+  carrying the same numbers as the table. The Windows tray, settings and UI
+  gained opt-in `ocr` and `set_of_mark` settings and `--ocr` /
+  `--set-of-mark` flags. On that PC the core tests (93 unit, 10 brain, 55
+  session, 4 spec), protocol (3 unit, 5 spec), Windows library (172, OCR test
+  included), clippy with warnings denied, rustfmt, the UI typecheck and the
+  targeted pytest suite were green. The macOS Swift Vision OCR, marker
+  painter and settings with `OCRTests.swift` are added but not built on that
+  PC: a Mac build and XCTest run remain.
 - **Browser and Electron DOM perception (opt-in)** –
   `cargo test --locked -p freefall-windows --test web_dom_windows` with
   `FREEFALL_WEB_DOM_FIXTURE=1` passed on the Windows 10 22H2 test PC with

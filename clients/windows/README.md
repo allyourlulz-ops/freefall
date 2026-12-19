@@ -769,6 +769,17 @@ frame is a JPEG of the primary display, the user's pointer and the foreground
 window stay where they were throughout Background, and the hooks turn the
 user's Esc twice into a stop while ignoring the agent's own tagged Esc.
 
+Local screen OCR and Set-of-Mark markers have their own tests:
+`win::ocr::tests::local_ocr_reads_a_synthetic_canvas_and_maps_mixed_dpi_boxes`
+runs Windows.Media.Ocr on a GDI synthetic canvas encoded as JPEG, maps the
+box at 150% mixed DPI (1280x800 px of 853.33x533.33 pt) to global points
+and back, checks the red numbered badge on the marked copy and the untouched
+JPEG with no marks; `tests/session_fake.rs` proves full-screen and
+Private-fallback OCR tables, password-field skipping, clicking an OCR box
+centre, refusing `type`/`focus` on OCR text and markers matching the table
+numbers. `cargo test --locked -p freefall-windows --lib` ran 172 tests on the
+Windows 10 22H2 PC, and the OCR test ran with `--nocapture` and no skip.
+
 The new decisions have unit tests on any OS: `--drive-consent` and the
 mode rules (`runner.rs`), open resolution on Windows paths (`open.rs`),
 the pointer lane and display scale (`pointer.rs`), UIPI integrity levels
