@@ -510,7 +510,10 @@ mod tests {
             ..Default::default()
         };
         let (table, _) = element_table(&[to_ax(&window, &start)], me, [400, 300]);
-        let button = table.iter().find(|e| e.title.as_deref() == Some("Send report")).unwrap();
+        let button = table
+            .iter()
+            .find(|e| e.title.as_deref() == Some("Send report"))
+            .unwrap();
         assert_eq!(button.role, "button");
         assert_eq!(button.source.as_deref(), Some("dom"));
         assert_eq!(button.locator.as_deref(), Some("role=button[name=\"Send report\"]"));

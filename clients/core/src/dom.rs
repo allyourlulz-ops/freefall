@@ -207,7 +207,10 @@ fn read_http(stream: &mut TcpStream, deadline: Instant) -> Result<Value, String>
     let status = head.lines().next().unwrap_or("");
     let mut parts = status.split_whitespace();
     let _proto = parts.next();
-    let code = parts.next().and_then(|c| c.parse::<u16>().ok()).ok_or("devtools answer without a status")?;
+    let code = parts
+        .next()
+        .and_then(|c| c.parse::<u16>().ok())
+        .ok_or("devtools answer without a status")?;
     if code != 200 {
         return Err(format!("devtools status {code}"));
     }
@@ -237,7 +240,9 @@ pub fn http_get(port: u16, path: &str, timeout: Duration) -> Result<Value, Strin
     let mut stream = TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("devtools connect: {e}"))?;
     let left = deadline.saturating_duration_since(Instant::now());
     let _ = stream.set_write_timeout(Some(left.max(Duration::from_millis(1))));
-    let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json\r\n\r\n");
+    let req = format!(
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json\r\n\r\n"
+    );
     stream
         .write_all(req.as_bytes())
         .map_err(|e| format!("devtools request: {e}"))?;
@@ -290,7 +295,10 @@ pub fn loopback_page_ws(url: &str, port: u16) -> Option<String> {
     if p.parse::<u16>().ok()? != port {
         return None;
     }
-    if !matches!(host.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost" | "[::1]" | "::1") {
+    if !matches!(
+        host.to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost" | "[::1]" | "::1"
+    ) {
         return None;
     }
     Some(path)
@@ -318,7 +326,12 @@ pub fn page_targets(port: u16, timeout: Duration) -> Result<Vec<PageTarget>, Str
         if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("file://")) {
             continue;
         }
-        out.push(PageTarget { id, title, url, ws_path });
+        out.push(PageTarget {
+            id,
+            title,
+            url,
+            ws_path,
+        });
     }
     Ok(out)
 }
@@ -369,10 +382,7 @@ pub fn bound_page<'a>(pages: &'a [PageTarget], window_title: &str) -> Option<&'a
     if pages.len() == 1 {
         return Some(&pages[0]);
     }
-    let exact: Vec<&PageTarget> = pages
-        .iter()
-        .filter(|p| exact_title(window_title, &p.title))
-        .collect();
+    let exact: Vec<&PageTarget> = pages.iter().filter(|p| exact_title(window_title, &p.title)).collect();
     if exact.len() == 1 {
         return Some(exact[0]);
     }
@@ -414,7 +424,8 @@ impl Cdp {
         let _ = stream.set_read_timeout(Some(timeout.max(Duration::from_millis(1))));
         let _ = stream.set_write_timeout(Some(timeout.max(Duration::from_millis(1))));
         let url = format!("ws://127.0.0.1:{port}{path}");
-        let (ws, _) = tungstenite::client::client(url.as_str(), stream).map_err(|e| format!("devtools page handshake: {e}"))?;
+        let (ws, _) =
+            tungstenite::client::client(url.as_str(), stream).map_err(|e| format!("devtools page handshake: {e}"))?;
         Ok(Cdp { ws, next: 0 })
     }
 
@@ -460,7 +471,10 @@ impl Cdp {
                         let m = err.get("message").and_then(Value::as_str).unwrap_or("unknown");
                         return Err(format!("devtools error: {m}"));
                     }
-                    return v.get("result").cloned().ok_or_else(|| "devtools answer without a result".into());
+                    return v
+                        .get("result")
+                        .cloned()
+                        .ok_or_else(|| "devtools answer without a result".into());
                 }
                 Message::Ping(p) => {
                     let _ = self.ws.send(Message::Pong(p));
@@ -523,9 +537,17 @@ pub fn read_page_in(
         timeout,
     )?;
     let ax = cdp.call("Accessibility.getFullAXTree", json!({}), timeout)?;
-    let (nodes, viewport) =
-        nodes_from_cdp_in(&ax, &snapshot, &vp, region, frame, window_frame, viewport_frame, binding)
-            .ok_or("web_dom: the page is not inside the bound window")?;
+    let (nodes, viewport) = nodes_from_cdp_in(
+        &ax,
+        &snapshot,
+        &vp,
+        region,
+        frame,
+        window_frame,
+        viewport_frame,
+        binding,
+    )
+    .ok_or("web_dom: the page is not inside the bound window")?;
     Ok((nodes, viewport, vp))
 }
 
@@ -656,7 +678,9 @@ pub fn clean_text(text: &str, max: usize) -> String {
 fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 80
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.'))
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.'))
 }
 
 /// A semantic locator: role and accessible name (`role=button[name="Send"]`),
@@ -745,7 +769,11 @@ fn parse_snapshot(snapshot: &Value) -> Option<HashMap<i64, SnapNode>> {
     let nodes = doc.get("nodes")?;
     let backend = nodes.get("backendNodeId")?.as_array()?;
     let attrs = nodes.get("attributes")?.as_array()?;
-    let strings = snapshot.get("strings").and_then(Value::as_array).map(|s| s.as_slice()).unwrap_or(&[]);
+    let strings = snapshot
+        .get("strings")
+        .and_then(Value::as_array)
+        .map(|s| s.as_slice())
+        .unwrap_or(&[]);
     let n = backend.len().min(attrs.len()).min(MAX_SNAP_NODES);
     let mut bounds: HashMap<usize, [f64; 4]> = HashMap::new();
     if let Some(layout) = doc.get("layout") {
@@ -798,11 +826,7 @@ fn parse_snapshot(snapshot: &Value) -> Option<HashMap<i64, SnapNode>> {
 fn ax_text(v: Option<&Value>) -> String {
     match v {
         Some(Value::String(s)) => s.clone(),
-        Some(Value::Object(o)) => o
-            .get("value")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
+        Some(Value::Object(o)) => o.get("value").and_then(Value::as_str).unwrap_or("").to_string(),
         _ => String::new(),
     }
 }
@@ -819,10 +843,7 @@ struct AxRec {
 }
 
 fn prop<'a>(props: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    props
-        .iter()
-        .find(|(k, _)| k == name)
-        .map(|(_, v)| v.as_str())
+    props.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
 }
 
 fn parse_ax(ax: &Value) -> Option<HashMap<String, AxRec>> {
@@ -847,12 +868,7 @@ fn parse_ax(ax: &Value) -> Option<HashMap<String, AxRec>> {
         let children = n
             .get("childIds")
             .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect()
-            })
+            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
             .unwrap_or_default();
         out.insert(
             id.to_string(),
@@ -922,8 +938,8 @@ fn walk(id: &str, recs: &HashMap<String, AxRec>, ctx: &mut Ctx, depth: usize) ->
             .collect();
     }
     let snap = rec.backend.and_then(|b| ctx.snap.get(&b));
-    let secure = prop(&rec.props, "protected").is_some_and(|v| v == "true")
-        || snap.is_some_and(|s| is_secure_input(&s.attrs));
+    let secure =
+        prop(&rec.props, "protected").is_some_and(|v| v == "true") || snap.is_some_and(|s| is_secure_input(&s.attrs));
     if secure {
         return Vec::new(); // never listed, its value never read, nothing under it
     }
@@ -959,9 +975,7 @@ fn walk(id: &str, recs: &HashMap<String, AxRec>, ctx: &mut Ctx, depth: usize) ->
     let disabled = prop(&rec.props, "disabled").is_some_and(|v| v == "true")
         || attrs.iter().any(|(k, _)| k == "disabled")
         || attr(attrs, "aria-disabled").eq_ignore_ascii_case("true");
-    let rect = snap
-        .and_then(|s| s.bounds)
-        .and_then(|b| to_frame(b, ctx));
+    let rect = snap.and_then(|s| s.bounds).and_then(|b| to_frame(b, ctx));
     let Some(rect) = rect else {
         return children; // no layout box, or not visible in the viewport
     };
@@ -1150,13 +1164,19 @@ mod tests {
         ];
         assert_eq!(bound_page(&tabs, "Report - Q3 - Google Chrome").unwrap().id, "b");
         assert_eq!(bound_page(&tabs, "Report - Q3 - Vivaldi").unwrap().id, "b");
-        assert_eq!(bound_page(&tabs, "Report - Q3 - Microsoft\u{200B} Edge").unwrap().id, "b");
+        assert_eq!(
+            bound_page(&tabs, "Report - Q3 - Microsoft\u{200B} Edge").unwrap().id,
+            "b"
+        );
         assert_eq!(bound_page(&tabs, "Settings — My Electron App").unwrap().id, "c");
         assert_eq!(bound_page(&tabs, "Report - Q3").unwrap().id, "b");
         // No title matches: nothing is attached (a background tab is never read).
         assert!(bound_page(&tabs, "Some Other Window").is_none());
         // Two pages match: ambiguous, refused.
-        let twice = vec![page("a", "Inbox", "https://a.example/"), page("b", "Inbox", "https://b.example/")];
+        let twice = vec![
+            page("a", "Inbox", "https://a.example/"),
+            page("b", "Inbox", "https://b.example/"),
+        ];
         assert!(bound_page(&twice, "Inbox - Google Chrome").is_none());
         // An app's only page is its own, whatever the window title.
         assert_eq!(bound_page(&tabs[..1], "My App").unwrap().id, "a");
@@ -1215,7 +1235,10 @@ mod tests {
     fn password_and_secure_fields_are_never_listed() {
         assert!(is_secure_input(&[("type".into(), "password".into())]));
         assert!(is_secure_input(&[("type".into(), "PASSWORD".into())]));
-        assert!(is_secure_input(&[("autocomplete".into(), "section-blue cc-number".into())]));
+        assert!(is_secure_input(&[(
+            "autocomplete".into(),
+            "section-blue cc-number".into()
+        )]));
         assert!(is_secure_input(&[("autocomplete".into(), "one-time-code".into())]));
         assert!(!is_secure_input(&[("type".into(), "text".into())]));
         assert!(!is_secure_input(&[("autocomplete".into(), "email".into())]));
@@ -1234,10 +1257,25 @@ mod tests {
         ]});
         let snap = snapshot(&[
             ("#document", 10, &[], Some([0.0, 0.0, 800.0, 600.0])),
-            ("BUTTON", 11, &[("aria-description", "Sends the report to the team")], Some([10.0, 20.0, 100.0, 30.0])),
-            ("INPUT", 12, &[("type", "password"), ("placeholder", "Password")], Some([10.0, 70.0, 200.0, 24.0])),
+            (
+                "BUTTON",
+                11,
+                &[("aria-description", "Sends the report to the team")],
+                Some([10.0, 20.0, 100.0, 30.0]),
+            ),
+            (
+                "INPUT",
+                12,
+                &[("type", "password"), ("placeholder", "Password")],
+                Some([10.0, 70.0, 200.0, 24.0]),
+            ),
             ("A", 13, &[("id", "more-link")], Some([10.0, 110.0, 80.0, 20.0])),
-            ("DIV", 14, &[("role", "alertdialog")], Some([200.0, 100.0, 300.0, 150.0])),
+            (
+                "DIV",
+                14,
+                &[("role", "alertdialog")],
+                Some([200.0, 100.0, 300.0, 150.0]),
+            ),
             ("P", 15, &[], Some([210.0, 120.0, 200.0, 20.0])),
             ("BUTTON", 16, &[], Some([210.0, 180.0, 60.0, 24.0])),
         ]);
@@ -1245,7 +1283,16 @@ mod tests {
         // The password's value is in the accessibility answer: never sent.
         axv["nodes"][2]["value"] = json!({"type": "string", "value": "hunter2"});
         axv["nodes"][1]["description"] = json!({"type": "string", "value": "Sends the report to the team"});
-        let (nodes, view) = nodes_from_cdp(&axv, &snap, &vp(), [0.0, 0.0, 1280.0, 800.0], [1280, 800], [0, 0, 1280, 800], APP).unwrap();
+        let (nodes, view) = nodes_from_cdp(
+            &axv,
+            &snap,
+            &vp(),
+            [0.0, 0.0, 1280.0, 800.0],
+            [1280, 800],
+            [0, 0, 1280, 800],
+            APP,
+        )
+        .unwrap();
         assert_eq!(view, [100, 100, 800, 600]);
         let (table, _) = crate::privacy::element_table(&nodes, APP, [1280, 800]);
         let find = |name: &str| table.iter().find(|e| e.title.as_deref() == Some(name)).cloned();
@@ -1274,14 +1321,37 @@ mod tests {
             ("#document", 20, &[], Some([0.0, 0.0, 800.0, 600.0])),
             ("BUTTON", 21, &[("id", "shadow-button")], Some([20.0, 20.0, 90.0, 28.0])),
         ]);
-        let (rows, _) = nodes_from_cdp(&json!({"nodes": shadow_button}), &snap2, &vp(), [0.0, 0.0, 1280.0, 800.0], [1280, 800], [0, 0, 1280, 800], APP).unwrap();
+        let (rows, _) = nodes_from_cdp(
+            &json!({"nodes": shadow_button}),
+            &snap2,
+            &vp(),
+            [0.0, 0.0, 1280.0, 800.0],
+            [1280, 800],
+            [0, 0, 1280, 800],
+            APP,
+        )
+        .unwrap();
         let (t2, _) = crate::privacy::element_table(&rows, APP, [1280, 800]);
         let b = t2.iter().find(|e| e.title.as_deref() == Some("Inside shadow")).unwrap();
         assert_eq!(b.locator.as_deref(), Some("role=button[name=\"Inside shadow\"]"));
         // A page outside the bound window is refused.
-        assert!(nodes_from_cdp(&axv, &snap, &vp(), [0.0, 0.0, 1280.0, 800.0], [1280, 800], [0, 0, 50, 50], APP).is_none());
+        assert!(
+            nodes_from_cdp(
+                &axv,
+                &snap,
+                &vp(),
+                [0.0, 0.0, 1280.0, 800.0],
+                [1280, 800],
+                [0, 0, 50, 50],
+                APP
+            )
+            .is_none()
+        );
         // An element scrolled out of the viewport is not listed.
-        let scrolled = Viewport { scroll_y: 400.0, ..vp() };
+        let scrolled = Viewport {
+            scroll_y: 400.0,
+            ..vp()
+        };
         let ax_small = json!({"nodes": [
             ax_node("1", "RootWebArea", "Page", 10, &["2"]),
             ax_node("2", "button", "Top", 11, &[]),
@@ -1292,7 +1362,16 @@ mod tests {
         ]);
         let mut s2v = snap_small;
         s2v["documents"][0]["scrollOffsetY"] = json!(400.0);
-        let (rows, _) = nodes_from_cdp(&ax_small, &s2v, &scrolled, [0.0, 0.0, 1280.0, 800.0], [1280, 800], [0, 0, 1280, 800], APP).unwrap();
+        let (rows, _) = nodes_from_cdp(
+            &ax_small,
+            &s2v,
+            &scrolled,
+            [0.0, 0.0, 1280.0, 800.0],
+            [1280, 800],
+            [0, 0, 1280, 800],
+            APP,
+        )
+        .unwrap();
         let names: Vec<_> = rows.iter().flat_map(collect).map(|n| n.title.clone()).collect();
         assert!(!names.contains(&Some("Top".to_string())), "scrolled off: {names:?}");
     }
@@ -1358,19 +1437,14 @@ mod tests {
         // The UIA document rectangle is the real viewport: CSS rects map from
         // it, and it is returned as the viewport.
         let viewport = [62, 105, 587, 495];
-        let (rows, view) = nodes_from_cdp_in(
-            &ax,
-            &snap,
-            &vp,
-            region,
-            frame,
-            window_frame,
-            Some(viewport),
-            APP,
-        )
-        .unwrap();
+        let (rows, view) =
+            nodes_from_cdp_in(&ax, &snap, &vp, region, frame, window_frame, Some(viewport), APP).unwrap();
         assert_eq!(view, viewport);
-        let send = rows.iter().flat_map(collect).find(|n| n.title.as_deref() == Some("Send")).unwrap();
+        let send = rows
+            .iter()
+            .flat_map(collect)
+            .find(|n| n.title.as_deref() == Some("Send"))
+            .unwrap();
         assert_eq!(send.rect, [68, 120, 57, 22]);
     }
 
@@ -1401,7 +1475,10 @@ mod tests {
     }
 
     fn answer(stream: &mut TcpStream, body: &str) {
-        let r = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        let r = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
         let _ = stream.write_all(r.as_bytes());
     }
 
@@ -1443,7 +1520,9 @@ mod tests {
                 let method = v["method"].as_str().unwrap();
                 let result = match method {
                     "Accessibility.enable" | "DOM.enable" => json!({}),
-                    "Runtime.evaluate" => json!({"result": {"type": "object", "value": {"scrollX": 0, "scrollY": 0, "innerWidth": 800, "innerHeight": 600, "devicePixelRatio": 1, "screenLeft": 100, "screenTop": 100}}}),
+                    "Runtime.evaluate" => {
+                        json!({"result": {"type": "object", "value": {"scrollX": 0, "scrollY": 0, "innerWidth": 800, "innerHeight": 600, "devicePixelRatio": 1, "screenLeft": 100, "screenTop": 100}}})
+                    }
                     "DOMSnapshot.captureSnapshot" => {
                         let mut s = snap.clone();
                         s["documents"][0]["scrollOffsetX"] = json!(0.0);
@@ -1453,7 +1532,8 @@ mod tests {
                     "Accessibility.getFullAXTree" => ax.clone(),
                     _ => json!({}),
                 };
-                ws.send(Message::text(json!({"id": id, "result": result}).to_string())).unwrap();
+                ws.send(Message::text(json!({"id": id, "result": result}).to_string()))
+                    .unwrap();
             }
         });
         let version = devtools_version(port, Duration::from_secs(2)).unwrap();
@@ -1463,7 +1543,15 @@ mod tests {
         assert_eq!(pages[0].title, "Fixture");
         let page = bound_page(&pages, "Fixture - Google Chrome").unwrap();
         let mut cdp = Cdp::connect(port, &page.ws_path, Duration::from_secs(2)).unwrap();
-        let (nodes, view, seen_vp) = read_page(&mut cdp, Duration::from_secs(2), [0.0, 0.0, 1280.0, 800.0], [1280, 800], [0, 0, 1280, 800], APP).unwrap();
+        let (nodes, view, seen_vp) = read_page(
+            &mut cdp,
+            Duration::from_secs(2),
+            [0.0, 0.0, 1280.0, 800.0],
+            [1280, 800],
+            [0, 0, 1280, 800],
+            APP,
+        )
+        .unwrap();
         assert_eq!(view, [100, 100, 800, 600]);
         assert_eq!((seen_vp.width, seen_vp.height, seen_vp.dpr), (800.0, 600.0, 1.0));
         let (table, _) = crate::privacy::element_table(&nodes, APP, [1280, 800]);

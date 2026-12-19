@@ -34,7 +34,8 @@ use windows::Win32::UI::Accessibility::{
     UIA_ClassNamePropertyId, UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId, UIA_HelpTextPropertyId,
     UIA_InvokePatternId, UIA_IsDialogPropertyId, UIA_IsEnabledPropertyId, UIA_IsPasswordPropertyId,
     UIA_LegacyIAccessiblePatternId, UIA_NamePropertyId, UIA_PROPERTY_ID, UIA_ProcessIdPropertyId,
-    UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_TogglePatternId, UIA_ValuePatternId, UIA_WindowIsModalPropertyId,
+    UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
+    UIA_WindowIsModalPropertyId,
 };
 use windows::core::BSTR;
 
@@ -385,11 +386,7 @@ fn outside_rect(node: &AxNode, viewport: [i64; 4]) -> Option<AxNode> {
         return None;
     }
     let mut kept = node.clone();
-    kept.children = node
-        .children
-        .iter()
-        .filter_map(|c| outside_rect(c, viewport))
-        .collect();
+    kept.children = node.children.iter().filter_map(|c| outside_rect(c, viewport)).collect();
     Some(kept)
 }
 
@@ -456,7 +453,9 @@ impl WinAx {
                 match action {
                     AxAction::Press => dom.press(&node, super::dom::READ_TIMEOUT).map(|()| "dom-press"),
                     AxAction::Focus => dom.focus(backend, super::dom::READ_TIMEOUT).map(|()| "dom-focus"),
-                    AxAction::Insert(text) => dom.insert(backend, text, super::dom::READ_TIMEOUT).map(|()| "dom-insert"),
+                    AxAction::Insert(text) => dom
+                        .insert(backend, text, super::dom::READ_TIMEOUT)
+                        .map(|()| "dom-insert"),
                 }
             }
             None => return Err("stale_target".into()),
@@ -573,10 +572,12 @@ impl Accessibility for WinAx {
         let start = probe::memo_start_time();
         let found = match uia::locate(&self.last, element, &start, target) {
             Some(found) => found.clone(),
-            None if element.source.as_deref() == Some("dom") => match uia::locate_dom(&self.last, element, &start, target) {
-                Some(found) => found.clone(),
-                None => return self.act_dom(element, action),
-            },
+            None if element.source.as_deref() == Some("dom") => {
+                match uia::locate_dom(&self.last, element, &start, target) {
+                    Some(found) => found.clone(),
+                    None => return self.act_dom(element, action),
+                }
+            }
             None => return Err("stale_target".into()),
         };
         let live = self.store.get(found.handle).ok_or("stale_target")?.clone();

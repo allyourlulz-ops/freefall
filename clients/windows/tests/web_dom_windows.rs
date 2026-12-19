@@ -78,7 +78,11 @@ fn enabled() -> bool {
 fn browser_exe() -> PathBuf {
     if let Ok(path) = std::env::var("FREEFALL_WEB_DOM_BROWSER") {
         let path = PathBuf::from(path);
-        assert!(path.is_file(), "FREEFALL_WEB_DOM_BROWSER is not a file: {}", path.display());
+        assert!(
+            path.is_file(),
+            "FREEFALL_WEB_DOM_BROWSER is not a file: {}",
+            path.display()
+        );
         return path;
     }
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
@@ -89,8 +93,12 @@ fn browser_exe() -> PathBuf {
     candidates.push(PathBuf::from(r"C:\Program Files\Vivaldi\Application\vivaldi.exe"));
     candidates.push(PathBuf::from(r"C:\Program Files (x86)\Vivaldi\Application\vivaldi.exe"));
     candidates.push(PathBuf::from(r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
-    candidates.push(PathBuf::from(r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"));
-    candidates.push(PathBuf::from(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"));
+    candidates.push(PathBuf::from(
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    ));
+    candidates.push(PathBuf::from(
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    ));
     candidates.push(PathBuf::from(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"));
     candidates.push(PathBuf::from(r"C:\Program Files\Chromium\Application\chrome.exe"));
     candidates
@@ -131,7 +139,11 @@ fn serve(page: String) -> (u16, Arc<AtomicBool>) {
                     let mut buf = [0u8; 4096];
                     let n = stream.read(&mut buf).unwrap_or(0);
                     let req = String::from_utf8_lossy(&buf[..n]);
-                    let path = req.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/");
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("/");
                     if path == "/favicon.ico" {
                         reply(&mut stream, "", "204 No Content", "image/x-icon");
                     } else {
@@ -196,17 +208,15 @@ fn nodes(nodes: &[AxNode]) -> Vec<&AxNode> {
 
 fn dom_node<'a>(nodes: &[&'a AxNode], role: &str, title: &str) -> Option<&'a AxNode> {
     nodes.iter().copied().find(|n| {
-        n.source == Some("dom")
-            && n.backend_id.is_some()
-            && n.role == role
-            && n.title.as_deref() == Some(title)
+        n.source == Some("dom") && n.backend_id.is_some() && n.role == role && n.title.as_deref() == Some(title)
     })
 }
 
 fn aria_node<'a>(nodes: &[&'a AxNode], role: &str, title: &str) -> Option<&'a AxNode> {
-    nodes.iter().copied().find(|n| {
-        n.source == Some("dom") && n.role == role && n.title.as_deref() == Some(title)
-    })
+    nodes
+        .iter()
+        .copied()
+        .find(|n| n.source == Some("dom") && n.role == role && n.title.as_deref() == Some(title))
 }
 
 fn has_text(nodes: &[AxNode], text: &str) -> bool {
@@ -315,7 +325,12 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
     proc.pid = Some(target.pid);
     let displays = win::capture::display_list();
     let display = display_for(info.rect, &displays);
-    let region = [display.origin[0], display.origin[1], display.width_pt, display.height_pt];
+    let region = [
+        display.origin[0],
+        display.origin[1],
+        display.width_pt,
+        display.height_pt,
+    ];
     let frame = [
         info.rect[2].round().max(1.0) as u32,
         info.rect[3].round().max(1.0) as u32,
@@ -348,13 +363,20 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
     assert_eq!(search.placeholder.as_deref(), Some("Search items"));
     assert_eq!(search.locator.as_deref(), Some(r#"role=textbox[name="Search items"]"#));
     let remember = dom_node(&all, "checkbox", "Remember me").expect("the checkbox");
-    assert_eq!(remember.locator.as_deref(), Some(r#"role=checkbox[name="Remember me"]"#));
+    assert_eq!(
+        remember.locator.as_deref(),
+        Some(r#"role=checkbox[name="Remember me"]"#)
+    );
     let shadow = dom_node(&all, "button", "Inside shadow").expect("the shadow DOM button");
     assert_eq!(shadow.locator.as_deref(), Some(r#"role=button[name="Inside shadow"]"#));
-    assert!(has_text(&tree, &format!("Freefall DOM Fixture {token}")), "the page's own text is read");
+    assert!(
+        has_text(&tree, &format!("Freefall DOM Fixture {token}")),
+        "the page's own text is read"
+    );
     assert!(has_text(&tree, "Nothing yet"), "the status text is read");
     assert!(
-        !all.iter().any(|n| n.title.as_deref() == Some("Password") || n.value.as_deref() == Some("hunter2")),
+        !all.iter()
+            .any(|n| n.title.as_deref() == Some("Password") || n.value.as_deref() == Some("hunter2")),
         "the password field is never listed: {:?}",
         summary(&tree)
     );
@@ -381,7 +403,9 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
     assert_eq!(send_row.locator.as_deref(), Some(r#"role=button[name="Send report"]"#));
     assert!(send_row.n.is_some());
     assert!(
-        !table.iter().any(|e| e.title.as_deref() == Some("Password") || e.value.as_deref() == Some("hunter2")),
+        !table
+            .iter()
+            .any(|e| e.title.as_deref() == Some("Password") || e.value.as_deref() == Some("hunter2")),
         "the password field is never in the table"
     );
     let search_row = table
@@ -390,7 +414,9 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
         .unwrap_or_else(|| panic!("no DOM search field in {table:?}"));
 
     // Acting on the element table's row clicks the page's own button.
-    let via = ax.act(target, send_row, &AxAction::Press).expect("press the page's send button");
+    let via = ax
+        .act(target, send_row, &AxAction::Press)
+        .expect("press the page's send button");
     assert!(matches!(via, "dom-press" | "ax-press"), "pressed through {via}");
     let deadline = Instant::now() + Duration::from_secs(12);
     loop {
@@ -407,7 +433,10 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
     let via = ax
         .act(target, search_row, &AxAction::Insert("hello".into()))
         .expect("type into the page's search field");
-    assert!(matches!(via, "dom-insert" | "ax-value" | "ax-insert"), "typed through {via}");
+    assert!(
+        matches!(via, "dom-insert" | "ax-value" | "ax-insert"),
+        "typed through {via}"
+    );
     let deadline = Instant::now() + Duration::from_secs(12);
     let after_insert = loop {
         if let Ok(tree) = ax.tree(target, region, frame) {
@@ -422,7 +451,10 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
     let after_insert_nodes = nodes(&after_insert);
     let search_now = dom_node(&after_insert_nodes, "field", "Search items").expect("the search field after typing");
     assert_eq!(search_now.value.as_deref(), Some("hello"));
-    assert!(!has_text(&after_insert, "hunter2"), "the password value is still never read");
+    assert!(
+        !has_text(&after_insert, "hunter2"),
+        "the password value is still never read"
+    );
 
     // UI Automation was turned on for the bound Chromium window: an ordinary
     // UIA read now finds the page's button and its ARIA locator, with the

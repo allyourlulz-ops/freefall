@@ -211,7 +211,11 @@ pub fn child_windows(h: isize) -> Vec<isize> {
     let mut children: Vec<HWND> = Vec::new();
     // SAFETY: the callback only pushes into `children`, which outlives the call.
     unsafe {
-        let _ = EnumChildWindows(Some(hwnd(h)), Some(collect), LPARAM(&mut children as *mut Vec<HWND> as isize));
+        let _ = EnumChildWindows(
+            Some(hwnd(h)),
+            Some(collect),
+            LPARAM(&mut children as *mut Vec<HWND> as isize),
+        );
     }
     children.into_iter().map(|c| c.0 as isize).collect()
 }
