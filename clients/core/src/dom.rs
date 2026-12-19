@@ -1297,6 +1297,83 @@ mod tests {
         assert!(!names.contains(&Some("Top".to_string())), "scrolled off: {names:?}");
     }
 
+    #[test]
+    fn snapshot_attributes_are_read_through_the_string_table() {
+        // Chrome DevTools Protocol puts attribute names and values in the
+        // snapshot's string table; the old fake snapshots used plain strings.
+        let mut snap = snapshot(&[
+            ("#document", 10, &[], Some([0.0, 0.0, 800.0, 600.0])),
+            ("INPUT", 11, &[], Some([10.0, 20.0, 200.0, 24.0])),
+            ("INPUT", 12, &[], Some([10.0, 50.0, 200.0, 24.0])),
+        ]);
+        snap["strings"] = json!(["placeholder", "Search items", "type", "password"]);
+        snap["documents"][0]["nodes"]["attributes"] = json!([[], [0, 1], [2, 3]]);
+        let ax = json!({"nodes": [
+            ax_node("1", "RootWebArea", "Page", 10, &["2", "3"]),
+            ax_node("2", "textField", "Search", 11, &[]),
+            ax_node("3", "textField", "Secret", 12, &[]),
+        ]});
+        let (rows, _) = nodes_from_cdp(
+            &ax,
+            &snap,
+            &vp(),
+            [0.0, 0.0, 1280.0, 800.0],
+            [1280, 800],
+            [0, 0, 1280, 800],
+            APP,
+        )
+        .unwrap();
+        let all: Vec<_> = rows.iter().flat_map(collect).collect();
+        let search = all.iter().find(|n| n.title.as_deref() == Some("Search")).unwrap();
+        assert_eq!(search.placeholder.as_deref(), Some("Search items"));
+        // The password field is identified through its resolved `type`
+        // attribute and dropped, with its value, before the table.
+        assert!(all.iter().all(|n| n.title.as_deref() != Some("Secret")));
+    }
+
+    #[test]
+    fn an_explicit_page_viewport_maps_css_rects_into_the_frame() {
+        let ax = json!({"nodes": [
+            ax_node("1", "RootWebArea", "Page", 10, &["2"]),
+            ax_node("2", "button", "Send", 11, &[]),
+        ]});
+        let snap = snapshot(&[
+            ("#document", 10, &[], Some([0.0, 0.0, 1037.0, 674.0])),
+            ("BUTTON", 11, &[], Some([10.0, 20.0, 100.0, 30.0])),
+        ]);
+        let vp = Viewport {
+            width: 1037.0,
+            height: 674.0,
+            dpr: 1.0,
+            screen_left: 60.0,
+            screen_top: 60.0,
+            ..vp()
+        };
+        let region = [0.0, 0.0, 1920.0, 1080.0];
+        let frame = [1086, 793];
+        let window_frame = [38, 44, 614, 582];
+        // The page's own screenLeft is the outer window: its viewport frame
+        // starts left of the window's extended bounds and is refused.
+        assert!(nodes_from_cdp(&ax, &snap, &vp, region, frame, window_frame, APP).is_none());
+        // The UIA document rectangle is the real viewport: CSS rects map from
+        // it, and it is returned as the viewport.
+        let viewport = [62, 105, 587, 495];
+        let (rows, view) = nodes_from_cdp_in(
+            &ax,
+            &snap,
+            &vp,
+            region,
+            frame,
+            window_frame,
+            Some(viewport),
+            APP,
+        )
+        .unwrap();
+        assert_eq!(view, viewport);
+        let send = rows.iter().flat_map(collect).find(|n| n.title.as_deref() == Some("Send")).unwrap();
+        assert_eq!(send.rect, [68, 120, 57, 22]);
+    }
+
     fn collect(n: &AxNode) -> Vec<AxNode> {
         let mut out = vec![n.clone()];
         for c in &n.children {

@@ -310,10 +310,9 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
         pid: None,
     };
 
-    let (hwnd, info) = wait_window(&token, Duration::from_secs(30));
+    let (_, info) = wait_window(&token, Duration::from_secs(30));
     let target = info.owner;
     proc.pid = Some(target.pid);
-    eprintln!("web dom fixture: window {hwnd} pid {} title {:?}", target.pid, probe::title(hwnd));
     let displays = win::capture::display_list();
     let display = display_for(info.rect, &displays);
     let region = [display.origin[0], display.origin[1], display.width_pt, display.height_pt];
@@ -324,20 +323,23 @@ fn the_bound_browser_page_is_read_and_acted_on_through_the_dom() {
 
     let mut ax = win::ax::WinAx::new(false, true).unwrap();
     let deadline = Instant::now() + Duration::from_secs(35);
+    let mut last = String::new();
     let tree = loop {
         match ax.tree(target, region, frame) {
             Ok(tree) if dom_node(&nodes(&tree), "button", "Send report").is_some() => break tree,
-            Ok(tree) => eprintln!("web dom fixture: no DOM rows yet: {:?}", summary(&tree)),
-            Err(e) => eprintln!("web dom fixture: tree failed: {e}"),
+            Ok(tree) => last = format!("DOM rows: {:?}", summary(&tree)),
+            Err(e) => last = format!("tree failed: {e}"),
         }
-        assert!(Instant::now() < deadline, "the bound page's DOM rows never arrived");
+        assert!(
+            Instant::now() < deadline,
+            "the bound page's DOM rows never arrived ({last})"
+        );
         std::thread::sleep(Duration::from_millis(500));
     };
 
     // DOM roles, names, ARIA text, shadow DOM and semantic locators.
     let all = nodes(&tree);
     let send = dom_node(&all, "button", "Send report").expect("the send button");
-    eprintln!("web dom fixture: send {send:?}");
     assert_eq!(send.label.as_deref(), Some("Sends the report to the team"));
     assert_eq!(send.locator.as_deref(), Some(r#"role=button[name="Send report"]"#));
     assert!(send.backend_id.is_some(), "a DevTools row carries its backend node");
