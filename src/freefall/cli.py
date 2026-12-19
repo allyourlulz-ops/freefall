@@ -1826,7 +1826,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
     )
     ep = esub.add_parser("replay", help="replay a saved trace without a model")
-    ep.add_argument("trace_path", help="trace JSON written by `freefall eval --trace`")
+    ep.add_argument("trace_path", nargs="?", help="trace JSON written by `freefall eval --trace`")
     ep.add_argument("--seed", dest="seed_replay", type=int, default=None)
     ep.add_argument("--json", dest="json_replay", action="store_true")
     ep.add_argument("--out", dest="out_replay", default=None)
