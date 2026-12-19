@@ -26,7 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from .model import TraceRecorder, parse_action_line
+from .model import TraceRecorder, check_requirement, parse_action_line
 
 FIXTURE_NAMES = ("windows_fixture", "browser", "electron", "ocr")
 ALIASES = {"windows": "windows_fixture", "windows-fixture": "windows_fixture"}
@@ -754,8 +754,6 @@ def run_scripted_task(task: FixtureTask, *, attempt: int = 1, seed: int = 1, mod
         for obs in reversed(rec.trace["observations"]):
             if obs.get("eligible") is False:
                 continue
-            from .model import check_requirement
-
             if check_requirement(spec, obs):
                 chosen = obs
                 break

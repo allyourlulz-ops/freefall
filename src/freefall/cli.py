@@ -1440,7 +1440,7 @@ def _eval_text(report: dict) -> str:
         f"  recovery rate             {s['recovery_rate'] * 100:6.1f}%  "
         f"({c['recoveries']}/{c['failed_actions']})",
         f"  human interventions/task  {s['human_interventions_per_task']:6.2f}  ({c['human_interventions']})",
-        f"  steps/task                {s['steps_per_task']:6.2f}  ({c['steps']})",
+        f"  steps/task                {s['steps_per_task']:6.2f}  ({s['steps']})",
         f"  cost/task (USD)           {s['cost_per_task']:6.4f}  ({s['cost_usd']:.4f})",
         f"  evidence-gated completion {c['requirements_met']}/{c['requirements']} requirements, "
         f"{c['evidence_eligible']}/{c['evidence']} eligible evidence, "
@@ -1463,7 +1463,7 @@ def cmd_eval(args) -> int:
     command = getattr(args, "eval_cmd", None) or "run"
     json_out = _eval_flag(args, "json")
     out_path = _eval_value(args, "out")
-    seed_value = _eval_value(args, "seed", 1)
+    seed_value = _eval_value(args, "seed")
     seed = 1 if seed_value is None else int(seed_value)
     try:
         if command == "replay":
@@ -1481,7 +1481,7 @@ def cmd_eval(args) -> int:
                 if not traces:
                     print("error: trace contains no runs", file=sys.stderr)
                     return 1
-                report = replay_traces(traces, seed=seed)
+                report = replay_traces(traces, seed=None if seed_value is None else seed)
             except ReplayError as exc:
                 print(f"error: replay failed: {exc}", file=sys.stderr)
                 return 1
@@ -1784,11 +1784,11 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument(
         "--fixture",
         dest="fixture",
-        default="all",
+        default=None,
         help="all, windows, windows-fixture, browser, electron or ocr (comma list allowed)",
     )
-    ev.add_argument("--runs", dest="runs", type=int, default=1, help="attempts per task (default 1)")
-    ev.add_argument("--seed", dest="seed", type=int, default=1)
+    ev.add_argument("--runs", dest="runs", type=int, default=None, help="attempts per task (default 1)")
+    ev.add_argument("--seed", dest="seed", type=int, default=None)
     ev.add_argument("--json", dest="json", action="store_true", help="one JSON object (same format on Windows and macOS)")
     ev.add_argument("--out", dest="out", help="write the JSON report here")
     ev.add_argument("--trace", dest="trace", help="write the evaluation trace here")
@@ -1803,7 +1803,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--windows-fixture",
         dest="windows_fixture",
         choices=["scripted", "real", "auto"],
-        default="scripted",
+        default=None,
         help="use the deterministic scripted Windows fixture (default), the real one on Windows, or auto",
     )
     esub = ev.add_subparsers(dest="eval_cmd")

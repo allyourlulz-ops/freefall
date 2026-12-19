@@ -18,6 +18,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 from typing import Any
 
 SCHEMA = "freefall.eval.v1"
@@ -648,8 +649,6 @@ def finalize_trace(trace: dict) -> dict:
 
 def parse_action_line(line: str) -> dict:
     """The small command grammar the scripted fixtures write."""
-    import re
-
     line = (line or "").strip()
     m = re.match(r'^(type|press|focus)\s+#(\d+)(?:\s+"(.*)")?$', line)
     if m:
