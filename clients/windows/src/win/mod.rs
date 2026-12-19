@@ -15,6 +15,7 @@ pub mod input;
 pub mod jpeg;
 pub mod monitor;
 pub mod notesmodel;
+pub mod ocr;
 pub mod overlay;
 pub mod probe;
 pub mod speech;
@@ -75,13 +76,15 @@ pub fn find_target(name: &str) -> Result<TargetBinding, String> {
     )
 }
 
-/// Capture, UI Automation, input, the process probe, the desktop (apps and
-/// folders, the pointer, the frontmost app and the clipboard), the
-/// overlay (drawings, the companion and Guide's pointer), spoken replies
-/// (the on-device or cloud voice) and push-to-talk capture. `target` is
-/// the bound instance in Private mode; None for full screen. `background`
-/// is background mode (no pointer moves, no focus changes). `web_dom` is
-/// the opt-in browser and Electron perception path (the bound page's DOM).
+/// Capture, UI Automation, local screen OCR (Windows.Media.Ocr, only when
+/// the user turns it on), Set-of-Mark markers, input, the process probe, the
+/// desktop (apps and folders, the pointer, the frontmost app and the
+/// clipboard), the overlay (drawings, the companion and Guide's pointer),
+/// spoken replies (the on-device or cloud voice) and push-to-talk capture.
+/// `target` is the bound instance in Private mode; None for full screen.
+/// `background` is background mode (no pointer moves, no focus changes).
+/// `web_dom` is the opt-in browser and Electron perception path (the bound
+/// page's DOM).
 pub fn backends(
     target: Option<TargetBinding>,
     exclude: Vec<String>,
@@ -91,6 +94,8 @@ pub fn backends(
     Ok(Backends {
         capture: Box::new(capture::WinCapture::new(target, exclude)?),
         ax: Box::new(ax::WinAx::new(background, web_dom)?),
+        ocr: Box::new(ocr::WinOcr::new()),
+        markers: Box::new(ocr::WinMarkers::new()?),
         input: Box::new(input::WinInput::default()),
         probe: Box::new(probe::WinProbe),
         desktop: Box::new(desktop::WinDesktop),

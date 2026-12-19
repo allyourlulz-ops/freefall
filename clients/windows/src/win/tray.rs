@@ -2095,6 +2095,12 @@ fn selection_from_page(value: Option<&serde_json::Value>, base: &Settings) -> Re
     if let Some(b) = obj.get("drawings_visible").and_then(|v| v.as_bool()) {
         s.drawings_visible = b;
     }
+    if let Some(b) = obj.get("ocr").and_then(|v| v.as_bool()) {
+        s.ocr = b;
+    }
+    if let Some(b) = obj.get("set_of_mark").and_then(|v| v.as_bool()) {
+        s.set_of_mark = b;
+    }
     // Drive moves the real pointer: without its opt-in the mode is refused
     // (never quietly a dry run).
     if s.mode == Mode::Drive && !s.drive_consent {

@@ -106,6 +106,11 @@ pub const CAPABILITIES: [&str; 5] = ["ax.query", "ax.elements", "draw", "voice.o
 /// Lets the drawing layer into the frames the model sees (FullScreen capture
 /// only, with drawings visible).
 pub const CAP_DRAW_VISIBLE: &str = "draw.visible";
+/// Local screen OCR: when the accessibility table is empty and in full-screen
+/// sessions, the client reads text lines with the OS's own OCR engine and sends
+/// them as an element table (`source: "ocr"`, untrusted screen text). No
+/// image or text goes to any cloud OCR service.
+pub const CAP_OCR: &str = "ocr";
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]

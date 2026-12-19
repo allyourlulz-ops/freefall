@@ -719,6 +719,17 @@ pub struct Settings {
     /// Automation, for the bound tab or window only. Password fields are
     /// never read. Off by default.
     pub web_dom: bool,
+    /// Local screen OCR (Set up… > What is sent): read screen text with
+    /// Windows' own OCR engine when the accessibility table is empty and in
+    /// full-screen sessions; OCR rows are untrusted screen text and password
+    /// fields are skipped. No image or text goes to a cloud OCR service.
+    /// Off by default.
+    pub ocr: bool,
+    /// Numbered Set-of-Mark markers (Set up… > What is sent): draw each
+    /// accessibility or OCR element's table number on the copy of the
+    /// screenshot sent to the model, never on the user's screen. Off by
+    /// default.
+    pub set_of_mark: bool,
 }
 
 impl Default for Settings {
@@ -754,6 +765,8 @@ impl Default for Settings {
             update_daily: false,
             update_last_check: 0,
             web_dom: false,
+            ocr: false,
+            set_of_mark: false,
         }
     }
 }
@@ -1072,6 +1085,20 @@ pub fn parse_settings(text: &str) -> Settings {
                     s.web_dom = false;
                 }
             }
+            "ocr" => {
+                if value == "1" {
+                    s.ocr = true;
+                } else if value == "0" {
+                    s.ocr = false;
+                }
+            }
+            "set_of_mark" => {
+                if value == "1" {
+                    s.set_of_mark = true;
+                } else if value == "0" {
+                    s.set_of_mark = false;
+                }
+            }
             _ => {}
         }
     }
@@ -1139,6 +1166,8 @@ pub fn render_settings(s: &Settings) -> String {
         out.push_str(&format!("update_last_check={}\n", s.update_last_check));
     }
     out.push_str(&format!("web_dom={}\n", u8::from(s.web_dom)));
+    out.push_str(&format!("ocr={}\n", u8::from(s.ocr)));
+    out.push_str(&format!("set_of_mark={}\n", u8::from(s.set_of_mark)));
     out
 }
 
@@ -1428,6 +1457,8 @@ mod tests {
             update_daily: true,
             update_last_check: 1_800_000_000,
             web_dom: true,
+            ocr: true,
+            set_of_mark: true,
         };
         assert_eq!(parse_settings(&render_settings(&s)), s);
         assert_eq!(parse_settings("onboarded=yes\ndemo=0\n"), Settings::default());
@@ -1543,6 +1574,26 @@ mod tests {
         assert_eq!((p.update_daily, p.update_last_check), (false, 0));
         let p = parse_settings("update_daily=0\n");
         assert!(!p.update_daily);
+    }
+
+    #[test]
+    fn ocr_and_set_of_mark_are_opt_in_and_round_trip() {
+        let d = Settings::default();
+        assert!(!d.ocr && !d.set_of_mark, "both off by default");
+        assert!(render_settings(&d).contains("ocr=0\n") && render_settings(&d).contains("set_of_mark=0\n"));
+        let s = Settings {
+            ocr: true,
+            set_of_mark: true,
+            ..Settings::default()
+        };
+        assert_eq!(parse_settings(&render_settings(&s)), s);
+        let p = parse_settings("ocr=1\nset_of_mark=1\n");
+        assert!(p.ocr && p.set_of_mark);
+        let p = parse_settings("ocr=0\nset_of_mark=0\n");
+        assert!(!p.ocr && !p.set_of_mark);
+        // Unknown values keep the safe default (off).
+        let p = parse_settings("ocr=yes\nset_of_mark=on\n");
+        assert!(!p.ocr && !p.set_of_mark);
     }
 
     #[test]

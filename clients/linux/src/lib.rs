@@ -288,6 +288,8 @@ mod linux {
                     backends: Backends {
                         capture: Box::new(capture),
                         ax: ax_backend(atspi),
+                        ocr: Box::new(freefall_client_core::backend::NoOcr),
+                        markers: Box::new(freefall_client_core::backend::NoMarkers),
                         input,
                         probe: Box::new(ProcProbe),
                         desktop: Box::new(freefall_client_core::backend::NoDesktop),
@@ -327,6 +329,8 @@ mod linux {
                     backends: Backends {
                         capture: Box::new(capture),
                         ax: ax_backend(atspi),
+                        ocr: Box::new(freefall_client_core::backend::NoOcr),
+                        markers: Box::new(freefall_client_core::backend::NoMarkers),
                         input,
                         probe: Box::new(ProcProbe),
                         desktop: Box::new(freefall_client_core::backend::NoDesktop),

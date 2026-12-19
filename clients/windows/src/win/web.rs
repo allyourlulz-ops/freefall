@@ -472,6 +472,8 @@ pub(crate) fn first_run(
     catalog["shortcutNote"] = serde_json::json!(shortcut_note);
     catalog["update_daily"] = serde_json::json!(settings.update_daily);
     catalog["web_dom"] = serde_json::json!(settings.web_dom);
+    catalog["ocr"] = serde_json::json!(settings.ocr);
+    catalog["set_of_mark"] = serde_json::json!(settings.set_of_mark);
     let message = format!("{{\"firstRun\":{},\"onboarding\":{catalog}}}", json(text));
     send(hwnd, &message);
 }

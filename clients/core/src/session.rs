@@ -5,7 +5,7 @@
 //! capture unless the user picks Private mode, confirmations denied by a
 //! client without UI, Esc twice stops everything.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -18,7 +18,7 @@ use crate::lines::{self, Line};
 use crate::media::{self, MediaKind};
 use crate::owner;
 use crate::plan::{self, Mapping, PointerSpeed};
-use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
+use crate::privacy::{self, CaptureScope, FrameGuard, OcrLine, TargetBinding};
 use crate::protocol::*;
 use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent, UserEventKind};
 use crate::transport::{Incoming, Transport};
@@ -54,6 +54,15 @@ pub struct ClientConfig {
     pub voice_name: String,
     /// The chosen microphone name: empty = the system default.
     pub microphone: String,
+    /// Local screen OCR (Settings), off by default. When on, the OS's own OCR
+    /// engine (Windows.Media.Ocr, Vision) reads screen text into an element
+    /// table when the accessibility table is empty and in full-screen sessions.
+    /// Nothing is sent to a cloud OCR service.
+    pub ocr: bool,
+    /// Draw numbered Set-of-Mark markers on the copy of the screenshot sent to
+    /// the model (Settings), off by default: each accessibility or OCR
+    /// element's table number is drawn on its copy, never on the screen.
+    pub set_of_mark: bool,
     /// The token the launcher started the brain with. Set: `start` sends
     /// the owner proof and fails unless the brain proves the same token, so
     /// nothing is captured for a program that only holds the port.
@@ -77,6 +86,8 @@ impl ClientConfig {
             voice_engine: "system".into(),
             voice_name: String::new(),
             microphone: String::new(),
+            ocr: false,
+            set_of_mark: false,
             owner_token: None,
         }
     }
@@ -153,7 +164,9 @@ struct ElementTable {
     elements: Vec<AxElement>,
     seq: u32,
     frame: [u32; 2],
-    target: TargetBinding,
+    /// The bound target for an accessibility table or a Private-mode OCR
+    /// table; None for an OCR-only table on the whole screen.
+    target: Option<TargetBinding>,
 }
 
 const POINTER_REFUSAL_HINT: &str =
@@ -359,6 +372,12 @@ impl<T: Transport> Client<T> {
             // The drawing layer reaches the model's frames (full screen only,
             // never Private); the overlay excludes itself from capture otherwise.
             capabilities.push(CAP_DRAW_VISIBLE.to_string());
+        }
+        if self.cfg.ocr && self.b.ocr.available() {
+            // Local screen OCR (the OS's own engine): element tables from
+            // screen text when accessibility is empty and in full-screen
+            // sessions. Checked every frame before use.
+            capabilities.push(CAP_OCR.to_string());
         }
         // The brain uses the first display until the frame metadata arrives:
         // the picked display goes first.
@@ -845,8 +864,35 @@ impl<T: Transport> Client<T> {
         self.seq += 1;
         let seq = self.seq;
         let size = [frame.width, frame.height];
+        let target = self.binding();
+        // Local screen OCR: only when the user turned it on and the OS engine
+        // is there. Never a cloud service: the backend is the OS's own.
+        let ocr_on = self.cfg.ocr && self.b.ocr.available();
+        // Set-of-Mark markers change the copy sent to the model, so its table
+        // is read first: the numbers drawn on the copy are exactly the ones
+        // sent in the table. Without markers the table is read after the
+        // frame goes out, as before.
+        let marking = self.cfg.set_of_mark && self.b.markers.available() && (target.is_some() || ocr_on);
+        let mut prebuilt = None;
+        if marking {
+            prebuilt = self.read_table(plan.region, size, &frame.jpeg, target, ocr_on);
+        }
+        let mut jpeg = frame.jpeg;
+        if let Some((_, elements, _)) = &prebuilt {
+            let marks: Vec<(u32, [i64; 4])> = elements
+                .iter()
+                .filter_map(|e| e.n.map(|n| (n, [e.x, e.y, e.w, e.h])))
+                .collect();
+            if !marks.is_empty() {
+                match self.b.markers.draw(&jpeg, frame.width, frame.height, &marks) {
+                    Ok(marked) if !marked.is_empty() => jpeg = marked,
+                    Ok(_) => self.log.push("markers: no image returned".into()),
+                    Err(e) => self.log.push(format!("markers: {e}")),
+                }
+            }
+        }
         self.t
-            .send_binary(media::encode(MediaKind::ScreenFrame, self.now(), seq, &frame.jpeg))?;
+            .send_binary(media::encode(MediaKind::ScreenFrame, self.now(), seq, &jpeg))?;
         let private = plan.keep.is_some();
         let meta = FrameMeta {
             seq,
@@ -870,17 +916,118 @@ impl<T: Transport> Client<T> {
         while self.frames.len() > KEEP_FRAMES {
             self.frames.pop_front();
         }
-        if let Some(target) = self.binding() {
-            self.send_table(target, seq, plan.region, size)?;
+        let built = match prebuilt {
+            Some(built) => Some(built),
+            None => self.read_table(plan.region, size, &jpeg, target, ocr_on),
+        };
+        if let Some((table_target, elements, truncated)) = built {
+            self.send_table_rows(table_target, seq, size, elements, truncated)?;
         }
         Ok(true)
     }
 
-    fn send_table(&mut self, target: TargetBinding, seq: u32, region: [f64; 4], size: [u32; 2]) -> Result<(), String> {
-        let tree = self.b.ax.tree(target, region, size)?;
-        let (elements, truncated) = privacy::element_table(&tree, target, size);
+    /// The element table for this frame: the bound target's accessibility
+    /// table, or the local OCR table when OCR is on and the accessibility
+    /// table is empty (Private mode); full-screen sessions (no bound target)
+    /// get an OCR-only table when OCR is on, never accessibility rows.
+    /// Returns the table's target binding (None for OCR on the whole screen).
+    fn read_table(
+        &mut self,
+        region: [f64; 4],
+        size: [u32; 2],
+        jpeg: &[u8],
+        target: Option<TargetBinding>,
+        ocr_on: bool,
+    ) -> Option<(Option<TargetBinding>, Vec<AxElement>, bool)> {
+        if let Some(binding) = target {
+            let (elements, truncated) = match self.b.ax.tree(binding, region, size) {
+                Ok(tree) => privacy::element_table(&tree, binding, size),
+                Err(e) => {
+                    self.log.push(format!("ax read: {e}"));
+                    (Vec::new(), false)
+                }
+            };
+            if elements.is_empty() && ocr_on {
+                let mapping = Mapping { region, frame: size };
+                let (rows, cut) = self.ocr_table(jpeg, size, &mapping, Some(binding));
+                return Some((Some(binding), rows, cut));
+            }
+            return Some((Some(binding), elements, truncated));
+        }
+        if ocr_on {
+            let mapping = Mapping { region, frame: size };
+            let (rows, cut) = self.ocr_table(jpeg, size, &mapping, None);
+            return Some((None, rows, cut));
+        }
+        None
+    }
+
+    /// Local OCR of this frame into the untrusted screen-text table. The
+    /// image is recognised on this computer only and never sent anywhere.
+    fn ocr_table(
+        &mut self,
+        jpeg: &[u8],
+        size: [u32; 2],
+        mapping: &Mapping,
+        target: Option<TargetBinding>,
+    ) -> (Vec<AxElement>, bool) {
+        let lines = match self.b.ocr.recognize(jpeg, size[0], size[1]) {
+            Ok(lines) => lines,
+            Err(e) => {
+                self.log.push(format!("ocr: {e}"));
+                return (Vec::new(), false);
+            }
+        };
+        let secure = self.secure_rects(&lines, mapping, target);
+        privacy::ocr_elements(&lines, size, &secure)
+    }
+
+    /// Password-field frames in frame pixels, for dropping OCR lines read
+    /// over one. Private mode reads only the bound target's fields; a
+    /// full-screen session asks the desktop which app instance owns each
+    /// line's global centre and reads that instance's fields once (cached for
+    /// this frame). Only field frames are read, never a value, and no name
+    /// leaves the client.
+    fn secure_rects(&mut self, lines: &[OcrLine], mapping: &Mapping, target: Option<TargetBinding>) -> Vec<[f64; 4]> {
+        let mut out: Vec<[f64; 4]> = Vec::new();
+        if let Some(binding) = target {
+            if let Ok(fields) = self.b.ax.secure_fields(binding) {
+                out.extend(fields.iter().map(|f| mapping.frame_rect(*f)));
+            }
+            return out;
+        }
+        let mut seen: HashMap<TargetBinding, Vec<[f64; 4]>> = HashMap::new();
+        for line in lines {
+            let r = mapping.rect_to_global(line.rect);
+            let centre = [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+            let Some(binding) = self.b.desktop.target_at(centre) else {
+                continue;
+            };
+            if let std::collections::hash_map::Entry::Vacant(slot) = seen.entry(binding) {
+                let fields = self.b.ax.secure_fields(binding).unwrap_or_default();
+                slot.insert(fields.iter().map(|f| mapping.frame_rect(*f)).collect());
+            }
+            let fields = &seen[&binding];
+            if fields.iter().any(|f| {
+                r[0] < f[0] + f[2] && f[0] < r[0] + r[2] && r[1] < f[1] + f[3] && f[1] < r[1] + r[3]
+            }) {
+                out.extend(fields.iter().copied());
+            }
+        }
+        out
+    }
+
+    fn send_table_rows(
+        &mut self,
+        target: Option<TargetBinding>,
+        seq: u32,
+        size: [u32; 2],
+        elements: Vec<AxElement>,
+        truncated: bool,
+    ) -> Result<(), String> {
         if self.last_table.as_ref() == Some(&(elements.clone(), size))
             && let Some(last) = self.tables.back()
+            && last.target == target
         {
             let table = last.name.clone();
             return self.send(
@@ -1054,7 +1201,9 @@ impl<T: Transport> Client<T> {
                 }
             }
             BrainEvent::AxQuery(q) => {
-                // Only the bound target's elements; without one, nothing (no other app is read).
+                // Only the bound target's elements; without one, nothing (no
+                // other app is read). A full-screen session with OCR on
+                // answers with its newest OCR table (screen text only).
                 let (elements, frame, windows) = match (self.binding(), self.frames.back().map(|(_, m)| *m)) {
                     (Some(target), Some(m)) => {
                         let tree = self.b.ax.tree(target, m.region, m.frame)?;
@@ -1077,6 +1226,19 @@ impl<T: Transport> Client<T> {
                             Some(m.frame),
                             (!windows.is_empty()).then_some(windows),
                         )
+                    }
+                    (None, _) if self.cfg.ocr && self.b.ocr.available() => {
+                        match self.tables.back().filter(|t| t.target.is_none()) {
+                            Some(table) => {
+                                let frame = self
+                                    .frames
+                                    .iter()
+                                    .find(|(s, _)| *s == table.seq)
+                                    .map(|(_, m)| m.frame);
+                                (table.elements.clone(), frame, None)
+                            }
+                            None => (Vec::new(), None, None),
+                        }
                     }
                     _ => (Vec::new(), None, None),
                 };
@@ -1595,8 +1757,9 @@ impl<T: Transport> Client<T> {
 
     /// An element of a table the brain named: its frame in global points
     /// (mapped from the pixels of the frame that produced the table) and the
-    /// bound target it belongs to.
-    fn table_element(&self, c: &WireCommand, n: u32) -> Result<(Rect, TargetBinding), String> {
+    /// bound target it belongs to. OCR rows on the whole screen have no
+    /// bound target.
+    fn table_element(&self, c: &WireCommand, n: u32) -> Result<(Rect, Option<TargetBinding>), String> {
         let r = c.element.as_ref().ok_or("bad_command: element line without a table")?;
         if r.n != n {
             return Err("bad_command: element id differs from the table reference".into());
@@ -1663,8 +1826,10 @@ impl<T: Transport> Client<T> {
     }
 
     fn point_element(&mut self, c: &WireCommand, n: u32, label: Option<String>) -> Result<Value, String> {
-        let (rect, _) = self.table_element(c, n)?;
-        self.point(c, 0, 0, label, Some(rect.mid()))
+        let (rect, target) = self.table_element(c, n)?;
+        self.point(c, 0, 0, label, Some(rect.mid()))?;
+        let _ = target;
+        Ok(json!({ "via": "overlay" }))
     }
 
     /// A draw line: place it, check it (drawing paused, password fields,
@@ -1683,7 +1848,7 @@ impl<T: Transport> Client<T> {
         if let Some(n) = spec.element {
             let (rect, target) = self.table_element(c, n)?;
             element_rect = Some(rect);
-            element_target = Some(target);
+            element_target = target;
         }
         if spec.shape == DrawShape::Erase {
             if let Some(name) = &spec.id {
@@ -1765,7 +1930,6 @@ impl<T: Transport> Client<T> {
     }
 
     fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {
-        let target = self.binding().ok_or("no_target_app")?;
         let r = c.element.as_ref().ok_or("bad_command: element line without a table")?;
         let n = match line {
             Line::PressElement { n } | Line::TypeElement { n, .. } | Line::FocusElement { n } => *n,
@@ -1774,14 +1938,18 @@ impl<T: Transport> Client<T> {
         if n != r.n {
             return Err("bad_command: element id differs from the table reference".into());
         }
-        let (_, table) = self
+        let (table, table_target) = self
             .tables
             .iter()
             .rev()
             .find(|t| t.name == r.table)
-            .map(|t| (t.name.clone(), t.elements.clone()))
+            .map(|t| (t.elements.clone(), t.target))
             .ok_or("stale_target")?;
         let el = table.iter().find(|e| e.n == Some(n)).cloned().ok_or("stale_target")?;
+        if el.source.as_deref() == Some("ocr") {
+            return self.run_ocr_element(c, line, n, &el, table_target);
+        }
+        let target = self.binding().ok_or("no_target_app")?;
         // Re-read: the element must still be there with the same role, name and frame.
         let m = self.frames.back().map(|(_, m)| *m).ok_or("no_frame_mapping")?;
         let tree = self.b.ax.tree(target, m.region, m.frame)?;
@@ -1839,6 +2007,73 @@ impl<T: Transport> Client<T> {
         }
         let via = self.b.ax.act(target, &current, &action)?;
         Ok(json!({ "via": via, "element": read_back }))
+    }
+
+    /// `press #N` on an OCR row: screen text, not an app control, so the
+    /// client clicks the centre of the OCR box (a left click at its global
+    /// point, mapped from the frame the table was read for). The mode gate
+    /// still applies (Guide never acts; Background needs a bound target);
+    /// Dry-run plans the click and posts nothing. `focus #N` and `type #N`
+    /// are refused: OCR text has no field to focus or type into.
+    fn run_ocr_element(
+        &mut self,
+        c: &WireCommand,
+        line: &Line,
+        n: u32,
+        el: &AxElement,
+        table_target: Option<TargetBinding>,
+    ) -> Result<Value, String> {
+        let read_back = json!({ "role": el.role, "title": el.title, "source": "ocr" });
+        if !matches!(line, Line::PressElement { .. }) {
+            return Err("bad_command: OCR text is not a field; use press #N to click its box".into());
+        }
+        let table_seq = self
+            .tables
+            .iter()
+            .rev()
+            .find(|t| t.name == c.element.as_ref().map(|r| r.table.as_str()).unwrap_or_default())
+            .map(|t| t.seq)
+            .ok_or("stale_target")?;
+        let mapping = self
+            .frames
+            .iter()
+            .find(|(s, _)| *s == table_seq)
+            .map(|(_, m)| *m)
+            .ok_or("no_frame_mapping")?;
+        if mapping.frame[0] == 0 || mapping.frame[1] == 0 {
+            return Err("no_frame_mapping".into());
+        }
+        // The box's centre in global points (frame pixels through the mapping
+        // of the frame that produced the table), clamped inside the frame.
+        let cx = (el.x + el.w / 2).clamp(0, mapping.frame[0] as i64 - 1);
+        let cy = (el.y + el.h / 2).clamp(0, mapping.frame[1] as i64 - 1);
+        let (gx, gy) = mapping.to_global(cx, cy)?;
+        let mode = self.cfg.mode;
+        let target = self.binding().or(table_target);
+        safety::check_mode(mode, c.mode, self.cfg.drive_consent, target.is_some())?;
+        let events = [
+            plan::PlannedEvent::MouseMove { x: gx, y: gy },
+            plan::PlannedEvent::MouseDown {
+                button: lines::Button::Left,
+            },
+            plan::PlannedEvent::MouseUp {
+                button: lines::Button::Left,
+            },
+        ];
+        if mode == Mode::DryRun {
+            let planned: Vec<String> = events.iter().map(ToString::to_string).collect();
+            return Ok(json!({ "via": "dry-run", "planned": planned, "element": read_back }));
+        }
+        match self.b.input.post(&events, mode, target) {
+            Ok(via) => Ok(json!({ "via": via, "element": read_back })),
+            Err(e) => {
+                let released = self.release_input();
+                if !released.is_empty() {
+                    self.log.push(format!("released after a failed post: {released:?}"));
+                }
+                Err(e)
+            }
+        }
     }
 
     /// Feed one user input event from the OS monitor. Esc twice stops the

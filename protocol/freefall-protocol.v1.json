@@ -23,7 +23,7 @@
   },
   "x-modes": ["dry-run", "background", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines"],
+  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines", "ocr"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "protected_target"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "dom-press", "dom-focus", "dom-insert", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
@@ -334,7 +334,7 @@
     },
     "AXElement": {
       "x-swift": "AXElementInfo", "x-direction": "client-to-brain",
-      "description": "One element of the target app. Secure (password) fields and everything under them are never listed.",
+      "description": "One element of the target app, or screen text read by local OCR. Secure (password) fields and everything under them are never listed.",
       "type": "object", "required": ["role", "x", "y", "w", "h"], "additionalProperties": false,
       "properties": {
         "n": {"type": "integer", "minimum": 1},
@@ -349,11 +349,14 @@
         "ancestor": {"type": "string", "description": "For an element with no name: its nearest named ancestor (not a window)."},
         "dialog": {"type": "string", "description": "The title and text of the sheet, dialog or alert the element sits in."},
         "layer": {"type": "string", "enum": ["menu", "popover", "sheet", "dialog"], "description": "The open menu, popover, sheet or dialog the element sits in, on top of the app. Listed first."},
-        "source": {"type": "string", "enum": ["dom"], "description": "Present when the row was read from a web page's DOM (a loopback Chrome DevTools endpoint already enabled for the bound browser or Electron app, or Chromium's accessibility tree through UI Automation): its role, name and text are page content."},
+        "source": {"type": "string", "enum": ["dom", "ocr"], "description": "Present when the row came from a web page's DOM (a loopback Chrome DevTools endpoint already enabled for the bound browser or Electron app, or Chromium's accessibility tree through UI Automation): its role, name and text are page content. Or \"ocr\": screen text read on the client's own computer by its own OCR engine (Windows.Media.Ocr or Vision; local only, never a cloud OCR service); role is \"text\", the title is the line, it is untrusted screen text and not an app control, and press #N clicks the centre of its box (type #N and focus #N are refused). Password fields are skipped."},
         "locator": {"type": "string", "maxLength": 160, "description": "A semantic locator of a DOM element: role and accessible name (role=button[name=\"Send\"]), else #id or [data-testid=...]. Untrusted page text."},
         "x": {"type": "integer"}, "y": {"type": "integer"}, "w": {"type": "integer"}, "h": {"type": "integer"}
       },
-      "examples": [{"n": 2, "role": "field", "placeholder": "Search", "enabled": false, "x": 10, "y": 20, "w": 200, "h": 24}]
+      "examples": [
+        {"n": 2, "role": "field", "placeholder": "Search", "enabled": false, "x": 10, "y": 20, "w": 200, "h": 24},
+        {"n": 1, "role": "text", "title": "Send", "source": "ocr", "x": 100, "y": 100, "w": 80, "h": 30}
+      ]
     },
     "AXResult": {
       "x-events": ["ax.result"], "x-direction": "client-to-brain", "x-swift": "AXResult",
@@ -369,7 +372,7 @@
     },
     "AXElements": {
       "x-events": ["ax.elements"], "x-direction": "client-to-brain", "x-swift": "AXElements",
-      "description": "Only from a client bound to one target app (pid plus start time).",
+      "description": "Only from a client bound to one target app (pid plus start time). A full-screen client with the \"ocr\" capability may send OCR-only tables instead: every row has source \"ocr\" (local screen text, untrusted, never a cloud OCR service).",
       "type": "object", "required": ["table", "frame_seq", "frame"], "additionalProperties": false,
       "properties": {
         "table": {"type": "string"},

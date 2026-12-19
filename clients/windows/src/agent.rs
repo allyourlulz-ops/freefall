@@ -1333,6 +1333,8 @@ impl Session {
         cfg.pointer_speed = self.settings.pointer_speed;
         cfg.drawings = self.settings.drawings;
         cfg.drawings_visible = self.settings.drawings_visible;
+        cfg.ocr = self.settings.ocr;
+        cfg.set_of_mark = self.settings.set_of_mark;
         cfg.voice = self.settings.voice;
         cfg.voice_engine = self.settings.voice_engine.as_str().into();
         cfg.voice_name = self.settings.voice_name.clone();

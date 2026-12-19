@@ -46,6 +46,12 @@ pub struct Args {
     /// Accept the recipients the run names without being asked (real runs
     /// ask in the terminal before the first frame).
     pub yes: bool,
+    /// Local screen OCR (`--ocr`): on-device engine only, never a cloud OCR
+    /// service; off by default.
+    pub ocr: bool,
+    /// Numbered Set-of-Mark markers on the copy of the screenshot sent to
+    /// the model (`--set-of-mark`); off by default.
+    pub set_of_mark: bool,
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -62,6 +68,8 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         stay: false,
         fps: 4.0,
         yes: false,
+        ocr: false,
+        set_of_mark: false,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -97,6 +105,8 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--drive-consent" => a.drive_consent = true,
             "--fake" => a.fake = true,
             "--yes" => a.yes = true,
+            "--ocr" => a.ocr = true,
+            "--set-of-mark" => a.set_of_mark = true,
             "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
@@ -121,7 +131,8 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
 
 pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] \
      [--mode dry-run|background|drive|guide] [--drive-consent] [--private NAME] \
-     [--display N] [--exclude-app NAME]... [--seconds N] [--stay] [--fps N] [--yes]";
+     [--display N] [--exclude-app NAME]... [--seconds N] [--stay] [--fps N] [--yes] \
+     [--ocr] [--set-of-mark]";
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
@@ -255,6 +266,8 @@ pub fn run_with_output(
     let verified = cfg.owner_token.is_some();
     cfg.mode = a.mode;
     cfg.drive_consent = a.drive_consent;
+    cfg.ocr = a.ocr;
+    cfg.set_of_mark = a.set_of_mark;
     cfg.scope = CaptureScope::FullScreen {
         display: a.display.unwrap_or(1),
     };

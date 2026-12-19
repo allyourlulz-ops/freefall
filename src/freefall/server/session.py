@@ -167,6 +167,15 @@ def _point(value):
     return {"x": float(x), "y": float(y)}
 
 
+def _ocr_table(data) -> bool:
+    """An `ax.elements` payload whose rows are all local OCR screen text
+    (`source: "ocr"`), or an `unchanged` note for one."""
+    if data.get("unchanged") is True:
+        return True
+    els = data.get("elements")
+    return isinstance(els, list) and all(isinstance(e, dict) and e.get("source") == "ocr" for e in els)
+
+
 def log(line: str) -> None:
     """One line on stderr: the app keeps the brain's stderr as brain.log."""
     print(line, file=sys.stderr, flush=True)
@@ -872,8 +881,11 @@ class Session:
                 self.resolve(d["query_id"], d)
             case "ax.elements":
                 # Only from a client bound to one target app: its tables hold
-                # that app's elements and nothing else (PROTOCOL.md).
-                if not self.target_app or self.local:
+                # that app's elements and nothing else (PROTOCOL.md). A
+                # full-screen client with the `ocr` capability sends
+                # OCR-only tables: every row is screen text (`source: "ocr"`).
+                ocr_only = "ocr" in self.capabilities and _ocr_table(d)
+                if not ocr_only and (not self.target_app or self.local):
                     raise ValueError("element tables need a client with a target app")
                 self.elements.receive(d)
             case "task.activate" | "task.dismiss" | "task.finish":
@@ -1005,7 +1017,7 @@ class Session:
             gate=WireGate(self, decision),
             printer=lambda _: None,
             pointer=None if guide else self.pointer(),  # the pointer lane clicks: never in Guide
-            elements=self.elements if self.target_app and not self.local else None,
+            elements=self.elements if (self.target_app or "ocr" in self.capabilities) and not self.local else None,
             app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,
             telemetry=self.telemetry,
             frames_held=lambda: self.frames_held,
@@ -1499,7 +1511,7 @@ class Session:
                         grounder = None
                 ax = self.ax_query if "ax.query" in self.capabilities else None
                 decider = get_decider(cfg.decider, cfg)
-                elements = self.elements if self.target_app and not self.local else None
+                elements = self.elements if (self.target_app or "ocr" in self.capabilities) and not self.local else None
                 resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements, ring=self.ring)
                 agent = LiveAgent(self, backend, resolver, decider, speak=speak)
                 await agent.start()

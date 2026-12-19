@@ -1757,6 +1757,9 @@ class Brain:
             )
         cursor_px = self._cursor_px(frame)
         a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
+        ocr_table = bool(table) and bool(table.elements) and all(
+            el.get("source") == "ocr" for el in table.elements.values()
+        )
         parts = dict(
             task=self.task,
             frame=frame,
@@ -1774,6 +1777,7 @@ class Brain:
             space=self.space,
             elements=table.lines(self.space) if table else None,
             elements_truncated=bool(table and table.truncated),
+            elements_ocr=ocr_table,
             guide=self.cfg.guide,
             app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
         )
@@ -1795,6 +1799,7 @@ class Brain:
             app_client=self.cfg.app_client,
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
+            ocr=ocr_table,
         )
         messages = [Message("system", prompt), Message("user", context)]
         self.print(

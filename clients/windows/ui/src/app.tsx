@@ -104,6 +104,8 @@ type OnboardingInfo = {
   memory?: boolean
   update_daily?: boolean
   web_dom?: boolean
+  ocr?: boolean
+  set_of_mark?: boolean
   microphone?: string
   microphones?: string[]
   voice_engine?: string
@@ -934,6 +936,8 @@ function Onboarding({
   const [memory, setMemory] = useState(info?.memory ?? true)
   const [updateDaily, setUpdateDaily] = useState(info?.update_daily ?? false)
   const [webDom, setWebDom] = useState(info?.web_dom ?? false)
+  const [ocr, setOcr] = useState(info?.ocr ?? false)
+  const [setOfMark, setSetOfMark] = useState(info?.set_of_mark ?? false)
   const [microphone, setMicrophone] = useState(info?.microphone ?? '')
   const [voiceEngine, setVoiceEngine] = useState(info?.voice_engine ?? 'system')
   const [voiceName, setVoiceName] = useState(info?.voice_name ?? '')
@@ -1010,11 +1014,13 @@ function Onboarding({
     setMemory(info.memory ?? true)
     setUpdateDaily(info.update_daily ?? false)
     setWebDom(info.web_dom ?? false)
+    setOcr(info.ocr ?? false)
+    setSetOfMark(info.set_of_mark ?? false)
     setAccepted(info.accepted)
     setKeysSaved(info.keysSaved)
   }, [info])
 
-  const checkKey = `${provider}|${model}|${decider}|${stt}|${voice ? 1 : 0}|${talkKey}|${openKey ?? ''}|${stopKey ?? ''}|${memory ? 1 : 0}|${microphone}|${voiceEngine}|${voiceName}|${liveProvider}|${display}|${privateApp}|${mode}|${drive ? 1 : 0}|${confirm ? 1 : 0}|${countdown}|${pointerSpeed}|${drawings ? 1 : 0}|${drawingsVisible ? 1 : 0}|${webDom ? 1 : 0}`
+  const checkKey = `${provider}|${model}|${decider}|${stt}|${voice ? 1 : 0}|${talkKey}|${openKey ?? ''}|${stopKey ?? ''}|${memory ? 1 : 0}|${microphone}|${voiceEngine}|${voiceName}|${liveProvider}|${display}|${privateApp}|${mode}|${drive ? 1 : 0}|${confirm ? 1 : 0}|${countdown}|${pointerSpeed}|${drawings ? 1 : 0}|${drawingsVisible ? 1 : 0}|${webDom ? 1 : 0}|${ocr ? 1 : 0}|${setOfMark ? 1 : 0}`
   const checkKeyRef = useRef(checkKey)
   checkKeyRef.current = checkKey
 
@@ -1039,6 +1045,8 @@ function Onboarding({
           memory,
           update_daily: updateDaily,
           web_dom: webDom,
+          ocr,
+          set_of_mark: setOfMark,
           microphone,
           voice_engine: voiceEngine,
           voice_name: voiceName,
@@ -1232,6 +1240,8 @@ function Onboarding({
       memory,
       update_daily: updateDaily,
       web_dom: webDom,
+      ocr,
+      set_of_mark: setOfMark,
       microphone,
       voice_engine: voiceEngine,
       voice_name: voiceName,
@@ -2024,6 +2034,71 @@ function Onboarding({
                   >
                     <motion.span
                       animate={{ x: webDom ? 16 : 0 }}
+                      transition={reduce ? { duration: 0 } : KNOB}
+                      className="absolute top-[2px] left-[2px] size-[18px] rounded-full bg-white"
+                    />
+                  </span>
+                </button>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <h2 className="text-[14px] font-semibold text-(--ink)">Screen text and marks</h2>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={ocr}
+                  aria-label="Read screen text on this PC (OCR)"
+                  onClick={() => setOcr((on) => !on)}
+                  className="flex items-center justify-between rounded-xl border border-black/10 bg-white/50 px-3 py-2.5 text-left dark:border-white/10 dark:bg-white/5"
+                >
+                  <span className="flex flex-col">
+                    <span className="text-[13px] font-semibold text-(--ink)">
+                      Read screen text on this PC (OCR): {ocr ? 'On' : 'Off'}
+                    </span>
+                    <span className="text-[11.5px] leading-4 text-(--ink-2)">
+                      Uses Windows&apos; own OCR when the accessibility table is empty, and on full screen. Text boxes
+                      are screen text, not app controls: a press clicks their box. Password fields are skipped, and
+                      nothing goes to a cloud OCR service. Off: accessibility only.
+                    </span>
+                  </span>
+                  <span
+                    aria-hidden
+                    className={`relative ml-2 h-[22px] w-[38px] shrink-0 rounded-full transition-colors ${
+                      ocr ? 'bg-[#FF6233]' : 'bg-black/20 dark:bg-white/20'
+                    }`}
+                  >
+                    <motion.span
+                      animate={{ x: ocr ? 16 : 0 }}
+                      transition={reduce ? { duration: 0 } : KNOB}
+                      className="absolute top-[2px] left-[2px] size-[18px] rounded-full bg-white"
+                    />
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={setOfMark}
+                  aria-label="Draw numbered marks on the model's screenshot copy"
+                  onClick={() => setSetOfMark((on) => !on)}
+                  className="flex items-center justify-between rounded-xl border border-black/10 bg-white/50 px-3 py-2.5 text-left dark:border-white/10 dark:bg-white/5"
+                >
+                  <span className="flex flex-col">
+                    <span className="text-[13px] font-semibold text-(--ink)">
+                      Numbered marks on the model&apos;s screenshot: {setOfMark ? 'On' : 'Off'}
+                    </span>
+                    <span className="text-[11.5px] leading-4 text-(--ink-2)">
+                      Draws each accessibility and OCR element&apos;s number on the copy of the screenshot sent to the
+                      model, never on your screen. Off: the copy is sent as captured.
+                    </span>
+                  </span>
+                  <span
+                    aria-hidden
+                    className={`relative ml-2 h-[22px] w-[38px] shrink-0 rounded-full transition-colors ${
+                      setOfMark ? 'bg-[#FF6233]' : 'bg-black/20 dark:bg-white/20'
+                    }`}
+                  >
+                    <motion.span
+                      animate={{ x: setOfMark ? 16 : 0 }}
                       transition={reduce ? { duration: 0 } : KNOB}
                       className="absolute top-[2px] left-[2px] size-[18px] rounded-full bg-white"
                     />

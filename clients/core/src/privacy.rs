@@ -183,6 +183,73 @@ pub trait ProcessProbe {
     fn start_time(&self, pid: u32) -> Option<u64>;
 }
 
+/// One text line from local screen OCR, its box `[x, y, w, h]` in pixels of
+/// the captured frame (origin top-left). The engine is the OS's own
+/// (Windows.Media.Ocr on Windows, Vision on macOS); no image or text leaves
+/// the computer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OcrLine {
+    pub text: String,
+    pub rect: [i64; 4],
+}
+
+/// Builds the OCR element table from local OCR lines. Every row is screen
+/// text (`role: "text"`, `source: "ocr"`), untrusted like page text, never an
+/// app control. Whitespace collapses, text is capped at `MAX_TEXT` (200), and
+/// lines with no text, a positive-area box whose centre is outside the frame,
+/// or a box overlapping a secure (password) field frame are dropped. Rows are
+/// numbered in reading order, at most `MAX_ELEMENTS` (truncated when more).
+pub fn ocr_elements(lines: &[OcrLine], frame: [u32; 2], secure: &[[f64; 4]]) -> (Vec<AxElement>, bool) {
+    fn overlaps(a: [f64; 4], b: [f64; 4]) -> bool {
+        a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+    }
+    let (fw, fh) = (frame[0] as i64, frame[1] as i64);
+    if fw <= 0 || fh <= 0 {
+        return (Vec::new(), false);
+    }
+    let mut found: Vec<(String, [i64; 4])> = Vec::new();
+    for line in lines {
+        let text = line.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let text: String = text.chars().take(MAX_TEXT).collect();
+        if text.is_empty() {
+            continue;
+        }
+        let [x, y, w, h] = line.rect;
+        if w <= 0 || h <= 0 {
+            continue;
+        }
+        let (cx, cy) = (x + w / 2, y + h / 2);
+        if cx < 0 || cy < 0 || cx >= fw || cy >= fh {
+            continue;
+        }
+        let rect = [x as f64, y as f64, w as f64, h as f64];
+        if secure.iter().any(|s| overlaps(rect, *s)) {
+            continue;
+        }
+        found.push((text, line.rect));
+    }
+    // Reading order: on the same text line (within 8 px), left to right.
+    found.sort_by_key(|(_, r)| (r[1] / 8, r[0], r[1]));
+    let truncated = found.len() > MAX_ELEMENTS;
+    let table = found
+        .into_iter()
+        .take(MAX_ELEMENTS)
+        .enumerate()
+        .map(|(i, (title, [x, y, w, h]))| AxElement {
+            n: Some(i as u32 + 1),
+            role: "text".into(),
+            title: Some(title),
+            x,
+            y,
+            w,
+            h,
+            source: Some("ocr"),
+            ..Default::default()
+        })
+        .collect();
+    (table, truncated)
+}
+
 /// Checks every frame before it is sent. In Private mode the first frame from
 /// another process, or any frame after the target exited or its pid was
 /// reused, latches the guard: capture stops for the rest of the session.
@@ -646,5 +713,50 @@ mod tests {
             frontmost_for_wire(None, &CaptureScope::FullScreen { display: 1 }, &names),
             None
         );
+    }
+
+    #[test]
+    fn ocr_rows_are_untrusted_text_skipping_secure_fields_and_outside_lines() {
+        let line = |text: &str, rect| OcrLine {
+            text: text.into(),
+            rect,
+        };
+        let lines = [
+            line("  Search\tnow  ", [200, 120, 80, 20]),
+            line("", [0, 0, 10, 10]),
+            line("Go", [20, 10, 20, 10]), // reading order on the top line
+            line("hunter2", [104, 56, 90, 20]), // over a secure field
+            line("Offscreen", [5000, 5000, 10, 10]),
+            line("Close", [300, 120, 40, 20]),
+        ];
+        let secure = [[100.0, 50.0, 160.0, 30.0]];
+        let (rows, truncated) = ocr_elements(&lines, [640, 400], &secure);
+        assert!(!truncated);
+        let names: Vec<_> = rows
+            .iter()
+            .map(|e| (e.n.unwrap(), e.role.as_str(), e.title.as_deref().unwrap(), e.source))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                (1, "text", "Go", Some("ocr")),
+                (2, "text", "Search now", Some("ocr")),
+                (3, "text", "Close", Some("ocr")),
+            ]
+        );
+        let wire = serde_json::to_value(&rows[0]).unwrap();
+        assert_eq!(wire["role"], "text");
+        assert_eq!(wire["title"], "Go");
+        assert_eq!(wire["source"], "ocr");
+        assert!(wire.get("enabled").is_none(), "OCR rows are never controls");
+        let many: Vec<OcrLine> = (0..200)
+            .map(|i| line("word", [(i % 20) * 10, (i / 20) * 10, 8, 8]))
+            .collect();
+        let (rows, truncated) = ocr_elements(&many, [640, 400], &[]);
+        assert_eq!((rows.len(), truncated), (MAX_ELEMENTS, true));
+        let mut text = "x".repeat(300);
+        let (rows, _) = ocr_elements(&[line(&text, [0, 0, 20, 20])], [640, 400], &[]);
+        assert_eq!(rows[0].title.as_deref().unwrap().chars().count(), MAX_TEXT);
+        text.clear();
     }
 }

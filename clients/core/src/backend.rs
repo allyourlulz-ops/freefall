@@ -3,7 +3,7 @@
 
 use crate::draw::DrawItem;
 use crate::plan::{PlannedEvent, PointerSpeed};
-use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
+use crate::privacy::{AxNode, CapturePlan, OcrLine, ProcessProbe, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};
 use crate::voice::AudioStartError;
 
@@ -373,10 +373,54 @@ impl Overlay for NoOverlay {
     }
 }
 
+/// Local-only screen OCR: text lines and boxes in the captured frame's pixels.
+/// The engine is the OS's own (Windows.Media.Ocr on Windows, Vision on
+/// macOS); no image or text leaves the computer.
+pub trait Ocr {
+    fn available(&self) -> bool {
+        false
+    }
+    fn recognize(&mut self, _jpeg: &[u8], _width: u32, _height: u32) -> Result<Vec<OcrLine>, String> {
+        Ok(Vec::new())
+    }
+}
+
+/// A client without OCR (the Linux preview): no OCR rows.
+pub struct NoOcr;
+
+impl Ocr for NoOcr {}
+
+/// Optional numbered Set-of-Mark markers: drawn on the copy of the screenshot
+/// sent to the model, never on the user's screen, with the element's number
+/// from its table so the model can match `#N` to the mark. Works in pixels of
+/// that copy, for accessibility and OCR elements alike.
+pub trait Markers {
+    fn available(&self) -> bool {
+        false
+    }
+    fn draw(
+        &mut self,
+        _jpeg: &[u8],
+        _width: u32,
+        _height: u32,
+        _marks: &[(u32, [i64; 4])],
+    ) -> Result<Vec<u8>, String> {
+        Ok(Vec::new())
+    }
+}
+
+/// A client without Set-of-Mark markers (the Linux preview): the frame is sent
+/// as captured.
+pub struct NoMarkers;
+
+impl Markers for NoMarkers {}
+
 /// Every OS seam a client needs, boxed so the session is OS-neutral.
 pub struct Backends {
     pub capture: Box<dyn Capture>,
     pub ax: Box<dyn Accessibility>,
+    pub ocr: Box<dyn Ocr>,
+    pub markers: Box<dyn Markers>,
     pub input: Box<dyn Input>,
     pub probe: Box<dyn ProcessProbe>,
     pub desktop: Box<dyn Desktop>,

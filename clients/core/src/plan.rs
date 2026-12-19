@@ -27,6 +27,30 @@ impl Mapping {
             self.region[1] + (py as f64 + 0.5) * sy,
         ))
     }
+    /// A frame-pixel rectangle `[x, y, w, h]` in global points: the same
+    /// scale as `to_global`, edges kept (no half-pixel centre shift).
+    pub fn rect_to_global(&self, rect: [i64; 4]) -> [f64; 4] {
+        let sx = self.region[2] / self.frame[0].max(1) as f64;
+        let sy = self.region[3] / self.frame[1].max(1) as f64;
+        [
+            self.region[0] + rect[0] as f64 * sx,
+            self.region[1] + rect[1] as f64 * sy,
+            rect[2] as f64 * sx,
+            rect[3] as f64 * sy,
+        ]
+    }
+    /// Global points (secure-field frames) in frame pixels: the inverse of
+    /// `rect_to_global`, for hiding OCR text over a password field.
+    pub fn frame_rect(&self, rect: [f64; 4]) -> [f64; 4] {
+        let sx = self.frame[0].max(1) as f64 / self.region[2].max(f64::EPSILON);
+        let sy = self.frame[1].max(1) as f64 / self.region[3].max(f64::EPSILON);
+        [
+            (rect[0] - self.region[0]) * sx,
+            (rect[1] - self.region[1]) * sy,
+            rect[2] * sx,
+            rect[3] * sy,
+        ]
+    }
 }
 
 /// How fast the agent's pointer moves in Drive mode (Settings: slow, normal,
@@ -410,5 +434,34 @@ mod tests {
         assert_eq!(h.keys(), ["shift"]);
         h.clear();
         assert!(h.is_empty() && h.release_events().is_empty());
+    }
+
+    #[test]
+    fn ocr_rects_map_between_frame_pixels_and_global_points_at_mixed_dpi() {
+        // 100%, 125%, 150% and 200% displays with negative and offset origins.
+        for (scale, origin) in [
+            (1.0, [0.0, 0.0]),
+            (1.25, [-1920.0, 0.0]),
+            (1.5, [0.0, -300.0]),
+            (2.0, [1280.0, 40.0]),
+        ] {
+            let region = [origin[0], origin[1], 1280.0 / scale, 800.0 / scale];
+            let m = Mapping {
+                region,
+                frame: [1280, 800],
+            };
+            let rect = [100, 200, 160, 40];
+            let g = m.rect_to_global(rect);
+            assert!((g[2] - 160.0 / scale).abs() < 1e-9, "{scale}: {g:?}");
+            assert!((g[3] - 40.0 / scale).abs() < 1e-9, "{scale}: {g:?}");
+            let back = m.frame_rect(g);
+            for (a, b) in back.iter().zip(rect.iter()) {
+                assert!((a - *b as f64).abs() < 1e-6, "{scale}: {back:?}");
+            }
+            // The box centre maps to the same global point either way.
+            let (gx, gy) = m.to_global(rect[0] + rect[2] / 2, rect[1] + rect[3] / 2).unwrap();
+            assert!((gx - (g[0] + g[2] / 2.0)).abs() < 1e-6);
+            assert!((gy - (g[1] + g[3] / 2.0)).abs() < 1e-6);
+        }
     }
 }

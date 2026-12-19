@@ -2270,3 +2270,280 @@ fn off_target_window_hints_stay_gated_to_exact_windows_background_post_failures(
     assert_eq!(r[0]["error"], "no_target_app");
     assert!(c.refusal_hints().next().is_none());
 }
+
+// ------------------------------------------------------------------ local OCR
+
+fn ocr_line(text: &str, rect: [i64; 4]) -> freefall_client_core::privacy::OcrLine {
+    freefall_client_core::privacy::OcrLine {
+        text: text.into(),
+        rect,
+    }
+}
+
+#[test]
+fn full_screen_ocr_sends_untrusted_text_rows_and_clicks_their_boxes() {
+    let (client_end, brain_end) = mem_pair();
+    let (backends, h) = fakes::backends(None);
+    let mut cfg = ClientConfig::new("freefall-test/0.1");
+    cfg.mode = Mode::DryRun;
+    cfg.ocr = true;
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    let mut c = Client::new(cfg, client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    let create = brain.expect("session.create");
+    assert!(create["capabilities"].as_array().unwrap().contains(&json!("ocr")));
+    h.ocr_lines.borrow_mut().extend([
+        ocr_line("  Send  ", [100, 100, 80, 30]),
+        ocr_line("Settings", [300, 400, 100, 30]),
+        ocr_line("Over a password", [100, 300, 100, 30]),
+    ]);
+    assert!(c.capture_once().unwrap());
+    let media = brain.expect("media");
+    assert_eq!(media["len"], json!(fakes::FIXTURE_JPEG.len()), "the frame is the captured JPEG");
+    brain.expect("media.frame.meta");
+    let table = brain.expect("ax.elements");
+    assert_eq!(table["table"], json!("t1"));
+    let els = table["elements"].as_array().unwrap();
+    assert_eq!(els.len(), 3);
+    assert_eq!(els[0]["role"], json!("text"));
+    assert_eq!(els[0]["title"], json!("Send"));
+    assert_eq!(els[0]["source"], json!("ocr"));
+    assert!(els[0].get("enabled").is_none(), "screen text is not a control");
+    assert!(h.ax_reads.borrow().is_empty(), "whole screen reads no app");
+    assert_eq!(h.ocr_calls.borrow().len(), 1);
+    assert_eq!(h.ocr_calls.borrow()[0].1, fakes::FIXTURE_SIZE[0]);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    assert_eq!(brain.expect("ax.elements")["unchanged"], json!(true));
+
+    let el = json!({"table": "t1", "n": 1});
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "c1", "line": "press #1", "frame_seq": 2, "mode": "dry-run", "element": el},
+            {"cmd_id": "c2", "line": "type #1 \"hi\"", "frame_seq": 2, "mode": "dry-run", "element": el},
+        ]),
+    );
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    assert_eq!(r[0]["observed"]["via"], json!("dry-run"));
+    assert_eq!(r[0]["observed"]["element"]["source"], json!("ocr"));
+    assert_eq!(
+        r[0]["observed"]["planned"],
+        json!(["mouse_move 140.5 115.5", "mouse_down left", "mouse_up left"])
+    );
+    assert!(r[1]["error"].as_str().unwrap().contains("OCR text is not a field"), "{r:?}");
+    assert!(h.posted.borrow().is_empty(), "dry-run never posts");
+
+    // With OCR off nothing is recognised and `ocr` is not advertised.
+    let (client_end, brain_end) = mem_pair();
+    let (backends, h2) = fakes::backends(None);
+    let mut brain2 = Brain(brain_end);
+    brain2.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    let mut c2 = Client::new(ClientConfig::new("freefall-test/0.1"), client_end, backends);
+    c2.start(Duration::from_secs(1)).unwrap();
+    assert!(
+        !brain2.expect("session.create")["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("ocr"))
+    );
+    assert!(c2.capture_once().unwrap());
+    brain2.expect("media");
+    brain2.expect("media.frame.meta");
+    assert!(brain2.idle(), "no OCR table when OCR is off");
+    assert!(h2.ocr_calls.borrow().is_empty());
+}
+
+#[test]
+fn private_ocr_falls_back_only_when_accessibility_is_empty_and_skips_password_fields() {
+    let (client_end, brain_end) = mem_pair();
+    let (backends, h) = fakes::backends(Some(APP));
+    let mut cfg = ClientConfig::new("freefall-test/0.1");
+    cfg.mode = Mode::Background;
+    cfg.ocr = true;
+    cfg.scope = CaptureScope::Private {
+        display: 1,
+        binding: APP,
+        name: "FixtureApp".into(),
+    };
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    let mut c = Client::new(cfg, client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    brain.expect("session.create");
+    h.ocr_lines.borrow_mut().extend([
+        ocr_line("Send", [300, 100, 80, 20]),
+        ocr_line("hunter2", [100, 100, 100, 20]),
+    ]);
+    // The password field's frame in global points: the Private plan crops to
+    // the bound app's window (92,92,816,516) mapped into the 1280x800 frame.
+    h.secure.borrow_mut().push([120.0, 120.0, 100.0, 40.0]);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    let table = brain.expect("ax.elements");
+    let els = table["elements"].as_array().unwrap();
+    assert_eq!(els.len(), 1, "the password field text is skipped: {els:?}");
+    assert_eq!(els[0]["title"], json!("Send"));
+    assert_eq!(els[0]["source"], json!("ocr"));
+    assert!(h.ax_reads.borrow().iter().all(|b| *b == APP));
+
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "c1", "line": "press #1", "frame_seq": 1, "mode": "background",
+                "element": {"table": "t1", "n": 1}}]),
+    );
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    assert_eq!(r[0]["observed"]["via"], json!("pid-events"));
+    let posted = h.posted.borrow();
+    let first = posted.iter().find_map(|(_, e)| match e {
+        PlannedEvent::MouseMove { x, y } => Some((*x, *y)),
+        _ => None,
+    });
+    // The box centre (340, 110) in the frame's pixels to global points.
+    let (sx, sy) = (816.0 / 1280.0, 516.0 / 800.0);
+    let (want_x, want_y) = (92.0 + 340.5 * sx, 92.0 + 110.5 * sy);
+    let (x, y) = first.expect("a click moved to the OCR box");
+    assert!((x - want_x).abs() < 1e-6 && (y - want_y).abs() < 1e-6, "{x},{y} vs {want_x},{want_y}");
+    assert!(posted[..3].iter().all(|(m, _)| *m == Mode::Background));
+    assert!(h.acted.borrow().is_empty(), "OCR text is never sent to UI Automation");
+
+    // When the accessibility table has rows, they win and OCR is not read.
+    let (client_end, brain_end) = mem_pair();
+    let (backends, h2) = fakes::backends(Some(APP));
+    let mut cfg = ClientConfig::new("freefall-test/0.1");
+    cfg.mode = Mode::Background;
+    cfg.ocr = true;
+    cfg.scope = CaptureScope::Private {
+        display: 1,
+        binding: APP,
+        name: "FixtureApp".into(),
+    };
+    let mut brain2 = Brain(brain_end);
+    brain2.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    let mut c2 = Client::new(cfg, client_end, backends);
+    c2.start(Duration::from_secs(1)).unwrap();
+    brain2.expect("session.create");
+    h2.tree.borrow_mut().push(button("Search", [600, 300, 80, 30], true));
+    c2.capture_once().unwrap();
+    brain2.expect("media");
+    brain2.expect("media.frame.meta");
+    let ax = brain2.expect("ax.elements");
+    assert_eq!(ax["elements"][0]["title"], json!("Search"));
+    assert!(ax["elements"][0].get("source").is_none(), "native accessibility row");
+    assert!(h2.ocr_calls.borrow().is_empty(), "OCR is only the fallback");
+}
+
+#[test]
+fn full_screen_ocr_skips_text_over_a_password_field_of_the_app_under_it() {
+    let (client_end, brain_end) = mem_pair();
+    let (backends, h) = fakes::backends(None);
+    let mut cfg = ClientConfig::new("freefall-test/0.1");
+    cfg.mode = Mode::DryRun;
+    cfg.ocr = true;
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    let mut c = Client::new(cfg, client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    brain.expect("session.create");
+    // Full screen: 1280x800 points map one-to-one to the frame's pixels.
+    h.ocr_lines.borrow_mut().extend([
+        ocr_line("Type here", [100, 100, 80, 20]),
+        ocr_line("secret", [220, 100, 80, 20]),
+    ]);
+    *h.desktop_at.borrow_mut() = Some(APP);
+    h.secure.borrow_mut().push([200.0, 90.0, 120.0, 40.0]);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    let table = brain.expect("ax.elements");
+    let els = table["elements"].as_array().unwrap();
+    assert_eq!(els.len(), 1, "{els:?}");
+    assert_eq!(els[0]["title"], json!("Type here"));
+    assert_eq!(els[0]["source"], json!("ocr"));
+    // Only the field frames were asked for, and only for the app owning the line.
+    assert_eq!(*h.ax_reads.borrow(), vec![APP]);
+    // Full-screen OCR rows are not bound to an app.
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "c1", "line": "press #1", "frame_seq": 1, "mode": "dry-run",
+                "element": {"table": "t1", "n": 1}}]),
+    );
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    assert_eq!(r[0]["observed"]["via"], json!("dry-run"));
+    assert_eq!(r[0]["observed"]["planned"][0], json!("mouse_move 140.5 110.5"));
+}
+
+#[test]
+fn set_of_mark_markers_mark_the_copy_with_the_table_numbers() {
+    let (client_end, brain_end) = mem_pair();
+    let (backends, h) = fakes::backends(Some(APP));
+    let mut cfg = ClientConfig::new("freefall-test/0.1");
+    cfg.mode = Mode::DryRun;
+    cfg.set_of_mark = true;
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    let mut c = Client::new(cfg, client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    brain.expect("session.create");
+    h.tree.borrow_mut().extend([
+        button("Search", [600, 300, 80, 30], true),
+        button("Later", [100, 100, 80, 30], false),
+    ]);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    let table = brain.expect("ax.elements");
+    let numbers: Vec<u32> = table["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["n"].as_u64().unwrap() as u32)
+        .collect();
+    assert_eq!(numbers, vec![1, 2]);
+    let drawn = h.marker_drawn.borrow();
+    assert_eq!(drawn.len(), 1, "one marked copy per frame");
+    let marks = &drawn[0].3;
+    assert_eq!(marks.iter().map(|(n, _)| *n).collect::<Vec<_>>(), numbers);
+    assert_eq!(marks[0].1, [600, 300, 80, 30], "the mark sits on the element's box");
+
+    // OCR rows get markers too, and the table numbers match the marks.
+    let (client_end, brain_end) = mem_pair();
+    let (backends, h2) = fakes::backends(None);
+    let mut cfg = ClientConfig::new("freefall-test/0.1");
+    cfg.ocr = true;
+    cfg.set_of_mark = true;
+    let mut brain2 = Brain(brain_end);
+    brain2.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    let mut c2 = Client::new(cfg, client_end, backends);
+    c2.start(Duration::from_secs(1)).unwrap();
+    brain2.expect("session.create");
+    h2.ocr_lines.borrow_mut().push(ocr_line("Save", [100, 120, 60, 20]));
+    c2.capture_once().unwrap();
+    brain2.expect("media");
+    brain2.expect("media.frame.meta");
+    let table = brain2.expect("ax.elements");
+    assert_eq!(table["elements"][0]["n"], json!(1));
+    assert_eq!(table["elements"][0]["source"], json!("ocr"));
+    assert_eq!(h2.marker_drawn.borrow()[0].3, vec![(1, [100, 120, 60, 20])]);
+
+    // Without the setting, no markers are drawn.
+    let (client_end, brain_end) = mem_pair();
+    let (backends, h3) = fakes::backends(Some(APP));
+    let mut brain3 = Brain(brain_end);
+    brain3.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    let mut c3 = Client::new(ClientConfig::new("freefall-test/0.1"), client_end, backends);
+    c3.start(Duration::from_secs(1)).unwrap();
+    brain3.expect("session.create");
+    h3.tree.borrow_mut().push(button("Search", [600, 300, 80, 30], true));
+    c3.capture_once().unwrap();
+    brain3.expect("media");
+    brain3.expect("media.frame.meta");
+    brain3.expect("ax.elements");
+    assert!(h3.marker_drawn.borrow().is_empty());
+}

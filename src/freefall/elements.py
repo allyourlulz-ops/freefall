@@ -19,6 +19,13 @@ locators (`locator`: `role=button[name="Send"]`, `#id`, ...). The prompt
 shows the locator next to the element; it is page text, as untrusted as the
 name. Password and other secure fields are never read or listed by the
 client.
+
+Screen text read by local OCR (`source: "ocr"`, on the client's own computer
+with Windows' Media.Ocr or macOS Vision, an opt-in) is screen text too, not an
+app control: the bytes and the boxes never touch a cloud OCR service, and the
+prompt marks every row `[ocr]` as untrusted screen text. A `press #N` clicks
+the centre of the text's box; `type #N` and `focus #N` are refused. Password
+fields are skipped by the client.
 """
 
 from __future__ import annotations
@@ -118,6 +125,7 @@ class ElementTable:
         The point is the element's centre in the coordinate space the model
         writes (pixels or the 0-1000 grid), so it can match ids to the image.
         A DOM row's semantic locator follows the point: `@734,144 [dom ...]`.
+        An OCR row is screen text, not an app control: `@734,144 [ocr]`.
         """
         out = []
         for n, el in list(self.elements.items())[:limit]:
@@ -140,6 +148,8 @@ class ElementTable:
                 line += f" [dom {el['locator']}]"
             elif el.get("source") == "dom":
                 line += " [dom]"
+            elif el.get("source") == "ocr":
+                line += " [ocr]"
             out.append(line)
         return out
 
@@ -198,8 +208,8 @@ def parse_table(data: dict) -> ElementTable:
         locator = _clean_text(e.get("locator"))
         if locator:
             el["locator"] = locator[:MAX_LOCATOR]
-        if e.get("source") == "dom":
-            el["source"] = "dom"
+        if e.get("source") in ("dom", "ocr"):
+            el["source"] = e["source"]
         out[n] = el
         if len(out) >= MAX_ELEMENTS:
             break

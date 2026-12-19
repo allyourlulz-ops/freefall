@@ -8,10 +8,10 @@ use std::rc::Rc;
 
 use crate::backend::{
     Accessibility, AudioInput, AudioOutput, AxAction, Backends, Capture, Change, Clipboard, Desktop, Frame, Input,
-    OpenKind, Overlay, OverlayEvent, OverlayView, Speech,
+    Markers, Ocr, OpenKind, Overlay, OverlayEvent, OverlayView, Speech,
 };
 use crate::plan::{Held, PlannedEvent, PointerSpeed};
-use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
+use crate::privacy::{AxNode, CapturePlan, OcrLine, ProcessProbe, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};
 use crate::voice::AudioStartError;
 
@@ -443,6 +443,73 @@ impl AudioOutput for FakeAudioOutput {
     }
 }
 
+/// A fake local OCR engine: the lines it returns, whether it reports itself
+/// available, every recognition (JPEG length, width, height), and a switch to
+/// fail. It never sends anything anywhere.
+#[derive(Default)]
+pub struct FakeOcr {
+    pub available: Rc<RefCell<bool>>,
+    pub lines: Rc<RefCell<Vec<OcrLine>>>,
+    /// (jpeg bytes, width, height) of every `recognize`.
+    pub calls: Rc<RefCell<Vec<(usize, u32, u32)>>>,
+    pub fail: Rc<RefCell<Option<String>>>,
+}
+
+impl FakeOcr {
+    pub fn new() -> Self {
+        FakeOcr {
+            available: Rc::new(RefCell::new(true)),
+            ..Default::default()
+        }
+    }
+}
+
+impl Ocr for FakeOcr {
+    fn available(&self) -> bool {
+        *self.available.borrow()
+    }
+    fn recognize(&mut self, jpeg: &[u8], width: u32, height: u32) -> Result<Vec<OcrLine>, String> {
+        self.calls.borrow_mut().push((jpeg.len(), width, height));
+        if let Some(e) = self.fail.borrow().clone() {
+            return Err(e);
+        }
+        Ok(self.lines.borrow().clone())
+    }
+}
+
+/// A fake marker painter: every mark list drawn (image bytes, width, height,
+/// marks), available on request. The JPEG is returned unchanged.
+#[derive(Default)]
+pub struct FakeMarkers {
+    pub available: Rc<RefCell<bool>>,
+    pub drawn: Rc<RefCell<Vec<(usize, u32, u32, Vec<(u32, [i64; 4])>)>>>,
+}
+
+impl FakeMarkers {
+    pub fn new() -> Self {
+        FakeMarkers {
+            available: Rc::new(RefCell::new(true)),
+            ..Default::default()
+        }
+    }
+}
+
+impl Markers for FakeMarkers {
+    fn available(&self) -> bool {
+        *self.available.borrow()
+    }
+    fn draw(
+        &mut self,
+        jpeg: &[u8],
+        width: u32,
+        height: u32,
+        marks: &[(u32, [i64; 4])],
+    ) -> Result<Vec<u8>, String> {
+        self.drawn.borrow_mut().push((jpeg.len(), width, height, marks.to_vec()));
+        Ok(jpeg.to_vec())
+    }
+}
+
 /// Handles to inspect the fakes after they are boxed into `Backends`.
 pub struct FakeHandles {
     pub grabs: Rc<RefCell<u32>>,
@@ -487,6 +554,12 @@ pub struct FakeHandles {
     pub audio_out_stops: Rc<RefCell<u32>>,
     pub audio_out_fail: Rc<RefCell<bool>>,
     pub audio_out_available: Rc<RefCell<bool>>,
+    pub ocr_available: Rc<RefCell<bool>>,
+    pub ocr_lines: Rc<RefCell<Vec<OcrLine>>>,
+    pub ocr_calls: Rc<RefCell<Vec<(usize, u32, u32)>>>,
+    pub ocr_fail: Rc<RefCell<Option<String>>>,
+    pub marker_available: Rc<RefCell<bool>>,
+    pub marker_drawn: Rc<RefCell<Vec<(usize, u32, u32, Vec<(u32, [i64; 4])>)>>>,
 }
 
 /// Fake backends. `target` makes the fake capture report frames from that
@@ -511,6 +584,8 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
     let speech = FakeSpeech::new();
     let audio = FakeAudioInput::new();
     let audio_out = FakeAudioOutput::new();
+    let ocr = FakeOcr::new();
+    let markers = FakeMarkers::new();
     let handles = FakeHandles {
         grabs: capture.grabs.clone(),
         tree: ax.tree.clone(),
@@ -554,11 +629,19 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         audio_out_stops: audio_out.stops.clone(),
         audio_out_fail: audio_out.fail.clone(),
         audio_out_available: audio_out.available.clone(),
+        ocr_available: ocr.available.clone(),
+        ocr_lines: ocr.lines.clone(),
+        ocr_calls: ocr.calls.clone(),
+        ocr_fail: ocr.fail.clone(),
+        marker_available: markers.available.clone(),
+        marker_drawn: markers.drawn.clone(),
     };
     (
         Backends {
             capture: Box::new(capture),
             ax: Box::new(ax),
+            ocr: Box::new(ocr),
+            markers: Box::new(markers),
             input: Box::new(input),
             probe: Box::new(probe),
             desktop: Box::new(desktop),

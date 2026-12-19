@@ -25,6 +25,9 @@ path = "src/bin/fixture.rs"
 freefall-client-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# Windows async helpers: the `windows_future::Async` trait's `join()` for the
+# OCR and WIC async calls (already in Cargo.lock as a windows dependency).
+windows-future = "=0.3.2"
 
 # WebView2 hosted in the tray windows: the React UI in `clients/windows/ui`
 # (built and staged into `bin\ui` by `packaging\build-msi.ps1`). wry links
@@ -41,10 +44,14 @@ wry = "=0.58.2"
 version = "=0.62.2"
 features = [
     "Foundation",
+    "Foundation_Collections",
     "Graphics",
     "Graphics_Capture",
     "Graphics_DirectX",
     "Graphics_DirectX_Direct3D11",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",

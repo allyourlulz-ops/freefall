@@ -15,6 +15,7 @@ pub mod draw;
 pub mod fakes;
 pub mod gate;
 pub mod lines;
+pub mod markers;
 pub mod media;
 pub mod owner;
 pub mod plan;
