@@ -991,7 +991,8 @@ class Brain:
         elif (v == "press" and bool(set(a["keys"]) & FOCUS_KEYS)) or (
             v == "hold" and a.get("key") in FOCUS_KEYS
         ) or (v == "type" and any(c in a["text"] for c in " \n\r")):
-            out += self._focused()
+            if f := self.client_focus():
+                out.append(f)
         return [e for e in out if e]
 
     @staticmethod
@@ -1059,7 +1060,10 @@ class Brain:
                 "occluders": sorted(occluders),
             }
         )
-        focus_els = self._focused()
+        focus_els = [self.client_focus()] if self.client_focus() else []
+        # The observed focus is the client's report; the brain's planned
+        # focus changes as later lines are planned and is not an observation
+        # of the screen (targets bind the geometry of element and focus keys).
         focus = (
             digest(
                 [
@@ -1828,8 +1832,6 @@ class Brain:
         seq0 = getattr(self.ring, "seq", None)
         obs = getattr(cmd, "observation", None)
         stale_obs = self._observation_changed(cmd, obs) if obs is not None else None
-        if stale_obs:
-            print(f"DEBUG stale {cmd.raw}: {stale_obs} old={obs} new={self._observation(cmd, self.ring.newest() if self.ring.newest() else frame)}", file=sys.stderr, flush=True)
         if refocus_error:
             res = ExecResult(cmd, error=refocus_error)
         elif stale_obs:
